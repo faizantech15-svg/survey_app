@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_classic/flutter_blue_classic.dart';
+import 'package:usb_serial/usb_serial.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
@@ -11,7 +12,11 @@ import 'nmea.dart';
 import 'ntrip.dart';
 import 'map_page.dart';
 
-void main() => runApp(const MaterialApp(home: Home()));
+void main() => runApp(const MaterialApp(
+  title: 'M.F PLUS',
+  debugShowCheckedModeBanner: false,
+  home: Home(),
+));
 
 class SurveyPoint {
   final String name;
@@ -31,8 +36,21 @@ class _HomeState extends State<Home> {
   final _bt = FlutterBlueClassic();
   final _nmea = NmeaParser();
   final _ntrip = NtripClient();
-  BluetoothConnection? _conn;
+  
+  BluetoothConnection? _btConn;
+  UsbPort? _usbPort;
+  StreamSubscription<Uint8List>? _usbSub;
+  
   List<BluetoothDevice> _bonded = [];
+  List<UsbDevice> _usbDevices = [];
+  int _baudRate = 460800;
+
+  static const List<int> _allBaudRates = [
+    1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400,
+    56000, 57600, 115200, 128000, 230400, 256000, 460800,
+    500000, 921600, 1000000
+  ];
+  
   final _points = <SurveyPoint>[];
   String _status = 'Not connected', _ntripStatus = '';
   int _rtcmBytes = 0;
@@ -50,20 +68,65 @@ class _HomeState extends State<Home> {
 
   Future<void> _loadDevices() async {
     await [Permission.bluetoothConnect, Permission.bluetoothScan, Permission.location].request();
-    final d = await _bt.bondedDevices ?? [];
-    setState(() => _bonded = d);
+    final btList = await _bt.bondedDevices ?? [];
+    final usbList = await UsbSerial.listDevices();
+    setState(() {
+      _bonded = btList;
+      _usbDevices = usbList;
+    });
   }
 
-  Future<void> _connect(BluetoothDevice d) async {
+  Future<void> _disconnectAll() async {
+    await _usbSub?.cancel();
+    _usbSub = null;
+    await _usbPort?.close();
+    _usbPort = null;
+    await _btConn?.finish();
+    _btConn = null;
+  }
+
+  Future<void> _connectUsb(UsbDevice d) async {
     try {
-      setState(() => _status = 'Connecting...');
-      _conn = await _bt.connect(d.address);
-      setState(() => _status = 'Connected: ${d.name}');
-      _conn!.input?.listen((Uint8List b) {
+      await _disconnectAll();
+      setState(() => _status = 'Connecting USB...');
+      _usbPort = await d.create();
+      if (_usbPort == null || !(await _usbPort!.open())) {
+        setState(() => _status = 'USB permission denied or failed');
+        return;
+      }
+      await _usbPort!.setDTR(true);
+      await _usbPort!.setRTS(true);
+      await _usbPort!.setPortParameters(
+        _baudRate, UsbPort.DATABITS_8, UsbPort.STOPBITS_1, UsbPort.PARITY_NONE);
+      
+      setState(() => _status = 'USB Connected: ${d.productName ?? d.deviceName} ($_baudRate)');
+      _usbSub = _usbPort!.inputStream?.listen((Uint8List b) {
         if (_nmea.feed(latin1.decode(b, allowInvalid: true))) setState(() {});
-      }, onDone: () => setState(() => _status = 'Disconnected'));
+      }, onDone: () => setState(() => _status = 'USB Disconnected'));
     } catch (e) {
-      setState(() => _status = 'Error: $e');
+      setState(() => _status = 'USB Error: $e');
+    }
+  }
+
+  Future<void> _connectBt(BluetoothDevice d) async {
+    try {
+      await _disconnectAll();
+      setState(() => _status = 'Connecting BT...');
+      _btConn = await _bt.connect(d.address);
+      setState(() => _status = 'BT Connected: ${d.name}');
+      _btConn!.input?.listen((Uint8List b) {
+        if (_nmea.feed(latin1.decode(b, allowInvalid: true))) setState(() {});
+      }, onDone: () => setState(() => _status = 'BT Disconnected'));
+    } catch (e) {
+      setState(() => _status = 'BT Error: $e');
+    }
+  }
+
+  void _sendToReceiver(Uint8List data) {
+    if (_usbPort != null) {
+      _usbPort!.write(data);
+    } else if (_btConn != null) {
+      _btConn!.output.add(data);
     }
   }
 
@@ -72,7 +135,7 @@ class _HomeState extends State<Home> {
       await _ntrip.connect(
         host: host.text.trim(), port: int.parse(port.text), mount: mount.text.trim(),
         user: user.text, pass: pass.text,
-        onRtcm: (b) { _rtcmBytes += b.length; _conn?.output.add(b); },
+        onRtcm: (b) { _rtcmBytes += b.length; _sendToReceiver(b); },
         onStatus: (s) => setState(() => _ntripStatus = s),
       );
       _ggaTimer?.cancel();
@@ -109,17 +172,45 @@ class _HomeState extends State<Home> {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Survey App'),
-            bottom: const TabBar(tabs: [Tab(text: 'Device'), Tab(text: 'Status'), Tab(text: 'Points'), Tab(text: 'Map')])),
+        appBar: AppBar(
+          title: const Text('M.F PLUS', style: TextStyle(fontWeight: FontWeight.bold)),
+          bottom: const TabBar(tabs: [
+            Tab(text: 'Device'),
+            Tab(text: 'Status'),
+            Tab(text: 'Points'),
+            Tab(text: 'Map')
+          ]),
+        ),
         body: TabBarView(children: [
           ListView(padding: const EdgeInsets.all(12), children: [
-            Text(_status),
-            ..._bonded.map((d) => ListTile(
-                title: Text(d.name ?? d.address), subtitle: Text(d.address),
-                onTap: () => _connect(d))),
-            TextButton(onPressed: _loadDevices, child: const Text('Refresh paired devices')),
+            Text(_status, style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Row(children: [
+              const Text('USB Baud Rate: '),
+              DropdownButton<int>(
+                value: _baudRate,
+                items: _allBaudRates
+                    .map((b) => DropdownMenuItem(value: b, child: Text('$b'))).toList(),
+                onChanged: (v) { if (v != null) setState(() => _baudRate = v); },
+              ),
+              const Spacer(),
+              TextButton.icon(onPressed: _loadDevices, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
+            ]),
+            const Text('USB Devices (OTG)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
+            if (_usbDevices.isEmpty) const Text('Koi USB device nahi mila (OTG lagake Refresh dabaye)'),
+            ..._usbDevices.map((d) => ListTile(
+                leading: const Icon(Icons.usb),
+                title: Text(d.productName ?? d.deviceName),
+                subtitle: Text('VID: ${d.vid} PID: ${d.pid}'),
+                onTap: () => _connectUsb(d))),
             const Divider(),
-            const Text('NTRIP', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('Bluetooth Devices', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
+            ..._bonded.map((d) => ListTile(
+                leading: const Icon(Icons.bluetooth),
+                title: Text(d.name ?? d.address), subtitle: Text(d.address),
+                onTap: () => _connectBt(d))),
+            const Divider(),
+            const Text('NTRIP (CORS)', style: TextStyle(fontWeight: FontWeight.bold)),
             TextField(controller: host, decoration: const InputDecoration(labelText: 'Host')),
             TextField(controller: port, decoration: const InputDecoration(labelText: 'Port')),
             TextField(controller: mount, decoration: const InputDecoration(labelText: 'Mountpoint')),
