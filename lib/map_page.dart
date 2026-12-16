@@ -42,8 +42,6 @@ class _MapPageState extends State<MapPage> {
   bool _snapEnabled = true;
   int? _selectedPointIndex;
 
-  double _shiftEastFeet = 0.0;
-  double _shiftNorthFeet = 0.0;
   final List<LatLng> _rubberAnchors = [];
   final List<LatLng> _areaPoints = [];
   final List<List<LatLng>> _vectorLines = [];
@@ -71,23 +69,16 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
-  LatLng _applyShift(LatLng p) {
-    final dLat = (_shiftNorthFeet * 0.3048) / 111320.0;
-    final dLon = (_shiftEastFeet * 0.3048) / (111320.0 * cos(p.latitude * pi / 180.0));
-    return LatLng(p.latitude - dLat, p.longitude - dLon);
-  }
-
   LatLng _snapIfNeeded(LatLng tap) {
     if (!_snapEnabled || widget.savedPoints.isEmpty) return tap;
     LatLng best = tap;
     double minMeters = 4.5;
     for (final p in widget.savedPoints) {
-      final shifted = _applyShift(p);
       final d = SurveyUnits.haversineMeters(
-          tap.latitude, tap.longitude, shifted.latitude, shifted.longitude);
+          tap.latitude, tap.longitude, p.latitude, p.longitude);
       if (d < minMeters) {
         minMeters = d;
-        best = shifted;
+        best = p;
       }
     }
     return best;
@@ -97,8 +88,9 @@ class _MapPageState extends State<MapPage> {
     int? bestIdx;
     double minMeters = 10.0;
     for (int i = 0; i < widget.savedPoints.length; i++) {
-      final p = _applyShift(widget.savedPoints[i]);
-      final d = SurveyUnits.haversineMeters(tap.latitude, tap.longitude, p.latitude, p.longitude);
+      final p = widget.savedPoints[i];
+      final d = SurveyUnits.haversineMeters(
+          tap.latitude, tap.longitude, p.latitude, p.longitude);
       if (d < minMeters) {
         minMeters = d;
         bestIdx = i;
@@ -139,7 +131,9 @@ class _MapPageState extends State<MapPage> {
     final path = res.files.single.path!;
     final lower = path.toLowerCase();
 
-    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png')) {
+    if (lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png')) {
       setState(() {
         _overlayImageFile = File(path);
         _geoStep = 1;
@@ -148,9 +142,8 @@ class _MapPageState extends State<MapPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Georeference Step 1: नक्शे के Top-Left कोने की जगह मैप पर टैप करें'),
-            duration: Duration(seconds: 4),
-          ),
+              content:
+                  Text('Step 1: नक्शे के Top-Left कोने की जगह मैप पर टैप करें')),
         );
       }
       return;
@@ -179,8 +172,12 @@ class _MapPageState extends State<MapPage> {
           if (node is List) {
             final pts = <LatLng>[];
             for (final item in node) {
-              if (item is List && item.length >= 2 && item[0] is num && item[1] is num) {
-                pts.add(LatLng((item[1] as num).toDouble(), (item[0] as num).toDouble()));
+              if (item is List &&
+                  item.length >= 2 &&
+                  item[0] is num &&
+                  item[1] is num) {
+                pts.add(
+                    LatLng((item[1] as num).toDouble(), (item[0] as num).toDouble()));
               } else {
                 extractCoords(item);
               }
@@ -201,15 +198,19 @@ class _MapPageState extends State<MapPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('File error: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('File error: $e')));
       }
     }
   }
 
   void _openAddCoordinateDialog() {
-    final nameCtrl = TextEditingController(text: 'M${widget.savedPoints.length + 1}');
-    final latCtrl = TextEditingController(text: _currentPos?.latitude.toStringAsFixed(8) ?? '');
-    final lonCtrl = TextEditingController(text: _currentPos?.longitude.toStringAsFixed(8) ?? '');
+    final nameCtrl =
+        TextEditingController(text: 'M${widget.savedPoints.length + 1}');
+    final latCtrl = TextEditingController(
+        text: _currentPos?.latitude.toStringAsFixed(8) ?? '');
+    final lonCtrl = TextEditingController(
+        text: _currentPos?.longitude.toStringAsFixed(8) ?? '');
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -217,19 +218,24 @@ class _MapPageState extends State<MapPage> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Point Name')),
+            TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Name')),
             TextField(
                 controller: latCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true, signed: true),
                 decoration: const InputDecoration(labelText: 'Latitude')),
             TextField(
                 controller: lonCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true, signed: true),
                 decoration: const InputDecoration(labelText: 'Longitude')),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           ElevatedButton(
             onPressed: () {
               final lat = double.tryParse(latCtrl.text.trim());
@@ -258,7 +264,8 @@ class _MapPageState extends State<MapPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text('Survey & Georeference Tools',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    style:
+                        TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 const Divider(),
                 SwitchListTile(
                   title: const Text('Snap On/Off (15 ft)'),
@@ -296,7 +303,8 @@ class _MapPageState extends State<MapPage> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.edit_location_alt, color: Colors.purple),
+                  leading:
+                      const Icon(Icons.edit_location_alt, color: Colors.purple),
                   title: const Text('Add Coordinate (Lat/Lon)'),
                   onTap: () {
                     Navigator.pop(ctx);
@@ -327,92 +335,27 @@ class _MapPageState extends State<MapPage> {
                 const Divider(),
                 ListTile(
                   leading: const Icon(Icons.layers, color: Colors.indigo),
-                  title: const Text('Open Map / Georeference (JPG, PNG, KML, GeoJSON)'),
+                  title: const Text(
+                      'Open Map / Georeference (JPG, PNG, KML, GeoJSON)'),
                   onTap: () {
                     Navigator.pop(ctx);
                     _importMapOrVectorFile();
                   },
                 ),
-                if (_overlayImageFile != null)
-                  Column(
-                    children: [
-                      Text('Opacity: ${(_overlayOpacity * 100).round()}%'),
-                      Slider(
-                        value: _overlayOpacity,
-                        min: 0.1,
-                        max: 1.0,
-                        onChanged: (v) {
-                          setState(() => _overlayOpacity = v);
-                          setModal(() {});
-                        },
-                      ),
-                    ],
+                if (_overlayImageFile != null) ...[
+                  Text('Opacity: ${(_overlayOpacity * 100).round()}%'),
+                  Slider(
+                    value: _overlayOpacity,
+                    min: 0.1,
+                    max: 1.0,
+                    onChanged: (v) {
+                      setState(() => _overlayOpacity = v);
+                      setModal(() {});
+                    },
                   ),
+                ],
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openShiftDialog() {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Satellite Map Shift Fix',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              Text(
-                  'E/W: ${_shiftEastFeet.toStringAsFixed(1)} ft | N/S: ${_shiftNorthFeet.toStringAsFixed(1)} ft'),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  ElevatedButton(
-                      onPressed: () {
-                        setState(() => _shiftEastFeet -= 1.0);
-                        setModal(() {});
-                      },
-                      child: const Text('West -1 ft')),
-                  ElevatedButton(
-                      onPressed: () {
-                        setState(() => _shiftEastFeet += 1.0);
-                        setModal(() {});
-                      },
-                      child: const Text('East +1 ft')),
-                ],
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  ElevatedButton(
-                      onPressed: () {
-                        setState(() => _shiftNorthFeet -= 1.0);
-                        setModal(() {});
-                      },
-                      child: const Text('South -1 ft')),
-                  ElevatedButton(
-                      onPressed: () {
-                        setState(() => _shiftNorthFeet += 1.0);
-                        setModal(() {});
-                      },
-                      child: const Text('North +1 ft')),
-                ],
-              ),
-              TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _shiftEastFeet = 0;
-                      _shiftNorthFeet = 0;
-                    });
-                    setModal(() {});
-                  },
-                  child: const Text('Reset Shift (0 ft)')),
-            ],
           ),
         ),
       ),
@@ -429,41 +372,42 @@ class _MapPageState extends State<MapPage> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Georeference Step 2: अब Bottom-Right कोने की जगह मैप पर टैप करें'),
-          duration: Duration(seconds: 4),
-        ),
+            content:
+                Text('Step 2: अब Bottom-Right कोने की जगह मैप पर टैप करें')),
       );
       return;
     } else if (_geoStep == 2 && _geoCorner1 != null) {
-      final minLat = min(_geoCorner1!.latitude, tap.latitude);
-      final maxLat = max(_geoCorner1!.latitude, tap.latitude);
-      final minLon = min(_geoCorner1!.longitude, tap.longitude);
-      final maxLon = max(_geoCorner1!.longitude, tap.longitude);
       setState(() {
-        _overlayBounds = LatLngBounds(LatLng(minLat, minLon), LatLng(maxLat, maxLon));
+        _overlayBounds = LatLngBounds(
+          LatLng(min(_geoCorner1!.latitude, tap.latitude),
+              min(_geoCorner1!.longitude, tap.longitude)),
+          LatLng(max(_geoCorner1!.latitude, tap.latitude),
+              max(_geoCorner1!.longitude, tap.longitude)),
+        );
         _geoStep = 0;
       });
       return;
     }
 
     if (_activeTool == 'add_pt') {
-      widget.onAddManualPoint('T${widget.savedPoints.length + 1}', tap.latitude, tap.longitude);
+      widget.onAddManualPoint(
+          'T${widget.savedPoints.length + 1}', tap.latitude, tap.longitude);
       return;
     }
-
     if (_activeTool == 'del_pt') {
       final idx = _findNearestPointIndex(rawTap);
       if (idx != null) widget.onDeletePoint(idx);
       return;
     }
-
     if (_activeTool == 'move_pt') {
       if (_selectedPointIndex == null) {
         final idx = _findNearestPointIndex(rawTap);
         if (idx != null) {
           setState(() => _selectedPointIndex = idx);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Point ${widget.savedNames[idx]} चुना गया — अब नई जगह टैप करें')),
+            SnackBar(
+                content: Text(
+                    'Point ${widget.savedNames[idx]} चुना गया — अब नई जगह टैप करें')),
           );
         }
       } else {
@@ -485,8 +429,7 @@ class _MapPageState extends State<MapPage> {
 
   @override
   Widget build(BuildContext context) {
-    final rawPos = _currentPos;
-    final pos = rawPos != null ? _applyShift(rawPos) : null;
+    final pos = _currentPos;
     final center = pos ?? const LatLng(25.9997, 86.4651);
     final areaSqM = _polygonAreaSqM(_areaPoints);
 
@@ -520,7 +463,10 @@ class _MapPageState extends State<MapPage> {
             if (_vectorLines.isNotEmpty)
               PolylineLayer(
                 polylines: _vectorLines
-                    .map((pts) => Polyline(points: pts, color: Colors.cyanAccent, strokeWidth: 2.5))
+                    .map((pts) => Polyline(
+                        points: pts,
+                        color: Colors.cyanAccent,
+                        strokeWidth: 2.5))
                     .toList(),
               ),
             if (_activeTool == 'area' && _areaPoints.length >= 3)
@@ -534,45 +480,48 @@ class _MapPageState extends State<MapPage> {
                   ),
                 ],
               ),
-            if (_activeTool == 'rubber' && pos != null && _rubberAnchors.isNotEmpty)
+            if (_activeTool == 'rubber' &&
+                pos != null &&
+                _rubberAnchors.isNotEmpty)
               PolylineLayer(
-                polylines: List.generate(_rubberAnchors.length, (i) {
-                  return Polyline(
-                    points: [_rubberAnchors[i], pos],
-                    color: Colors.white,
-                    strokeWidth: 2.5,
-                  );
-                }),
+                polylines: List.generate(
+                  _rubberAnchors.length,
+                  (i) => Polyline(
+                      points: [_rubberAnchors[i], pos],
+                      color: Colors.white,
+                      strokeWidth: 2.5),
+                ),
               ),
             MarkerLayer(
               markers: [
                 if (_activeTool == 'rubber')
-                  ...List.generate(_rubberAnchors.length, (i) {
-                    return Marker(
+                  ...List.generate(
+                    _rubberAnchors.length,
+                    (i) => Marker(
                       point: _rubberAnchors[i],
                       width: 34,
                       height: 34,
                       alignment: Alignment.topCenter,
-                      child: const Icon(Icons.location_on, color: Colors.yellow, size: 34),
-                    );
-                  }),
+                      child: const Icon(Icons.location_on,
+                          color: Colors.yellow, size: 34),
+                    ),
+                  ),
                 if (_activeTool == 'rubber' && pos != null)
                   ...List.generate(_rubberAnchors.length, (i) {
                     final a = _rubberAnchors[i];
-                    final mid = LatLng(
-                      (a.latitude + pos.latitude) / 2.0,
-                      (a.longitude + pos.longitude) / 2.0,
-                    );
-                    final dMeters = SurveyUnits.haversineMeters(
-                        a.latitude, a.longitude, pos.latitude, pos.longitude);
-                    final dFeet = dMeters * 3.280839895;
+                    final mid = LatLng((a.latitude + pos.latitude) / 2.0,
+                        (a.longitude + pos.longitude) / 2.0);
+                    final dFeet = SurveyUnits.haversineMeters(a.latitude,
+                            a.longitude, pos.latitude, pos.longitude) *
+                        3.280839895;
                     return Marker(
                       point: mid,
                       width: 115,
                       height: 24,
                       child: Container(
                         alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
                           color: Colors.black.withOpacity(0.82),
                           borderRadius: BorderRadius.circular(5),
@@ -580,18 +529,17 @@ class _MapPageState extends State<MapPage> {
                         child: Text(
                           '${dFeet.toStringAsFixed(2)} feet',
                           style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                          overflow: TextOverflow.ellipsis,
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold),
                         ),
                       ),
                     );
                   }),
                 if (_activeTool == 'area')
-                  ...List.generate(_areaPoints.length, (i) {
-                    return Marker(
+                  ...List.generate(
+                    _areaPoints.length,
+                    (i) => Marker(
                       point: _areaPoints[i],
                       width: 26,
                       height: 26,
@@ -599,32 +547,44 @@ class _MapPageState extends State<MapPage> {
                         backgroundColor: Colors.greenAccent,
                         child: Text('${i + 1}',
                             style: const TextStyle(
-                                fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black)),
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black)),
                       ),
-                    );
-                  }),
+                    ),
+                  ),
                 ...List.generate(widget.savedPoints.length, (i) {
-                  final label = i < widget.savedNames.length ? widget.savedNames[i] : 'P${i + 1}';
+                  final label = i < widget.savedNames.length
+                      ? widget.savedNames[i]
+                      : 'P${i + 1}';
                   final isSelected = _selectedPointIndex == i;
                   return Marker(
-                    point: _applyShift(widget.savedPoints[i]),
+                    point: widget.savedPoints[i],
                     width: 60,
                     height: 36,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 1),
                           decoration: BoxDecoration(
-                            color: isSelected ? Colors.orange : Colors.red.shade800,
+                            color: isSelected
+                                ? Colors.orange
+                                : Colors.red.shade800,
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(label,
                               style: const TextStyle(
-                                  color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                                  color: Colors.white,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.bold)),
                         ),
                         Icon(Icons.circle,
-                            color: isSelected ? Colors.orangeAccent : Colors.redAccent, size: 12),
+                            color: isSelected
+                                ? Colors.orangeAccent
+                                : Colors.redAccent,
+                            size: 12),
                       ],
                     ),
                   );
@@ -634,7 +594,8 @@ class _MapPageState extends State<MapPage> {
                     point: pos,
                     width: 36,
                     height: 36,
-                    child: const Icon(Icons.my_location, color: Colors.lightBlueAccent, size: 32),
+                    child: const Icon(Icons.my_location,
+                        color: Colors.lightBlueAccent, size: 32),
                   ),
               ],
             ),
@@ -655,7 +616,9 @@ class _MapPageState extends State<MapPage> {
                       child: Text(
                         SurveyUnits.formatArea(areaSqM),
                         style: const TextStyle(
-                            color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 12),
+                            color: Colors.amberAccent,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12),
                       ),
                     ),
                     IconButton(
@@ -673,19 +636,17 @@ class _MapPageState extends State<MapPage> {
           child: Column(
             children: [
               FloatingActionButton.small(
-                heroTag: 'sw_tools',
-                onPressed: _openSwToolsSheet,
-                child: const Icon(Icons.tune),
-              ),
+                  heroTag: 'sw_tools',
+                  onPressed: _openSwToolsSheet,
+                  child: const Icon(Icons.tune)),
               const SizedBox(height: 8),
               FloatingActionButton.small(
                 heroTag: 'pink_pts',
                 backgroundColor: Colors.pink.shade600,
                 onPressed: widget.onOpenPointsTab,
                 child: Badge(
-                  label: Text('${widget.savedPoints.length}'),
-                  child: const Icon(Icons.list_alt, color: Colors.white),
-                ),
+                    label: Text('${widget.savedPoints.length}'),
+                    child: const Icon(Icons.list_alt, color: Colors.white)),
               ),
               const SizedBox(height: 8),
               FloatingActionButton.small(
@@ -702,17 +663,9 @@ class _MapPageState extends State<MapPage> {
               ),
               const SizedBox(height: 8),
               FloatingActionButton.small(
-                heroTag: 'shift',
-                onPressed: _openShiftDialog,
-                child: const Icon(Icons.open_with),
-              ),
-              const SizedBox(height: 8),
-              FloatingActionButton.small(
                 heroTag: 'loc',
                 onPressed: () {
-                  if (pos != null) {
-                    _mapController.move(pos, 19);
-                  }
+                  if (pos != null) _mapController.move(pos, 19);
                 },
                 child: const Icon(Icons.gps_fixed),
               ),
