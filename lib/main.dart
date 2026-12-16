@@ -53,6 +53,7 @@ class _HomeState extends State<Home> {
   double _laggiHath = 6.5;
   bool _usePhoneGpsFallback = true;
   DateTime? _lastRtkPacket;
+  DateTime? _lastRtcmPacket;
 
   static const List<int> _allBaudRates = [
     1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400,
@@ -78,6 +79,26 @@ class _HomeState extends State<Home> {
     _loadSavedPrefs();
     _loadDevices();
     _startPhoneGps();
+  }
+
+  Color get _satStatusColor {
+    final f = _nmea.fix;
+    if (f.isPhoneGps) return Colors.blue;
+    if (f.quality == 4) return Colors.green; // RTK Fixed -> Green
+    if (f.quality == 5 || f.quality == 2) return Colors.amber.shade700; // Float -> Yellow
+    if (f.quality == 1) return Colors.blue; // Single GPS -> Blue
+    return Colors.red; // No Fix -> Red
+  }
+
+  Color get _corsStatusColor {
+    if (_lastRtcmPacket != null &&
+        DateTime.now().difference(_lastRtcmPacket!).inSeconds < 6) {
+      return Colors.green; // Active RTCM stream -> Green
+    }
+    if (_ntripStatus.toLowerCase().contains('connect')) {
+      return Colors.amber.shade700; // Connecting / Idle -> Yellow
+    }
+    return Colors.red; // Disconnected -> Red
   }
 
   Future<void> _loadSavedPrefs() async {
@@ -202,7 +223,9 @@ class _HomeState extends State<Home> {
         pass: pass.text,
         onRtcm: (b) {
           _rtcmBytes += b.length;
+          _lastRtcmPacket = DateTime.now();
           _sendToReceiver(b);
+          setState(() {});
         },
         onStatus: (s) => setState(() => _ntripStatus = s),
       );
@@ -246,7 +269,6 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) {
     final f = _nmea.fix;
     final pages = [
-      // Tab 0: Device & Saved CORS
       ListView(padding: const EdgeInsets.all(12), children: [
         Text(_status, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
         const SizedBox(height: 8),
@@ -316,18 +338,22 @@ class _HomeState extends State<Home> {
         Row(children: [
           ElevatedButton(onPressed: _startNtrip, child: const Text('Connect NTRIP')),
           const SizedBox(width: 12),
-          OutlinedButton(onPressed: _ntrip.disconnect, child: const Text('Stop')),
+          OutlinedButton(
+              onPressed: () {
+                _ntrip.disconnect();
+                setState(() {
+                  _lastRtcmPacket = null;
+                  _ntripStatus = 'Stopped';
+                });
+              },
+              child: const Text('Stop')),
         ]),
         Text('$_ntripStatus  |  RTCM: $_rtcmBytes B'),
       ]),
 
-      // Tab 1: Status & H/V Accuracy
       ListView(padding: const EdgeInsets.all(16), children: [
         Text(f.qualityName,
-            style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-                color: f.quality == 4 ? Colors.green : Colors.orange)),
+            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: _satStatusColor)),
         const SizedBox(height: 8),
         Card(
           color: Colors.blueGrey.shade50,
@@ -360,7 +386,6 @@ class _HomeState extends State<Home> {
         ),
       ]),
 
-      // Tab 2: Saved Points
       Column(children: [
         Expanded(
           child: ListView(
@@ -383,7 +408,6 @@ class _HomeState extends State<Home> {
         ),
       ]),
 
-      // Tab 3: Pro Satellite Map + 5 Rubber-Band Lines
       MapPage(
         fix: f,
         savedPoints: _points.map((p) => LatLng(p.lat, p.lon)).toList(),
@@ -395,11 +419,41 @@ class _HomeState extends State<Home> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('M.F PLUS', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('M.F PLUS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+            const SizedBox(width: 8),
+            // Live Satellite Status Badge (Green=Fixed, Yellow=Float, Blue=GPS, Red=None)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: _satStatusColor,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.satellite_alt, color: Colors.white, size: 15),
+                  const SizedBox(width: 3),
+                  Text('${f.sats}',
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            // Live CORS Station Status Badge (Green=Active RTCM, Yellow=Connecting, Red=Off)
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: _corsStatusColor,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.cell_tower, color: Colors.white, size: 15),
+            ),
             const Spacer(),
             Text(
-              'H: ${f.effectiveHAcc != null ? "${f.effectiveHAcc!.toStringAsFixed(3)}m" : "-"} | V: ${f.effectiveVAcc != null ? "${f.effectiveVAcc!.toStringAsFixed(3)}m" : "-"}',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blue),
+              'H:${f.effectiveHAcc != null ? "${f.effectiveHAcc!.toStringAsFixed(2)}m" : "-"}\nV:${f.effectiveVAcc != null ? "${f.effectiveVAcc!.toStringAsFixed(2)}m" : "-"}',
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black87),
             ),
           ],
         ),
