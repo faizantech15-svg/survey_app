@@ -32,14 +32,14 @@ jobs:
 
       - name: Add Android permissions, App Name and patch plugins
         run: |
-          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' android/app/build.gradle*
-          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle*
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/g' android/app/build.gradle*
+          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 36/g' android/app/build.gradle*
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle*
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle*
           sed -i 's/android:label="[^"]*"/android:label="M.F PLUS"/g' android/app/src/main/AndroidManifest.xml
           sed -i 's/<application/<uses-permission android:name="android.permission.BLUETOOTH" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" \/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           flutter pub get
-          find ~/.pub-cache -name "build.gradle" -exec sed -i 's/jcenter()/mavenCentral()/g; s/compileSdkVersion 3[0-4]/compileSdkVersion 35/g; s/compileSdk 3[0-4]/compileSdk 35/g' {} +
+          find ~/.pub-cache -name "build.gradle" -exec sed -i 's/jcenter()/mavenCentral()/g; s/compileSdkVersion 3[0-5]/compileSdkVersion 36/g; s/compileSdk 3[0-5]/compileSdk 36/g' {} +
 
       - name: Build APK
         run: flutter build apk --release
@@ -49,4 +49,3 @@ jobs:
         with:
           name: MF-PLUS-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          
