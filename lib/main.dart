@@ -28,6 +28,24 @@ class SurveyPoint {
   final String quality;
   final DateTime t;
   SurveyPoint(this.name, this.lat, this.lon, this.alt, this.quality, this.t);
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'lat': lat,
+        'lon': lon,
+        'alt': alt,
+        'quality': quality,
+        't': t.toIso8601String(),
+      };
+
+  factory SurveyPoint.fromJson(Map<String, dynamic> j) => SurveyPoint(
+        j['name'],
+        (j['lat'] as num).toDouble(),
+        (j['lon'] as num).toDouble(),
+        (j['alt'] as num).toDouble(),
+        j['quality'] ?? '',
+        DateTime.tryParse(j['t'] ?? '') ?? DateTime.now(),
+      );
 }
 
 class Home extends StatefulWidget {
@@ -50,7 +68,6 @@ class _HomeState extends State<Home> {
   List<BluetoothDevice> _bonded = [];
   List<UsbDevice> _usbDevices = [];
   int _baudRate = 460800;
-  double _laggiHath = 6.5;
   bool _usePhoneGpsFallback = true;
   DateTime? _lastRtkPacket;
   DateTime? _lastRtcmPacket;
@@ -84,25 +101,26 @@ class _HomeState extends State<Home> {
   Color get _satStatusColor {
     final f = _nmea.fix;
     if (f.isPhoneGps) return Colors.blue;
-    if (f.quality == 4) return Colors.green; // RTK Fixed -> Green
-    if (f.quality == 5 || f.quality == 2) return Colors.amber.shade700; // Float -> Yellow
-    if (f.quality == 1) return Colors.blue; // Single GPS -> Blue
-    return Colors.red; // No Fix -> Red
+    if (f.quality == 4) return Colors.green;
+    if (f.quality == 5 || f.quality == 2) return Colors.amber.shade700;
+    if (f.quality == 1) return Colors.blue;
+    return Colors.red;
   }
 
   Color get _corsStatusColor {
     if (_lastRtcmPacket != null &&
         DateTime.now().difference(_lastRtcmPacket!).inSeconds < 6) {
-      return Colors.green; // Active RTCM stream -> Green
+      return Colors.green;
     }
     if (_ntripStatus.toLowerCase().contains('connect')) {
-      return Colors.amber.shade700; // Connecting / Idle -> Yellow
+      return Colors.amber.shade700;
     }
-    return Colors.red; // Disconnected -> Red
+    return Colors.red;
   }
 
   Future<void> _loadSavedPrefs() async {
     final prefs = await SharedPreferences.getInstance();
+    final savedPtsRaw = prefs.getString('saved_points_json');
     setState(() {
       host.text = prefs.getString('ntrip_host') ?? '';
       port.text = prefs.getString('ntrip_port') ?? '2101';
@@ -110,7 +128,11 @@ class _HomeState extends State<Home> {
       user.text = prefs.getString('ntrip_user') ?? '';
       pass.text = prefs.getString('ntrip_pass') ?? '';
       _baudRate = prefs.getInt('usb_baud') ?? 460800;
-      _laggiHath = prefs.getDouble('laggi_hath') ?? 6.5;
+      if (savedPtsRaw != null) {
+        final list = jsonDecode(savedPtsRaw) as List;
+        _points.clear();
+        _points.addAll(list.map((e) => SurveyPoint.fromJson(e)));
+      }
     });
   }
 
@@ -122,7 +144,12 @@ class _HomeState extends State<Home> {
     await prefs.setString('ntrip_user', user.text);
     await prefs.setString('ntrip_pass', pass.text);
     await prefs.setInt('usb_baud', _baudRate);
-    await prefs.setDouble('laggi_hath', _laggiHath);
+  }
+
+  Future<void> _persistPoints() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+        'saved_points_json', jsonEncode(_points.map((e) => e.toJson()).toList()));
   }
 
   Future<void> _startPhoneGps() async {
@@ -245,6 +272,13 @@ class _HomeState extends State<Home> {
     final name = '${prefix.text}${_points.length + 1}';
     setState(() => _points.add(
         SurveyPoint(name, f.lat!, f.lon!, f.alt ?? 0, f.qualityName, DateTime.now())));
+    _persistPoints();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Saved: $name (${f.qualityName})'),
+        duration: const Duration(seconds: 1),
+      ),
+    );
   }
 
   Future<void> _export() async {
@@ -287,31 +321,15 @@ class _HomeState extends State<Home> {
             },
           ),
           const Spacer(),
-          TextButton.icon(
-              onPressed: _loadDevices, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
-        ]),
-        Row(children: [
-          const Text('लग्गी (Laggi): '),
-          DropdownButton<double>(
-            value: _laggiHath,
-            items: const [
-              DropdownMenuItem(value: 5.5, child: Text('5.5 हाथ')),
-              DropdownMenuItem(value: 6.0, child: Text('6.0 हाथ')),
-              DropdownMenuItem(value: 6.5, child: Text('6.5 हाथ')),
-            ],
-            onChanged: (v) {
-              if (v != null) {
-                setState(() => _laggiHath = v);
-                _savePrefs();
-              }
-            },
-          ),
-          const Spacer(),
           Switch(
               value: _usePhoneGpsFallback,
               onChanged: (v) => setState(() => _usePhoneGpsFallback = v)),
           const Text('Phone GPS'),
+          TextButton.icon(
+              onPressed: _loadDevices, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
         ]),
+        const Text('मानक इकाई: 1 कट्ठा = 4.366 डिसमिल (20 धुर)',
+            style: TextStyle(fontSize: 12, color: Colors.black54, fontWeight: FontWeight.bold)),
         const Divider(),
         const Text('USB Devices (OTG)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
         if (_usbDevices.isEmpty) const Text('Koi USB device nahi mila (OTG lagake Refresh dabaye)'),
@@ -388,15 +406,26 @@ class _HomeState extends State<Home> {
 
       Column(children: [
         Expanded(
-          child: ListView(
-            children: _points
-                .map((p) => ListTile(
+          child: _points.isEmpty
+              ? const Center(child: Text('Abhi koi point record nahi hua hai'))
+              : ListView.builder(
+                  itemCount: _points.length,
+                  itemBuilder: (ctx, i) {
+                    final p = _points[i];
+                    return ListTile(
                       title: Text('${p.name} (${p.quality})'),
                       subtitle: Text(
                           '${p.lat.toStringAsFixed(8)}, ${p.lon.toStringAsFixed(8)} | Alt: ${p.alt.toStringAsFixed(2)}m'),
-                    ))
-                .toList(),
-          ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline, color: Colors.red),
+                        onPressed: () {
+                          setState(() => _points.removeAt(i));
+                          _persistPoints();
+                        },
+                      ),
+                    );
+                  },
+                ),
         ),
         Padding(
           padding: const EdgeInsets.all(8),
@@ -411,7 +440,8 @@ class _HomeState extends State<Home> {
       MapPage(
         fix: f,
         savedPoints: _points.map((p) => LatLng(p.lat, p.lon)).toList(),
-        laggiHath: _laggiHath,
+        savedNames: _points.map((p) => p.name).toList(),
+        onRecordPoint: _savePoint,
       ),
     ];
 
@@ -421,7 +451,7 @@ class _HomeState extends State<Home> {
           children: [
             const Text('M.F PLUS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
             const SizedBox(width: 8),
-            // Live Satellite Status Badge (Green=Fixed, Yellow=Float, Blue=GPS, Red=None)
+            // Compact 15px Satellite Status Badge
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               decoration: BoxDecoration(
@@ -440,7 +470,7 @@ class _HomeState extends State<Home> {
               ),
             ),
             const SizedBox(width: 6),
-            // Live CORS Station Status Badge (Green=Active RTCM, Yellow=Connecting, Red=Off)
+            // Compact 15px CORS Tower Status Badge
             Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
