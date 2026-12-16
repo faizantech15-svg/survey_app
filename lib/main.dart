@@ -275,7 +275,7 @@ class _HomeState extends State<Home> {
     _persistPoints();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Saved: $name (${f.qualityName})'),
+        content: Text('Recorded: $name (${f.qualityName})'),
         duration: const Duration(seconds: 1),
       ),
     );
@@ -442,6 +442,21 @@ class _HomeState extends State<Home> {
         savedPoints: _points.map((p) => LatLng(p.lat, p.lon)).toList(),
         savedNames: _points.map((p) => p.name).toList(),
         onRecordPoint: _savePoint,
+        onOpenPointsTab: () => setState(() => _tabIndex = 2),
+        onAddManualPoint: (name, lat, lon) {
+          setState(() => _points.add(SurveyPoint(name, lat, lon, 0, 'Manual', DateTime.now())));
+          _persistPoints();
+        },
+        onMovePoint: (idx, lat, lon) {
+          final old = _points[idx];
+          setState(() =>
+              _points[idx] = SurveyPoint(old.name, lat, lon, old.alt, old.quality, old.t));
+          _persistPoints();
+        },
+        onDeletePoint: (idx) {
+          setState(() => _points.removeAt(idx));
+          _persistPoints();
+        },
       ),
     ];
 
@@ -451,7 +466,6 @@ class _HomeState extends State<Home> {
           children: [
             const Text('M.F PLUS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
             const SizedBox(width: 8),
-            // Compact 15px Satellite Status Badge
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               decoration: BoxDecoration(
@@ -470,7 +484,6 @@ class _HomeState extends State<Home> {
               ),
             ),
             const SizedBox(width: 6),
-            // Compact 15px CORS Tower Status Badge
             Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
