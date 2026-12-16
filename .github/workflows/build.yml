@@ -30,8 +30,10 @@ jobs:
           flutter create --platforms=android --project-name mf_plus .
           rm -rf lib && cp -r /tmp/bak/lib lib && cp /tmp/bak/pubspec.yaml pubspec.yaml
 
-      - name: Add Android permissions, App Name and fix legacy plugins
+      - name: Add Android permissions, App Name and fix SDK versions
         run: |
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' android/app/build.gradle*
+          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle*
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle*
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle*
           sed -i 's/android:label="[^"]*"/android:label="M.F PLUS"/g' android/app/src/main/AndroidManifest.xml
