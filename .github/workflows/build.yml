@@ -24,13 +24,14 @@ jobs:
         run: |
           rm -f lib/temp.txt
           mkdir -p /tmp/bak && cp -r lib pubspec.yaml /tmp/bak/
-          flutter create --platforms=android --project-name survey_app .
+          flutter create --platforms=android --project-name mf_plus .
           rm -rf lib && cp -r /tmp/bak/lib lib && cp /tmp/bak/pubspec.yaml pubspec.yaml
 
-      - name: Add Android permissions and fix SDK versions
+      - name: Add Android permissions, App Name and fix SDK versions
         run: |
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle*
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle*
+          sed -i 's/android:label="[^"]*"/android:label="M.F PLUS"/g' android/app/src/main/AndroidManifest.xml
           sed -i 's/<application/<uses-permission android:name="android.permission.BLUETOOTH" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" \/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           cat << 'EOF' >> android/build.gradle.kts
 
@@ -55,5 +56,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: survey-app-apk
+          name: MF-PLUS-apk
           path: build/app/outputs/flutter-apk/app-release.apk
