@@ -125,11 +125,11 @@ class _MapPageState extends State<MapPage> {
 
   String get _tileUrl {
     if (_mapMode == 0) {
-      return 'https://google.com{x}&y={y}&z={z}';
+      return 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}';
     } else if (_mapMode == 1) {
-      return 'https://google.com{x}&y={y}&z={z}';
+      return 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}';
     } else {
-      return 'https://openstreetmap.org{z}/{x}/{y}.png';
+      return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
     }
   }
 
@@ -564,4 +564,162 @@ class _MapPageState extends State<MapPage> {
                       (a.longitude + pos.longitude) / 2.0,
                     );
                     final dMeters = SurveyUnits.haversineMeters(
-                        a.latitude, a.longitude, pos.latitude, pos.lon
+                        a.latitude, a.longitude, pos.latitude, pos.longitude);
+                    final dFeet = dMeters * 3.280839895;
+                    return Marker(
+                      point: mid,
+                      width: 115,
+                      height: 24,
+                      child: Container(
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.82),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          '${dFeet.toStringAsFixed(2)} feet',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    );
+                  }),
+                if (_activeTool == 'area')
+                  ...List.generate(_areaPoints.length, (i) {
+                    return Marker(
+                      point: _areaPoints[i],
+                      width: 26,
+                      height: 26,
+                      child: CircleAvatar(
+                        backgroundColor: Colors.greenAccent,
+                        child: Text('${i + 1}',
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black)),
+                      ),
+                    );
+                  }),
+                ...List.generate(widget.savedPoints.length, (i) {
+                  final label = i < widget.savedNames.length ? widget.savedNames[i] : 'P${i + 1}';
+                  final isSelected = _selectedPointIndex == i;
+                  return Marker(
+                    point: _applyShift(widget.savedPoints[i]),
+                    width: 60,
+                    height: 36,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: isSelected ? Colors.orange : Colors.red.shade800,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(label,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                        ),
+                        Icon(Icons.circle,
+                            color: isSelected ? Colors.orangeAccent : Colors.redAccent, size: 12),
+                      ],
+                    ),
+                  );
+                }),
+                if (pos != null)
+                  Marker(
+                    point: pos,
+                    width: 36,
+                    height: 36,
+                    child: const Icon(Icons.my_location, color: Colors.lightBlueAccent, size: 32),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        if (_activeTool == 'area' && _areaPoints.length >= 3)
+          Positioned(
+            top: 8,
+            left: 8,
+            right: 8,
+            child: Card(
+              color: Colors.black.withOpacity(0.82),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        SurveyUnits.formatArea(areaSqM),
+                        style: const TextStyle(
+                            color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.redAccent),
+                      onPressed: () => setState(() => _areaPoints.clear()),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          right: 10,
+          bottom: 16,
+          child: Column(
+            children: [
+              FloatingActionButton.small(
+                heroTag: 'sw_tools',
+                onPressed: _openSwToolsSheet,
+                child: const Icon(Icons.tune),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'pink_pts',
+                backgroundColor: Colors.pink.shade600,
+                onPressed: widget.onOpenPointsTab,
+                child: Badge(
+                  label: Text('${widget.savedPoints.length}'),
+                  child: const Icon(Icons.list_alt, color: Colors.white),
+                ),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'red_rec',
+                backgroundColor: Colors.red.shade700,
+                onPressed: pos == null ? null : widget.onRecordPoint,
+                child: const Icon(Icons.add_location_alt, color: Colors.white),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'sat',
+                onPressed: () => setState(() => _mapMode = (_mapMode + 1) % 3),
+                child: Icon(_mapMode == 2 ? Icons.map : Icons.satellite_alt),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'shift',
+                onPressed: _openShiftDialog,
+                child: const Icon(Icons.open_with),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'loc',
+                onPressed: () {
+                  if (pos != null) {
+                    _mapController.move(pos, 19);
+                  }
+                },
+                child: const Icon(Icons.gps_fixed),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
