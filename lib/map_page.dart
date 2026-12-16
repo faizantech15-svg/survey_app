@@ -36,29 +36,22 @@ class MapPage extends StatefulWidget {
 
 class _MapPageState extends State<MapPage> {
   final _mapController = MapController();
-  int _mapMode = 0; // 0 = Google Hybrid, 1 = Google Satellite, 2 = Street Map
+  int _mapMode = 0;
   bool _centeredOnce = false;
-
-  // Tool modes: 'rubber', 'area', 'add_pt', 'move_pt', 'del_pt'
   String _activeTool = 'rubber';
   bool _snapEnabled = true;
   int? _selectedPointIndex;
 
   double _shiftEastFeet = 0.0;
   double _shiftNorthFeet = 0.0;
-
   final List<LatLng> _rubberAnchors = [];
   final List<LatLng> _areaPoints = [];
-
-  // Imported Vector Polylines (KML / GeoJSON / DXF)
   final List<List<LatLng>> _vectorLines = [];
-  String? _loadedVectorName;
 
-  // Georeferenced Image Overlay (JPG / PNG Cadastral Map)
   File? _overlayImageFile;
   LatLngBounds? _overlayBounds;
   double _overlayOpacity = 0.65;
-  int _geoStep = 0; // 0 = idle, 1 = pick corner 1 on map, 2 = pick corner 2 on map
+  int _geoStep = 0;
   LatLng? _geoCorner1;
 
   LatLng? get _currentPos {
@@ -87,7 +80,7 @@ class _MapPageState extends State<MapPage> {
   LatLng _snapIfNeeded(LatLng tap) {
     if (!_snapEnabled || widget.savedPoints.isEmpty) return tap;
     LatLng best = tap;
-    double minMeters = 4.5; // ~15 feet snap radius
+    double minMeters = 4.5;
     for (final p in widget.savedPoints) {
       final shifted = _applyShift(p);
       final d = SurveyUnits.haversineMeters(
@@ -155,7 +148,7 @@ class _MapPageState extends State<MapPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Georeference Step 1: नक्शे के पहले कोने (Top-Left) की जगह मैप पर टैप करें'),
+            content: Text('Georeference Step 1: नक्शे के Top-Left कोने की जगह मैप पर टैप करें'),
             duration: Duration(seconds: 4),
           ),
         );
@@ -163,7 +156,6 @@ class _MapPageState extends State<MapPage> {
       return;
     }
 
-    // Parse KML / GeoJSON / CSV coordinates
     try {
       final content = await File(path).readAsString();
       final lines = <List<LatLng>>[];
@@ -184,9 +176,6 @@ class _MapPageState extends State<MapPage> {
       } else if (lower.endsWith('.geojson') || lower.endsWith('.json')) {
         final data = jsonDecode(content);
         void extractCoords(dynamic node) {
-          if (node is List && node.isNotEmpty && node[0] is num && node.length >= 2) {
-            return;
-          }
           if (node is List) {
             final pts = <LatLng>[];
             for (final item in node) {
@@ -207,7 +196,6 @@ class _MapPageState extends State<MapPage> {
         setState(() {
           _vectorLines.clear();
           _vectorLines.addAll(lines);
-          _loadedVectorName = res.files.single.name;
         });
         _mapController.move(lines.first.first, 18);
       }
@@ -300,7 +288,7 @@ class _MapPageState extends State<MapPage> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.add_location, color: Colors.orange),
-                  title: const Text('Add Point (नक्शे पर टैप करके जोड़ें)'),
+                  title: const Text('Add Point (Tap on Map)'),
                   selected: _activeTool == 'add_pt',
                   onTap: () {
                     setState(() => _activeTool = 'add_pt');
@@ -309,7 +297,7 @@ class _MapPageState extends State<MapPage> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.edit_location_alt, color: Colors.purple),
-                  title: const Text('Add Coordinate (Lat/Lon लिखकर जोड़ें)'),
+                  title: const Text('Add Coordinate (Lat/Lon)'),
                   onTap: () {
                     Navigator.pop(ctx);
                     _openAddCoordinateDialog();
@@ -317,7 +305,7 @@ class _MapPageState extends State<MapPage> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.open_with, color: Colors.teal),
-                  title: const Text('Move Point (पॉइंट चुनें फिर नई जगह टैप करें)'),
+                  title: const Text('Move Point'),
                   selected: _activeTool == 'move_pt',
                   onTap: () {
                     setState(() {
@@ -329,7 +317,7 @@ class _MapPageState extends State<MapPage> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.delete_forever, color: Colors.red),
-                  title: const Text('Delete Point (पॉइंट पर टैप करके हटाएं)'),
+                  title: const Text('Delete Point'),
                   selected: _activeTool == 'del_pt',
                   onTap: () {
                     setState(() => _activeTool = 'del_pt');
@@ -348,7 +336,7 @@ class _MapPageState extends State<MapPage> {
                 if (_overlayImageFile != null)
                   Column(
                     children: [
-                      Text('नक्शा पारदर्शिता (Opacity): ${(_overlayOpacity * 100).round()}%'),
+                      Text('Opacity: ${(_overlayOpacity * 100).round()}%'),
                       Slider(
                         value: _overlayOpacity,
                         min: 0.1,
@@ -377,11 +365,10 @@ class _MapPageState extends State<MapPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Satellite Map Shift Fix (Offset)',
+              const Text('Satellite Map Shift Fix',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              const SizedBox(height: 8),
               Text(
-                  'East/West: ${_shiftEastFeet.toStringAsFixed(1)} ft  |  North/South: ${_shiftNorthFeet.toStringAsFixed(1)} ft'),
+                  'E/W: ${_shiftEastFeet.toStringAsFixed(1)} ft | N/S: ${_shiftNorthFeet.toStringAsFixed(1)} ft'),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
@@ -435,7 +422,6 @@ class _MapPageState extends State<MapPage> {
   void _handleMapTap(LatLng rawTap) {
     final tap = _snapIfNeeded(rawTap);
 
-    // 2-Point Georeference Workflow
     if (_geoStep == 1) {
       setState(() {
         _geoCorner1 = tap;
@@ -443,7 +429,7 @@ class _MapPageState extends State<MapPage> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Georeference Step 2: अब नक्शे के दूसरे कोने (Bottom-Right) की जगह मैप पर टैप करें'),
+          content: Text('Georeference Step 2: अब Bottom-Right कोने की जगह मैप पर टैप करें'),
           duration: Duration(seconds: 4),
         ),
       );
@@ -521,7 +507,6 @@ class _MapPageState extends State<MapPage> {
               maxZoom: 22,
               userAgentPackageName: 'com.mfplus.survey',
             ),
-            // Georeferenced Cadastral Map Overlay (JPG / PNG)
             if (_overlayImageFile != null && _overlayBounds != null)
               OverlayImageLayer(
                 overlayImages: [
@@ -532,7 +517,6 @@ class _MapPageState extends State<MapPage> {
                   ),
                 ],
               ),
-            // Imported KML / GeoJSON Lines
             if (_vectorLines.isNotEmpty)
               PolylineLayer(
                 polylines: _vectorLines
@@ -562,4 +546,22 @@ class _MapPageState extends State<MapPage> {
               ),
             MarkerLayer(
               markers: [
-                if (_act
+                if (_activeTool == 'rubber')
+                  ...List.generate(_rubberAnchors.length, (i) {
+                    return Marker(
+                      point: _rubberAnchors[i],
+                      width: 34,
+                      height: 34,
+                      alignment: Alignment.topCenter,
+                      child: const Icon(Icons.location_on, color: Colors.yellow, size: 34),
+                    );
+                  }),
+                if (_activeTool == 'rubber' && pos != null)
+                  ...List.generate(_rubberAnchors.length, (i) {
+                    final a = _rubberAnchors[i];
+                    final mid = LatLng(
+                      (a.latitude + pos.latitude) / 2.0,
+                      (a.longitude + pos.longitude) / 2.0,
+                    );
+                    final dMeters = SurveyUnits.haversineMeters(
+                        a.latitude, a.longitude, pos.latitude, pos.lon
