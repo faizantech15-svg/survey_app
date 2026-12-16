@@ -22,14 +22,12 @@ class MapPage extends StatefulWidget {
 
 class _MapPageState extends State<MapPage> {
   final _mapController = MapController();
-  bool _satellite = true;
-  bool _followMe = true;
+  int _mapMode = 0; // 0 = Google Hybrid, 1 = Google Satellite Pure, 2 = Street Map
+  bool _centeredOnce = false;
 
-  // Satellite Shift Offset in Feet (East/West and North/South)
   double _shiftEastFeet = 0.0;
   double _shiftNorthFeet = 0.0;
 
-  // Up to 5 live rubber-band anchor points
   final List<LatLng> _rubberAnchors = [];
   static const List<Color> _lineColors = [
     Colors.yellow,
@@ -42,6 +40,18 @@ class _MapPageState extends State<MapPage> {
   LatLng? get _currentPos {
     if (widget.fix.lat == null || widget.fix.lon == null) return null;
     return LatLng(widget.fix.lat!, widget.fix.lon!);
+  }
+
+  @override
+  void didUpdateWidget(covariant MapPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final pos = _currentPos;
+    if (pos != null && !_centeredOnce) {
+      _centeredOnce = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _mapController.move(pos, 18.5);
+      });
+    }
   }
 
   LatLng _applyShift(LatLng p) {
@@ -66,6 +76,16 @@ class _MapPageState extends State<MapPage> {
     return area.abs() / 2.0;
   }
 
+  String get _tileUrl {
+    if (_mapMode == 0) {
+      return 'https://google.com{x}&y={y}&z={z}';
+    } else if (_mapMode == 1) {
+      return 'https://google.com{x}&y={y}&z={z}';
+    } else {
+      return 'https://openstreetmap.org{z}/{x}/{y}.png';
+    }
+  }
+
   void _openShiftDialog() {
     showModalBottomSheet(
       context: context,
@@ -78,7 +98,8 @@ class _MapPageState extends State<MapPage> {
               const Text('Satellite Map Shift Fix (Offset)',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
               const SizedBox(height: 8),
-              Text('East/West Shift: ${_shiftEastFeet.toStringAsFixed(1)} ft  |  North/South: ${_shiftNorthFeet.toStringAsFixed(1)} ft'),
+              Text(
+                  'East/West: ${_shiftEastFeet.toStringAsFixed(1)} ft  |  North/South: ${_shiftNorthFeet.toStringAsFixed(1)} ft'),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
@@ -131,7 +152,8 @@ class _MapPageState extends State<MapPage> {
 
   @override
   Widget build(BuildContext context) {
-    final pos = _currentPos;
+    final rawPos = _currentPos;
+    final pos = rawPos != null ? _applyShift(rawPos) : null;
     final center = pos ?? const LatLng(25.9997, 86.4651);
     final areaSqM = _polygonAreaSqM(_rubberAnchors);
 
@@ -141,7 +163,7 @@ class _MapPageState extends State<MapPage> {
           mapController: _mapController,
           options: MapOptions(
             initialCenter: center,
-            initialZoom: 19,
+            initialZoom: 18,
             maxZoom: 22,
             onTap: (tapPos, latlng) {
               setState(() {
@@ -154,9 +176,9 @@ class _MapPageState extends State<MapPage> {
           ),
           children: [
             TileLayer(
-              urlTemplate: _satellite
-                  ? 'https://arcgisonline.com{z}/{y}/{x}'
-                  : 'https://openstreetmap.org{z}/{x}/{y}.png',
+              urlTemplate: _tileUrl,
+              maxNativeZoom: 19,
+              maxZoom: 22,
               userAgentPackageName: 'com.mfplus.survey',
             ),
             if (_rubberAnchors.length >= 3)
@@ -196,7 +218,7 @@ class _MapPageState extends State<MapPage> {
                   );
                 }),
                 ...widget.savedPoints.map((pt) => Marker(
-                      point: pt,
+                      point: _applyShift(pt),
                       width: 14,
                       height: 14,
                       child: const Icon(Icons.circle, color: Colors.red, size: 14),
@@ -204,15 +226,14 @@ class _MapPageState extends State<MapPage> {
                 if (pos != null)
                   Marker(
                     point: pos,
-                    width: 36,
-                    height: 36,
-                    child: const Icon(Icons.my_location, color: Colors.blueAccent, size: 32),
+                    width: 38,
+                    height: 38,
+                    child: const Icon(Icons.my_location, color: Colors.cyanAccent, size: 34),
                   ),
               ],
             ),
           ],
         ),
-        // Top Live Rubber-Band Distance & Area HUD
         Positioned(
           top: 8,
           left: 8,
@@ -273,7 +294,6 @@ class _MapPageState extends State<MapPage> {
             ),
           ),
         ),
-        // Right Side Quick Map Controls
         Positioned(
           right: 10,
           bottom: 16,
@@ -281,8 +301,8 @@ class _MapPageState extends State<MapPage> {
             children: [
               FloatingActionButton.small(
                 heroTag: 'sat',
-                onPressed: () => setState(() => _satellite = !_satellite),
-                child: Icon(_satellite ? Icons.map : Icons.satellite_alt),
+                onPressed: () => setState(() => _mapMode = (_mapMode + 1) % 3),
+                child: Icon(_mapMode == 2 ? Icons.map : Icons.satellite_alt),
               ),
               const SizedBox(height: 8),
               FloatingActionButton.small(
@@ -295,7 +315,7 @@ class _MapPageState extends State<MapPage> {
                 heroTag: 'loc',
                 onPressed: () {
                   if (pos != null) {
-                    _mapController.move(pos, 20);
+                    _mapController.move(pos, 19);
                   }
                 },
                 child: const Icon(Icons.gps_fixed),
