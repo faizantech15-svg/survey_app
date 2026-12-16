@@ -1,43 +1,59 @@
 name: Build APK
+
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [ main, master ]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          channel: 'stable'
+
       - name: Generate android platform files
         run: |
+          rm -f lib/temp.txt
           mkdir -p /tmp/bak && cp -r lib pubspec.yaml /tmp/bak/
           flutter create --platforms=android --project-name survey_app .
           rm -rf lib && cp -r /tmp/bak/lib lib && cp /tmp/bak/pubspec.yaml pubspec.yaml
-      - name: Add Android permissions
+
+      - name: Add Android permissions and fix SDK versions
         run: |
-          python3 - <<'PY'
-          p='android/app/src/main/AndroidManifest.xml'
-          s=open(p).read()
-          perms='''<uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-              <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
-              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
-              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-              '''
-          s=s.replace('<application',perms+'<application',1)
-          open(p,'w').write(s)
-          PY
-      - run: flutter pub get
-      - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle*
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle*
+          sed -i 's/<application/<uses-permission android:name="android.permission.BLUETOOTH" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" \/>\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" \/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          cat << 'EOF' >> android/build.gradle.kts
+
+          subprojects {
+              afterEvaluate {
+                  if (project.hasProperty("android")) {
+                      val android = project.extensions.getByName("android") as com.android.build.gradle.BaseExtension
+                      android.compileSdkVersion(35)
+                      if (android.namespace == null) {
+                          android.namespace = project.group.toString().ifEmpty { "com.example.${project.name.replace("-", "_")}" }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Get dependencies and Build APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: survey-app-apk
           path: build/app/outputs/flutter-apk/app-release.apk
