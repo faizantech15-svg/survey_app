@@ -1,6 +1,13 @@
 import 'dart:math';
 
 class SurveyUnits {
+  static String formatAcc(double? meters) {
+    if (meters == null) return '-';
+    final feet = meters * 3.280839895;
+    final inches = feet * 12.0;
+    return '${meters.toStringAsFixed(3)} m | ${feet.toStringAsFixed(2)} ft | ${inches.toStringAsFixed(1)} in';
+  }
+
   static double haversineMeters(
       double lat1, double lon1, double lat2, double lon2) {
     const r = 6371000.0;
