@@ -100,30 +100,24 @@ jobs:
               with open(gf, "w") as f:
                   f.write(content)
 
-          # 3. Patch ALL legacy plugins (including .gradle.kts like flutter_blue_classic & .gradle like usb_serial)
-          pub_cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")
-          for pg in glob.glob(os.path.join(pub_cache, "*/android/build.gradle*")):
-              with open(pg, "r") as f:
-                  pc = f.read()
-              pkg_name = os.path.basename(os.path.dirname(os.path.dirname(pg))).split("-")[0]
-              changed = False
-              if pg.endswith(".kts"):
-                  if "android {" in pc and "namespace" not in pc:
-                      pc = pc.replace("android {", f'android {{\n    namespace = "com.mfplus.plugin.{pkg_name}"', 1)
-                      changed = True
-                  if "compileSdk" not in pc:
-                      pc = pc.replace("android {", 'android {\n    compileSdk = 34', 1)
-                      changed = True
-              else:
-                  if "android {" in pc and "namespace" not in pc:
-                      pc = pc.replace("android {", f'android {{\n    namespace "com.mfplus.plugin.{pkg_name}"', 1)
-                      changed = True
-                  if "compileSdkVersion" not in pc and "compileSdk " not in pc:
-                      pc = pc.replace("android {", 'android {\n    compileSdkVersion 34', 1)
-                      changed = True
-              if changed:
-                  with open(pg, "w") as f:
-                      f.write(pc)
+          # 3. Universal Gradle init-script to inject namespace & compileSdk=34 into ALL plugins before evaluation
+          gradle_init_dir = os.path.expanduser("~/.gradle/init.d")
+          os.makedirs(gradle_init_dir, exist_ok=True)
+          init_script = '''
+          gradle.beforeProject { proj ->
+              proj.plugins.withId("com.android.library") {
+                  def androidExt = proj.extensions.findByName("android")
+                  if (androidExt != null) {
+                      if (androidExt.namespace == null || androidExt.namespace.isEmpty()) {
+                          androidExt.namespace = "com.mfplus.plugin." + proj.name.replace("-", "_")
+                      }
+                      androidExt.compileSdkVersion(34)
+                  }
+              }
+          }
+          '''
+          with open(os.path.join(gradle_init_dir, "fix_legacy_plugins.gradle"), "w") as f:
+              f.write(init_script)
           EOF
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/mfplus-release.jks
 
