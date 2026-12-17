@@ -8,7 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,97 +33,79 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Configure Android Permissions, Legacy Plugin Patch & Signing
+      - name: Restore and check release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          python3 - << 'EOF'
-          import os, glob
-
-          # 1. AndroidManifest.xml permissions
-          manifest_path = "android/app/src/main/AndroidManifest.xml"
-          with open(manifest_path, "r") as f:
-              manifest = f.read()
-
-          perms = '''
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-              <uses-permission android:name="android.permission.BLUETOOTH"/>
-              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>
-              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-              <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
-              <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
-          '''
-          manifest = manifest.replace("<application", perms + "\n    <application", 1)
-          manifest = manifest.replace('android:label="survey_app"', 'android:label="M.F PLUS"')
-          with open(manifest_path, "w") as f:
-              f.write(manifest)
-
-          # 2. Configure signingConfig & explicit versionCode in build.gradle or build.gradle.kts
-          run_num = os.environ.get("GITHUB_RUN_NUMBER", "100")
-          for gf in glob.glob("android/app/build.gradle*"):
-              with open(gf, "r") as f:
-                  content = f.read()
-              if gf.endswith(".kts"):
-                  content = content.replace("versionCode = flutter.versionCode", f"versionCode = {run_num}")
-                  content = content.replace('versionName = flutter.versionName', f'versionName = "1.0.{run_num}"')
-                  content = content.replace(
-                      'signingConfig = signingConfigs.getByName("debug")',
-                      'signingConfig = signingConfigs.getByName("release")'
-                  )
-                  signing_cfg = '''
-          signingConfigs {
-              create("release") {
-                  storeFile = file("mfplus-release.jks")
-                  storePassword = "mfplus_survey_2026"
-                  keyAlias = "mfplus"
-                  keyPassword = "mfplus_survey_2026"
-              }
-          }
-          '''
-                  content = content.replace("buildTypes {", signing_cfg + "\n    buildTypes {", 1)
-              else:
-                  content = content.replace("versionCode flutterVersionCode.toInteger()", f"versionCode {run_num}")
-                  content = content.replace("versionCode flutter.versionCode", f"versionCode {run_num}")
-                  content = content.replace("versionName flutterVersionName", f'versionName "1.0.{run_num}"')
-                  content = content.replace("versionName flutter.versionName", f'versionName "1.0.{run_num}"')
-                  content = content.replace(
-                      "signingConfig signingConfigs.debug",
-                      "signingConfig signingConfigs.release"
-                  )
-                  signing_cfg = '''
-          signingConfigs {
-              release {
-                  storeFile file("mfplus-release.jks")
-                  storePassword "mfplus_survey_2026"
-                  keyAlias "mfplus"
-                  keyPassword "mfplus_survey_2026"
-              }
-          }
-          '''
-                  content = content.replace("buildTypes {", signing_cfg + "\n    buildTypes {", 1)
-              with open(gf, "w") as f:
-                  f.write(content)
-
-          # 3. Direct replacement in pub-cache plugins
-          pub_cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")
-          for pg in glob.glob(os.path.join(pub_cache, "*/android/build.gradle")):
-              with open(pg, "r") as f:
-                  pc = f.read()
-              pkg_name = os.path.basename(os.path.dirname(os.path.dirname(pg))).split("-")[0]
-              pc = pc.replace("flutter.compileSdkVersion", "34")
-              pc = pc.replace("flutter.minSdkVersion", "21")
-              pc = pc.replace("flutter.targetSdkVersion", "34")
-              if "android {" in pc and "namespace" not in pc:
-                  pc = pc.replace("android {", f'android {{\n    namespace "com.mfplus.plugin.{pkg_name}"', 1)
-              with open(pg, "w") as f:
-                  f.write(pc)
-          EOF
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::KEYSTORE_BASE64 secret khali hai"; exit 1; fi
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/mfplus-release.jks
+          keytool -list -keystore android/app/mfplus-release.jks -storepass mfplus_survey_2026 -alias mfplus
+
+      - name: Patch permissions, version, signing and old plugins
+        run: |
+          python3 - << 'EOF'
+          import glob, os, re
+
+          def read(p):
+              with open(p) as f: return f.read()
+          def write(p, s):
+              with open(p, "w") as f: f.write(s)
+
+          path = "android/app/src/main/AndroidManifest.xml"
+          m = read(path)
+          names = ["INTERNET", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION",
+                   "BLUETOOTH", "BLUETOOTH_ADMIN", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN"]
+          perms = "".join(f'<uses-permission android:name="android.permission.{n}"/>\n    ' for n in names)
+          perms += '<uses-feature android:name="android.hardware.usb.host" android:required="false"/>\n    '
+          m = m.replace("<application", perms + "<application", 1)
+          write(path, m.replace('android:label="survey_app"', 'android:label="M.F PLUS"'))
+
+          run = os.environ["GITHUB_RUN_NUMBER"]
+          files = glob.glob("android/app/build.gradle*")
+          assert files, "build.gradle nahi mila"
+          for gf in files:
+              s = read(gf)
+              kts = gf.endswith(".kts")
+              s, a = re.subn(r"versionCode\b.*", f"versionCode = {run}", s)
+              s, b = re.subn(r"versionName\b.*", f'versionName = "1.0.{run}"', s)
+              rel = 'signingConfigs.getByName("release")' if kts else "signingConfigs.release"
+              s, c = re.subn(r'signingConfig\b\s*=?\s*signingConfigs(\.debug\b|\.getByName\("debug"\))',
+                             f"signingConfig = {rel}", s)
+              assert a and b and c, f"Patch fail: {gf} code={a} name={b} signing={c}"
+              head = 'create("release")' if kts else "release"
+              block = f'''signingConfigs {{
+                  {head} {{
+                      storeFile = file("mfplus-release.jks")
+                      storePassword = "mfplus_survey_2026"
+                      keyAlias = "mfplus"
+                      keyPassword = "mfplus_survey_2026"
+                  }}
+              }}
+
+              buildTypes {{'''
+              write(gf, s.replace("buildTypes {", block, 1))
+
+          cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")
+          for pg in glob.glob(os.path.join(cache, "*/android/build.gradle")):
+              s = read(pg)
+              pkg = os.path.basename(os.path.dirname(os.path.dirname(pg))).split("-")[0]
+              for key, val in (("compileSdkVersion", "34"), ("minSdkVersion", "21"), ("targetSdkVersion", "34")):
+                  s = s.replace("flutter." + key, val)
+              if pkg in ("usb_serial", "flutter_blue_classic"):
+                  s = re.sub(r"(compileSdk(?:Version)?)(\s*=?\s*)\d+", r"\g<1>\g<2>34", s)
+              if "android {" in s and "namespace" not in s:
+                  s = s.replace("android {", f'android {{\n    namespace "com.mfplus.plugin.{pkg}"', 1)
+              write(pg, s)
+          EOF
 
       - name: Build Signed Release APK
         run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          $APKSIGNER verify --print-certs build/app/outputs/flutter-apk/app-release.apk | tee cert.txt
+          if grep -q "CN=Android Debug" cert.txt; then echo "::error::APK debug key se sign hua hai"; exit 1; fi
 
       - name: Rename Output APK
         run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/MF_PLUS_Update.apk
