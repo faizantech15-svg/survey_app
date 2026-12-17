@@ -10,6 +10,8 @@ import 'package:flutter_blue_classic/flutter_blue_classic.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:usb_serial/usb_serial.dart';
 
@@ -67,12 +69,13 @@ class _SplashScreenState extends State<SplashScreen>
       duration: const Duration(milliseconds: 2200),
     );
     _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeIn);
-    _scale = Tween<double>(begin: 0.85, end: 1.0).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack),
-    );
+    _scale = Tween<double>(
+      begin: 0.85,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack));
     _ctrl.forward();
 
-    Timer(const Duration(milliseconds: 6500), () {
+    Timer(const Duration(milliseconds: 3500), () {
       if (mounted) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const SurveyHomePage()),
@@ -218,12 +221,54 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   String _nmeaBuffer = '';
 
+  final LayerManager _layers = LayerManager();
+  int _toolNonce = 0;
+  final List<LatLng> _track = [];
+  DateTime _lastGgaSent = DateTime.fromMillisecondsSinceEpoch(0);
+  final BytesBuilder _ntripHeader = BytesBuilder();
+  bool _ntripHeaderDone = false;
+  bool _ntripWanted = false;
+  Timer? _ntripRetry;
+
   @override
   void initState() {
     super.initState();
+    _layers.addListener(_onLayersChanged);
     _loadAllPrefs();
     _startInternalGpsFallback();
     _startWatchdog();
+  }
+
+  void _onLayersChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _toast(String msg, {int seconds = 3}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          duration: Duration(seconds: seconds),
+        ),
+      );
+  }
+
+  void _toastShare(String label, String path) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text('$label saved:\n$path', maxLines: 3),
+          action: SnackBarAction(
+            label: 'SHARE',
+            onPressed: () => Share.shareXFiles([XFile(path)]),
+          ),
+        ),
+      );
   }
 
   void _speak(String text) {
@@ -250,7 +295,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _userCtrl.text = prefs.getString('ntrip_user') ?? '';
       _passCtrl.text = prefs.getString('ntrip_pass') ?? '';
 
-      final ptsJson = prefs.getString('pts_$_projectName') ??
+      final ptsJson =
+          prefs.getString('pts_$_projectName') ??
           prefs.getString('saved_points_json');
       if (ptsJson != null) {
         final list = jsonDecode(ptsJson) as List;
@@ -259,10 +305,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _savedAlts.clear();
         _savedQualities.clear();
         for (final item in list) {
-          _savedPoints.add(LatLng(
-            (item['lat'] as num).toDouble(),
-            (item['lon'] as num).toDouble(),
-          ));
+          _savedPoints.add(
+            LatLng(
+              (item['lat'] as num).toDouble(),
+              (item['lon'] as num).toDouble(),
+            ),
+          );
           _savedNames.add(item['name']?.toString() ?? 'P');
           _savedAlts.add((item['alt'] as num?)?.toDouble() ?? 0.0);
           _savedQualities.add(item['q']?.toString() ?? 'GPS');
@@ -324,58 +372,90 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       return;
     }
 
-    _phoneGpsSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 0,
-      ),
-    ).listen((pos) {
-      if (!_roverConnected || _usingInternalGps) {
-        setState(() {
-          _usingInternalGps = true;
-          _fix = GnssFix(
-            lat: pos.latitude,
-            lon: pos.longitude,
-            alt: pos.altitude,
-            fixQuality: 1,
-            sats: 12,
-            hdop: 1.0,
-            hAcc: pos.accuracy,
-            vAcc: pos.altitudeAccuracy > 0
-                ? pos.altitudeAccuracy
-                : pos.accuracy * 1.5,
-          );
+    _phoneGpsSub =
+        Geolocator.getPositionStream(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.bestForNavigation,
+            distanceFilter: 0,
+          ),
+        ).listen((pos) {
+          if (!_roverConnected || _usingInternalGps) {
+            setState(() {
+              _usingInternalGps = true;
+              _fix = GnssFix(
+                lat: pos.latitude,
+                lon: pos.longitude,
+                alt: pos.altitude,
+                fixQuality: 1,
+                sats: 12,
+                hdop: 1.0,
+                hAcc: pos.accuracy,
+                vAcc: pos.altitudeAccuracy > 0
+                    ? pos.altitudeAccuracy
+                    : pos.accuracy * 1.5,
+              );
+            });
+          }
         });
-      }
-    });
+  }
+
+  bool _nmeaChecksumOk(String line) {
+    final star = line.indexOf('*');
+    if (star < 0 || line.length < star + 3) return true;
+    var c = 0;
+    for (var i = 1; i < star; i++) {
+      c ^= line.codeUnitAt(i);
+    }
+    final given = int.tryParse(line.substring(star + 1, star + 3), radix: 16);
+    return given == null || given == c;
+  }
+
+  void _recordTrack(GnssFix f) {
+    if (!_trackRecord || f.lat == null || f.lon == null || f.fixQuality == 0) {
+      return;
+    }
+    final p = LatLng(f.lat!, f.lon!);
+    if (_track.isNotEmpty) {
+      final l = _track.last;
+      final d = SurveyUnits.haversineMeters(
+        l.latitude,
+        l.longitude,
+        p.latitude,
+        p.longitude,
+      );
+      if (d < 0.5) return;
+    }
+    _track.add(p);
+  }
+
+  void _forwardGga(String line) {
+    final s = _ntripSocket;
+    if (!_ntripConnected || s == null || _fix.fixQuality == 0) return;
+    final now = DateTime.now();
+    if (now.difference(_lastGgaSent).inSeconds < 5) return;
+    _lastGgaSent = now;
+    try {
+      s.write('$line\r\n');
+    } catch (_) {}
   }
 
   void _onIncomingSerialBytes(Uint8List bytes) {
     _lastRoverPacketTime = DateTime.now();
-    if (_usingInternalGps) {
-      _usingInternalGps = false;
+    _usingInternalGps = false;
+    _nmeaBuffer += ascii.decode(bytes, allowInvalid: true);
+    if (_nmeaBuffer.length > 4096) {
+      _nmeaBuffer = _nmeaBuffer.substring(_nmeaBuffer.length - 1024);
     }
-    final chunk = ascii.decode(bytes, allowInvalid: true);
-    _nmeaBuffer += chunk;
     while (_nmeaBuffer.contains('\n')) {
       final idx = _nmeaBuffer.indexOf('\n');
       final line = _nmeaBuffer.substring(0, idx).trim();
       _nmeaBuffer = _nmeaBuffer.substring(idx + 1);
-      if (line.startsWith('\$')) {
-        final updated = _nmea.parseLine(line);
-        if (updated != null && mounted) {
-          setState(() {
-            _fix = updated;
-          });
-          if (_ntripConnected &&
-              _ntripSocket != null &&
-              line.contains('GGA')) {
-            try {
-              _ntripSocket!.write('$line\r\n');
-            } catch (_) {}
-          }
-        }
-      }
+      if (!line.startsWith('\$') || !_nmeaChecksumOk(line)) continue;
+      final updated = _nmea.parseLine(line);
+      if (updated == null || !mounted) continue;
+      _recordTrack(updated);
+      setState(() => _fix = updated);
+      if (line.contains('GGA')) _forwardGga(line);
     }
   }
 
@@ -392,60 +472,85 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _connectUsb() async {
-    final devices = await UsbSerial.listDevices();
-    if (devices.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No USB OTG receiver detected')),
-        );
+    try {
+      final devices = await UsbSerial.listDevices();
+      if (devices.isEmpty) {
+        _toast('No USB receiver detected');
+        return;
       }
-      return;
+      final port = await devices.first.create();
+      if (port == null) {
+        _toast('Unable to access USB device');
+        return;
+      }
+      final opened = await port.open();
+      if (!opened) {
+        _toast('Unable to open USB port');
+        return;
+      }
+
+      await port.setDTR(true);
+      await port.setRTS(true);
+      await port.setPortParameters(
+        _baudRate,
+        UsbPort.DATABITS_8,
+        UsbPort.STOPBITS_1,
+        UsbPort.PARITY_NONE,
+      );
+
+      _usbSub?.cancel();
+      _usbSub = port.inputStream?.listen(
+        _onIncomingSerialBytes,
+        onDone: () {
+          _disconnectRover();
+        },
+      );
+
+      setState(() {
+        _usbPort = port;
+        _roverConnected = true;
+        _usingInternalGps = false;
+        _lastRoverPacketTime = DateTime.now();
+      });
+      _speak('Receiver connected (USB)');
+      _toast('Rover connected (USB)', seconds: 2);
+    } catch (e) {
+      _toast('USB error: $e');
     }
-    final port = await devices.first.create();
-    if (port == null) return;
-    final opened = await port.open();
-    if (!opened) return;
+  }
 
-    await port.setDTR(true);
-    await port.setRTS(true);
-    await port.setPortParameters(
-      _baudRate,
-      UsbPort.DATABITS_8,
-      UsbPort.STOPBITS_1,
-      UsbPort.PARITY_NONE,
-    );
-
-    _usbSub?.cancel();
-    _usbSub = port.inputStream?.listen(_onIncomingSerialBytes, onDone: () {
-      _disconnectRover();
-    });
-
-    setState(() {
-      _usbPort = port;
-      _roverConnected = true;
-      _usingInternalGps = false;
-      _lastRoverPacketTime = DateTime.now();
-    });
-    _speak('Receiver connected (USB)');
+  Future<bool> _ensureBtPermission() async {
+    final r = await [
+      Permission.bluetoothConnect,
+      Permission.bluetoothScan,
+    ].request();
+    final s = r[Permission.bluetoothConnect];
+    if (s != null && s.isPermanentlyDenied) {
+      _toast('Bluetooth permission denied. Enable it in App Settings.');
+      return false;
+    }
+    return true;
   }
 
   Future<void> _connectBluetooth() async {
     if (_btDeviceAddress.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Select Bluetooth device first')),
-        );
-      }
+      _toast('Select a Bluetooth device first');
       return;
     }
+    if (!await _ensureBtPermission()) return;
     try {
       final conn = await _bluetooth.connect(_btDeviceAddress);
-      if (conn == null) return;
+      if (conn == null) {
+        _toast('Bluetooth connection failed');
+        return;
+      }
       _btSub?.cancel();
-      _btSub = conn.input?.listen(_onIncomingSerialBytes, onDone: () {
-        _disconnectRover();
-      });
+      _btSub = conn.input?.listen(
+        _onIncomingSerialBytes,
+        onDone: () {
+          _disconnectRover();
+        },
+      );
       setState(() {
         _btConn = conn;
         _roverConnected = true;
@@ -453,19 +558,24 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _lastRoverPacketTime = DateTime.now();
       });
       _speak('Receiver connected (BT)');
+      _toast('Rover connected (Bluetooth)', seconds: 2);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Bluetooth error: $e')));
-      }
+      _toast('Bluetooth error: $e');
     }
   }
 
   Future<void> _disconnectRover() async {
     await _usbSub?.cancel();
-    await _usbPort?.close();
+    _usbSub = null;
+    try {
+      await _usbPort?.close();
+    } catch (_) {}
     await _btSub?.cancel();
-    _btConn?.dispose();
+    _btSub = null;
+    try {
+      _btConn?.dispose();
+    } catch (_) {}
+    if (!mounted) return;
     setState(() {
       _usbPort = null;
       _btConn = null;
@@ -475,88 +585,151 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _speak('Receiver disconnected');
   }
 
+  // ---- NTRIP / CORS --------------------------------------------------------
+
   Future<void> _toggleNtrip() async {
-    if (_ntripConnected) {
-      _ntripSocket?.destroy();
-      setState(() {
-        _ntripSocket = null;
-        _ntripConnected = false;
-        _ntripStatus = 'Disconnected';
-      });
-      _speak('CORS Disconnected');
+    if (_ntripWanted) {
+      _stopNtrip();
+      _speak('CORS disconnected');
       return;
     }
+    final host = _hostCtrl.text.trim();
+    final mount = _mountCtrl.text.trim();
+    if (host.isEmpty || mount.isEmpty) {
+      _toast('Enter CORS host and mountpoint');
+      return;
+    }
+    if (int.tryParse(_portCtrl.text.trim()) == null) {
+      _toast('Invalid port number');
+      return;
+    }
+    await _saveSettings();
+    _ntripWanted = true;
+    await _startNtrip();
+  }
 
+  Future<void> _startNtrip() async {
+    if (!_ntripWanted || !mounted) return;
     final host = _hostCtrl.text.trim();
     final port = int.tryParse(_portCtrl.text.trim()) ?? 2101;
     final mount = _mountCtrl.text.trim();
-    final user = _userCtrl.text.trim();
-    final pass = _passCtrl.text.trim();
-
-    if (host.isEmpty || mount.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter CORS host and mountpoint')),
-      );
-      return;
-    }
-
-    await _saveSettings();
+    final auth = base64Encode(
+      utf8.encode('${_userCtrl.text.trim()}:${_passCtrl.text.trim()}'),
+    );
+    _ntripRetry?.cancel();
     setState(() => _ntripStatus = 'Connecting...');
-
+    _ntripHeader.clear();
+    _ntripHeaderDone = false;
+    _lastGgaSent = DateTime.fromMillisecondsSinceEpoch(0);
     try {
-      final socket =
-          await Socket.connect(host, port, timeout: const Duration(seconds: 8));
-      final auth = base64Encode(utf8.encode('$user:$pass'));
-      final req = 'GET /$mount HTTP/1.0\r\n'
-          'User-Agent: NTRIP MF_PLUS/1.0\r\n'
-          'Authorization: Basic $auth\r\n\r\n';
-      socket.write(req);
-
-      socket.listen(
-        (Uint8List rtcmData) {
-          if (!_ntripConnected) {
-            final headerCheck = ascii.decode(rtcmData, allowInvalid: true);
-            if (headerCheck.contains('200 OK') ||
-                headerCheck.contains('ICY 200')) {
-              setState(() {
-                _ntripConnected = true;
-                _ntripStatus = 'RTCM Streaming';
-              });
-              _speak('CORS connected');
-            }
-          }
-          if (_roverConnected && _usbPort != null) {
-            _usbPort!.write(rtcmData);
-          } else if (_roverConnected && _btConn != null) {
-            _btConn!.output.add(rtcmData);
-          }
-        },
-        onDone: () {
-          if (mounted) {
-            setState(() {
-              _ntripConnected = false;
-              _ntripStatus = 'Disconnected';
-            });
-          }
-        },
-        onError: (e) {
-          if (mounted) {
-            setState(() {
-              _ntripConnected = false;
-              _ntripStatus = 'Error';
-            });
-          }
-        },
+      final socket = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 8),
       );
-
-      setState(() => _ntripSocket = socket);
-    } catch (e) {
-      setState(() => _ntripStatus = 'Failed');
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('CORS Error: $e')));
+      if (!_ntripWanted || !mounted) {
+        socket.destroy();
+        return;
       }
+      socket.setOption(SocketOption.tcpNoDelay, true);
+      socket.write(
+        'GET /$mount HTTP/1.0\r\n'
+        'User-Agent: NTRIP MF_PLUS/1.0\r\n'
+        'Authorization: Basic $auth\r\n\r\n',
+      );
+      _ntripSocket = socket;
+      socket.listen(
+        (data) => _onNtripData(socket, Uint8List.fromList(data)),
+        onDone: () => _onNtripClosed(socket),
+        onError: (_) => _onNtripClosed(socket),
+        cancelOnError: true,
+      );
+    } catch (_) {
+      _scheduleNtripRetry('Connection failed');
     }
+  }
+
+  void _onNtripData(Socket socket, Uint8List data) {
+    if (!identical(socket, _ntripSocket)) return;
+    var payload = data;
+    if (!_ntripHeaderDone) {
+      _ntripHeader.add(data);
+      final buf = _ntripHeader.toBytes();
+      final text = latin1.decode(buf);
+      var end = text.indexOf('\r\n\r\n');
+      var skip = 4;
+      if (end < 0 && text.startsWith('ICY 200 OK')) {
+        end = text.indexOf('\r\n');
+        skip = 2;
+      }
+      if (end < 0) {
+        if (buf.length > 4096) _stopNtrip(status: 'Invalid response');
+        return;
+      }
+      final first = text.split('\r\n').first;
+      if (first.startsWith('SOURCETABLE')) {
+        _stopNtrip(status: 'Mountpoint not found');
+        _toast('CORS: mountpoint not found');
+        return;
+      }
+      if (!first.contains(' 200')) {
+        final msg = first.contains('401')
+            ? 'Authentication failed'
+            : first.contains('404')
+            ? 'Mountpoint not found'
+            : 'Error: $first';
+        _stopNtrip(status: msg);
+        _toast('CORS: $msg');
+        return;
+      }
+      _ntripHeaderDone = true;
+      payload = Uint8List.fromList(buf.sublist(end + skip));
+      setState(() {
+        _ntripConnected = true;
+        _ntripStatus = 'Streaming RTCM';
+      });
+      _speak('CORS connected');
+    }
+    if (payload.isNotEmpty) _writeToRover(payload);
+  }
+
+  void _writeToRover(Uint8List d) {
+    if (!_roverConnected) return;
+    try {
+      if (_usbPort != null) {
+        _usbPort!.write(d).catchError((_) {});
+      } else if (_btConn != null) {
+        _btConn!.output.add(d);
+      }
+    } catch (_) {}
+  }
+
+  void _onNtripClosed(Socket s) {
+    if (!identical(s, _ntripSocket)) return;
+    _ntripSocket = null;
+    _scheduleNtripRetry('Connection lost');
+  }
+
+  void _scheduleNtripRetry(String why) {
+    if (!_ntripWanted || !mounted) return;
+    setState(() {
+      _ntripConnected = false;
+      _ntripStatus = '$why. Retrying...';
+    });
+    _ntripRetry?.cancel();
+    _ntripRetry = Timer(const Duration(seconds: 5), _startNtrip);
+  }
+
+  void _stopNtrip({String status = 'Disconnected'}) {
+    _ntripWanted = false;
+    _ntripRetry?.cancel();
+    _ntripSocket?.destroy();
+    _ntripSocket = null;
+    if (!mounted) return;
+    setState(() {
+      _ntripConnected = false;
+      _ntripStatus = status;
+    });
   }
 
   String _qualityText(int q) {
@@ -595,71 +768,268 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     return '${acc.toStringAsFixed(2)}m';
   }
 
+  Future<List<MapEntry<String, int>>> _listSurveys() async {
+    final prefs = await SharedPreferences.getInstance();
+    final out = <MapEntry<String, int>>[];
+    for (final k in prefs.getKeys()) {
+      if (!k.startsWith('pts_')) continue;
+      var n = 0;
+      try {
+        n = (jsonDecode(prefs.getString(k) ?? '[]') as List).length;
+      } catch (_) {}
+      out.add(MapEntry(k.substring(4), n));
+    }
+    out.removeWhere((e) => e.key == _projectName);
+    out.add(MapEntry(_projectName, _savedPoints.length));
+    out.sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+    return out;
+  }
+
   void _createSurvey() {
     final ctrl = TextEditingController();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Create Survey'),
-        content: TextField(controller: ctrl, autofocus: true,
-            decoration: const InputDecoration(labelText: 'Survey name')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Survey name'),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
             onPressed: () async {
-              final name = ctrl.text.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+              final name = ctrl.text.trim().replaceAll(
+                RegExp(r'[\\/:*?"<>|]'),
+                '_',
+              );
               if (name.isEmpty) return;
               Navigator.pop(ctx);
+              final prefs = await SharedPreferences.getInstance();
+              final exists = prefs.containsKey('pts_$name');
               await _openSurvey(name);
+              _toast(
+                exists
+                    ? 'Survey already exists. Loaded: $name'
+                    : 'Survey created: $name',
+              );
               if (mounted) setState(() => _tabIndex = 2);
             },
-            child: const Text('Start'),
+            child: const Text('Create'),
           ),
         ],
       ),
     );
   }
 
-  // Har survey ke points alag save hote hain
+  // Each survey keeps its own points.
   Future<void> _openSurvey(String name) async {
-    await _savePointsToPrefs();
+    if (name != _projectName) await _savePointsToPrefs();
     final prefs = await SharedPreferences.getInstance();
-    final list = jsonDecode(prefs.getString('pts_$name') ?? '[]') as List;
+    var list = <dynamic>[];
+    try {
+      list = jsonDecode(prefs.getString('pts_$name') ?? '[]') as List;
+    } catch (_) {}
+    if (!mounted) return;
     setState(() {
       _projectName = name;
       _stakeIndex = null;
+      _cogoStakeTarget = null;
+      _track.clear();
       _savedPoints.clear();
       _savedNames.clear();
       _savedAlts.clear();
       _savedQualities.clear();
       for (final p in list) {
-        _savedPoints.add(LatLng((p['lat'] as num).toDouble(), (p['lon'] as num).toDouble()));
-        _savedNames.add(p['name'].toString());
-        _savedAlts.add((p['alt'] as num).toDouble());
-        _savedQualities.add(p['q'].toString());
+        _savedPoints.add(
+          LatLng((p['lat'] as num).toDouble(), (p['lon'] as num).toDouble()),
+        );
+        _savedNames.add(p['name']?.toString() ?? 'P');
+        _savedAlts.add((p['alt'] as num?)?.toDouble() ?? 0.0);
+        _savedQualities.add(p['q']?.toString() ?? 'GPS');
       }
     });
     await _savePointsToPrefs();
     await _saveSettings();
   }
 
+  Future<void> _deleteSurvey(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('pts_$name');
+    if (name == _projectName) {
+      await prefs.remove('saved_points_json');
+      if (!mounted) return;
+      setState(() {
+        _projectName = 'Default_Survey';
+        _stakeIndex = null;
+        _cogoStakeTarget = null;
+        _track.clear();
+        _savedPoints.clear();
+        _savedNames.clear();
+        _savedAlts.clear();
+        _savedQualities.clear();
+      });
+      await _saveSettings();
+    }
+  }
+
+  Future<void> _openSurveyManager() async {
+    var surveys = await _listSurveys();
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Saved Surveys (${surveys.length})',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: surveys.length,
+                    itemBuilder: (_, i) {
+                      final sv = surveys[i];
+                      final active = sv.key == _projectName;
+                      return ListTile(
+                        leading: Icon(
+                          active ? Icons.folder_open : Icons.folder,
+                          color: active
+                              ? Colors.greenAccent
+                              : Colors.amberAccent,
+                        ),
+                        title: Text(sv.key),
+                        subtitle: Text(
+                          '${sv.value} points${active ? '  |  Active' : ''}',
+                        ),
+                        onTap: () async {
+                          Navigator.pop(ctx);
+                          await _openSurvey(sv.key);
+                          _toast('Survey loaded: ${sv.key}');
+                        },
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton(
+                              onPressed: () async {
+                                Navigator.pop(ctx);
+                                await _openSurvey(sv.key);
+                                _toast('Survey loaded: ${sv.key}');
+                              },
+                              child: Text(active ? 'Reload' : 'Open'),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete, color: Colors.red),
+                              tooltip: 'Delete survey',
+                              onPressed: () async {
+                                final ok = await showDialog<bool>(
+                                  context: ctx,
+                                  builder: (d) => AlertDialog(
+                                    title: const Text('Delete Survey'),
+                                    content: Text(
+                                      'Delete ${sv.key} and its ${sv.value} points? This cannot be undone.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(d, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      ElevatedButton(
+                                        onPressed: () => Navigator.pop(d, true),
+                                        child: const Text('Delete'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true) return;
+                                await _deleteSurvey(sv.key);
+                                surveys = await _listSurveys();
+                                setModal(() {});
+                                _toast('Survey deleted: ${sv.key}');
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _nextName(String prefix) {
+    final re = RegExp('^$prefix(\\d+)\$');
+    var n = 0;
+    for (final s in _savedNames) {
+      final m = re.firstMatch(s);
+      if (m != null) n = max(n, int.parse(m.group(1)!));
+    }
+    return '$prefix${n + 1}';
+  }
+
   Future<void> _recordCurrentPoint() async {
-    if (_fix.lat == null || _fix.lon == null) return;
+    if (_fix.lat == null || _fix.lon == null) {
+      _toast('No GPS position available');
+      return;
+    }
     if (_fix.fixQuality != 4) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('No RTK Fix'),
-          content: Text('Status: ${_qualityText(_fix.fixQuality)}, H: ${_fmtAcc(_fix.hAcc)}. Save anyway?'),
+          content: Text(
+            'Status: ${_qualityText(_fix.fixQuality)}, H: ${_fmtAcc(_fix.hAcc)}. Save anyway?',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save'),
+            ),
           ],
         ),
       );
       if (ok != true || !mounted) return;
     }
-    final name = 'P${_savedPoints.length + 1}';
+    final name = _nextName('P');
     setState(() {
       _savedPoints.add(LatLng(_fix.lat!, _fix.lon!));
       _savedNames.add(name);
@@ -668,12 +1038,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
     _savePointsToPrefs();
     _speak('Point Saved');
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 1),
-        content: Text('$name Saved (${_qualityText(_fix.fixQuality)})'),
-      ),
-    );
+    _toast('$name saved (${_qualityText(_fix.fixQuality)})', seconds: 1);
   }
 
   void _addManualPoint(String name, double lat, double lon) {
@@ -702,54 +1067,128 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (idx < _savedNames.length) _savedNames.removeAt(idx);
       if (idx < _savedAlts.length) _savedAlts.removeAt(idx);
       if (idx < _savedQualities.length) _savedQualities.removeAt(idx);
+      _stakeIndex = null;
     });
     _savePointsToPrefs();
   }
 
+  String _csvSafe(String v) => v.replaceAll(RegExp(r'[,\r\n]'), '_');
+
+  Future<Directory> _exportDir() async =>
+      await getExternalStorageDirectory() ??
+      await getApplicationDocumentsDirectory();
+
   Future<void> _exportCsv() async {
-    if (_savedPoints.isEmpty) return;
-    final sb = StringBuffer(
-        'Name,Latitude,Longitude,Northing_45N,Easting_45N,Elevation,Status\n');
-    for (int i = 0; i < _savedPoints.length; i++) {
-      final p = _savedPoints[i];
-      final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
-      sb.writeln(
-          '${_savedNames[i]},${p.latitude.toStringAsFixed(8)},${p.longitude.toStringAsFixed(8)},${utm[0].toStringAsFixed(3)},${utm[1].toStringAsFixed(3)},${_savedAlts[i].toStringAsFixed(2)},${_savedQualities[i]}');
+    if (_savedPoints.isEmpty) {
+      _toast('No points to export');
+      return;
     }
-    final dir = await getExternalStorageDirectory() ??
-        await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/${_projectName}_points.csv');
-    await file.writeAsString(sb.toString());
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('CSV Exported: ${file.path}')));
+    try {
+      final sb = StringBuffer(
+        'Name,Latitude,Longitude,Northing_45N,Easting_45N,Elevation,Status\n',
+      );
+      for (int i = 0; i < _savedPoints.length; i++) {
+        final p = _savedPoints[i];
+        final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
+        sb.writeln(
+          '${_csvSafe(_savedNames[i])},${p.latitude.toStringAsFixed(8)},${p.longitude.toStringAsFixed(8)},${utm[0].toStringAsFixed(3)},${utm[1].toStringAsFixed(3)},${_savedAlts[i].toStringAsFixed(2)},${_savedQualities[i]}',
+        );
+      }
+      final dir = await _exportDir();
+      final file = File('${dir.path}/${_projectName}_points.csv');
+      await file.writeAsString(sb.toString());
+      _toastShare('CSV exported', file.path);
+    } catch (e) {
+      _toast('Export failed: $e');
     }
   }
 
   Future<void> _exportDxf() async {
-    if (_savedPoints.isEmpty) return;
-    final sb = StringBuffer();
-    sb.writeln('0\nSECTION\n2\nENTITIES');
-    for (int i = 0; i < _savedPoints.length; i++) {
-      final p = _savedPoints[i];
-      final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
-      sb.writeln(
-          '0\nPOINT\n8\nSURVEY_POINTS\n10\n${utm[1].toStringAsFixed(4)}\n20\n${utm[0].toStringAsFixed(4)}\n30\n${_savedAlts[i].toStringAsFixed(3)}');
-      sb.writeln(
-          '0\nTEXT\n8\nPOINT_LABELS\n10\n${(utm[1] + 0.3).toStringAsFixed(4)}\n20\n${(utm[0] + 0.3).toStringAsFixed(4)}\n40\n0.5\n1\n${_savedNames[i]}');
+    if (_savedPoints.isEmpty && _track.length < 2) {
+      _toast('No points to export');
+      return;
     }
-    sb.writeln('0\nENDSEC\n0\nEOF');
-    final dir = await getExternalStorageDirectory() ??
-        await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/${_projectName}_autocad.dxf');
-    await file.writeAsString(sb.toString());
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('AutoCAD DXF Exported: ${file.path}')));
+    try {
+      final sb = StringBuffer();
+      sb.writeln('0\nSECTION\n2\nENTITIES');
+      for (int i = 0; i < _savedPoints.length; i++) {
+        final p = _savedPoints[i];
+        final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
+        sb.writeln(
+          '0\nPOINT\n8\nSURVEY_POINTS\n10\n${utm[1].toStringAsFixed(4)}\n20\n${utm[0].toStringAsFixed(4)}\n30\n${_savedAlts[i].toStringAsFixed(3)}',
+        );
+        sb.writeln(
+          '0\nTEXT\n8\nPOINT_LABELS\n10\n${(utm[1] + 0.3).toStringAsFixed(4)}\n20\n${(utm[0] + 0.3).toStringAsFixed(4)}\n40\n0.5\n1\n${_savedNames[i]}',
+        );
+      }
+      if (_track.length > 1) {
+        sb.writeln('0\nPOLYLINE\n8\nTRACK\n66\n1\n70\n0');
+        for (final t in _track) {
+          final u = SurveyUnits.latLonToUtm45N(t.latitude, t.longitude);
+          sb.writeln(
+            '0\nVERTEX\n8\nTRACK\n10\n${u[1].toStringAsFixed(4)}\n20\n${u[0].toStringAsFixed(4)}\n30\n0.0',
+          );
+        }
+        sb.writeln('0\nSEQEND\n8\nTRACK');
+      }
+      sb.writeln('0\nENDSEC\n0\nEOF');
+      final dir = await _exportDir();
+      final file = File('${dir.path}/${_projectName}_autocad.dxf');
+      await file.writeAsString(sb.toString());
+      _toastShare('DXF exported', file.path);
+    } catch (e) {
+      _toast('Export failed: $e');
     }
   }
 
-  void _openPointsDatabase() {
+  void _startStakeout(int i) {
+    setState(() {
+      _mapTool = 'stakeout';
+      _stakeIndex = i;
+      _cogoStakeTarget = null;
+      _toolNonce++;
+      _tabIndex = 2;
+    });
+  }
+
+  void _activateTool(String tool) {
+    setState(() {
+      _mapTool = tool;
+      _toolNonce++;
+      _tabIndex = 2;
+    });
+  }
+
+  Future<void> _renamePoint(int i, void Function() refresh) async {
+    final ctrl = TextEditingController(text: _savedNames[i]);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename Point'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Point name'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || i >= _savedNames.length) return;
+    setState(() => _savedNames[i] = name);
+    _savePointsToPrefs();
+    refresh();
+  }
+
+  void _openPointsDatabase({bool pickForStakeout = false}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -763,9 +1202,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 padding: const EdgeInsets.all(12),
                 child: Row(
                   children: [
-                    Text('Points Database (${_savedPoints.length})',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold)),
+                    Text(
+                      pickForStakeout
+                          ? 'Select Stakeout Point'
+                          : 'Points Database (${_savedPoints.length})',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     const Spacer(),
                     IconButton(
                       icon: const Icon(Icons.close),
@@ -776,50 +1221,96 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               ),
               const Divider(height: 1),
               Expanded(
-                child: ListView.builder(
-                  controller: scrollCtrl,
-                  itemCount: _savedPoints.length,
-                  itemBuilder: (_, i) {
-                    final p = _savedPoints[i];
-                    final utm =
-                        SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
-                    return ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: Colors.blueAccent,
-                        child: Text('${i + 1}',
-                            style: const TextStyle(fontSize: 12)),
+                child: _savedPoints.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No saved points',
+                          style: TextStyle(color: Colors.white54),
+                        ),
+                      )
+                    : ListView.builder(
+                        controller: scrollCtrl,
+                        itemCount: _savedPoints.length,
+                        itemBuilder: (_, i) {
+                          final p = _savedPoints[i];
+                          final utm = SurveyUnits.latLonToUtm45N(
+                            p.latitude,
+                            p.longitude,
+                          );
+                          return ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: Colors.blueAccent,
+                              child: Text(
+                                '${i + 1}',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            title: Text(
+                              '${_savedNames[i]}  (${_savedQualities[i]})',
+                            ),
+                            subtitle: Text(
+                              'N: ${utm[0].toStringAsFixed(3)}  E: ${utm[1].toStringAsFixed(3)}\n'
+                              'Lat: ${p.latitude.toStringAsFixed(7)}, Lon: ${p.longitude.toStringAsFixed(7)}',
+                            ),
+                            onTap: pickForStakeout
+                                ? () {
+                                    Navigator.pop(ctx);
+                                    _startStakeout(i);
+                                  }
+                                : () => _renamePoint(i, () => setModal(() {})),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.flag,
+                                    color: Colors.orange,
+                                  ),
+                                  tooltip: 'Stakeout',
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _startStakeout(i);
+                                  },
+                                ),
+                                if (!pickForStakeout)
+                                  IconButton(
+                                    icon: const Icon(
+                                      Icons.delete,
+                                      color: Colors.red,
+                                    ),
+                                    tooltip: 'Delete point',
+                                    onPressed: () async {
+                                      final ok = await showDialog<bool>(
+                                        context: ctx,
+                                        builder: (d) => AlertDialog(
+                                          title: const Text('Delete Point'),
+                                          content: Text(
+                                            'Delete point ${_savedNames[i]}?',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(d, false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            ElevatedButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(d, true),
+                                              child: const Text('Delete'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (ok != true) return;
+                                      _deletePoint(i);
+                                      setModal(() {});
+                                    },
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                      title: Text('${_savedNames[i]}  (${_savedQualities[i]})'),
-                      subtitle: Text(
-                          'N: ${utm[0].toStringAsFixed(3)}  E: ${utm[1].toStringAsFixed(3)}\nLat: ${p.latitude.toStringAsFixed(7)}, Lon: ${p.longitude.toStringAsFixed(7)}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.flag, color: Colors.orange),
-                            tooltip: 'Stakeout',
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              setState(() {
-                                _mapTool = 'stakeout';
-                                _stakeIndex = i;
-                                _cogoStakeTarget = null;
-                                _tabIndex = 2;
-                              });
-                            },
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete, color: Colors.red),
-                            onPressed: () {
-                              _deletePoint(i);
-                              setModal(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
               ),
             ],
           ),
@@ -831,8 +1322,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   void _openCogo4thCornerDialog() {
     if (_savedPoints.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Select at least 2 base points')),
+        const SnackBar(content: Text('Min. 2 points required for COGO')),
       );
       return;
     }
@@ -854,30 +1344,35 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   value: idxA,
                   decoration: const InputDecoration(labelText: 'Base Corner A'),
                   items: List.generate(
-                      _savedPoints.length,
-                      (i) => DropdownMenuItem(
-                          value: i, child: Text(_savedNames[i]))),
+                    _savedPoints.length,
+                    (i) =>
+                        DropdownMenuItem(value: i, child: Text(_savedNames[i])),
+                  ),
                   onChanged: (v) => setDlg(() => idxA = v ?? 0),
                 ),
                 DropdownButtonFormField<int>(
                   value: idxB,
                   decoration: const InputDecoration(labelText: 'Base Corner B'),
                   items: List.generate(
-                      _savedPoints.length,
-                      (i) => DropdownMenuItem(
-                          value: i, child: Text(_savedNames[i]))),
+                    _savedPoints.length,
+                    (i) =>
+                        DropdownMenuItem(value: i, child: Text(_savedNames[i])),
+                  ),
                   onChanged: (v) => setDlg(() => idxB = v ?? 1),
                 ),
                 TextField(
                   controller: sideDistCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration:
-                      const InputDecoration(labelText: 'Side Length (Feet)'),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Side length (ft)',
+                  ),
                 ),
                 SwitchListTile(
-                  title:
-                      Text(turnRight ? 'Turn Right (+90°)' : 'Turn Left (-90°)'),
+                  title: Text(
+                    turnRight ? 'Turn Right (+90°)' : 'Turn Left (-90°)',
+                  ),
                   value: turnRight,
                   onChanged: (v) => setDlg(() => turnRight = v),
                 ),
@@ -886,8 +1381,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
             ElevatedButton(
               onPressed: () {
                 final ft = double.tryParse(sideDistCtrl.text.trim()) ?? 0;
@@ -897,7 +1393,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 final distM = ft / 3.280839895;
 
                 final dLat = pB.latitude - pA.latitude;
-                final dLon = (pB.longitude - pA.longitude) *
+                final dLon =
+                    (pB.longitude - pA.longitude) *
                     cos(pA.latitude * pi / 180.0);
                 final bearing = atan2(dLon, dLat);
                 final turnAngle =
@@ -905,7 +1402,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
                 final newLat =
                     pB.latitude + (distM * cos(turnAngle)) / 111132.0;
-                final newLon = pB.longitude +
+                final newLon =
+                    pB.longitude +
                     (distM * sin(turnAngle)) /
                         (111320.0 * cos(pB.latitude * pi / 180.0));
 
@@ -913,13 +1411,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 setState(() {
                   _cogoStakeTarget = target;
                   _cogoStakeLabel = 'COGO_PT';
+                  _stakeIndex = null;
+                  _toolNonce++;
                   _mapTool = 'stakeout';
                   _tabIndex = 2;
                 });
                 Navigator.pop(ctx);
                 _speak('COGO target set');
               },
-              child: const Text('Stakeout on Map'),
+              child: const Text('Stakeout'),
             ),
           ],
         ),
@@ -927,8 +1427,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-  Widget _buildMenuTile(IconData icon, Color color, String title,
-      String subtitle, VoidCallback onTap) {
+  Widget _buildMenuTile(
+    IconData icon,
+    Color color,
+    String title,
+    String subtitle,
+    VoidCallback onTap,
+  ) {
     if (_gridLayout) {
       return InkWell(
         onTap: onTap,
@@ -945,16 +1450,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             children: [
               Icon(icon, color: color, size: 32),
               const SizedBox(height: 8),
-              Text(title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 12.5)),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12.5,
+                ),
+              ),
               const SizedBox(height: 2),
-              Text(subtitle,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 10, color: Colors.white60)),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 10, color: Colors.white60),
+              ),
             ],
           ),
         ),
@@ -972,53 +1483,117 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-  Widget _buildProjectTab() {
-    final items = [
-      _buildMenuTile(Icons.add_location_alt, Colors.cyanAccent, 'Create Survey',
-          'New survey', _createSurvey),
-      _buildMenuTile(Icons.folder_special, Colors.amberAccent,
-          'Project Manager', _projectName, () {
-        final ctrl = TextEditingController(text: _projectName);
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Project Name'),
-            content: TextField(controller: ctrl),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: () {
-                  if (ctrl.text.trim().isNotEmpty) {
-                    _openSurvey(ctrl.text.trim());
-                  }
-                  Navigator.pop(ctx);
-                },
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        );
-      }),
-      _buildMenuTile(Icons.list_alt, Colors.pinkAccent, 'Points Database',
-          '${_savedPoints.length} Points Saved', _openPointsDatabase),
-      _buildMenuTile(Icons.table_chart, Colors.greenAccent, 'Export CSV / TXT',
-          'Excel & Coordinates', _exportCsv),
-      _buildMenuTile(Icons.architecture, Colors.orangeAccent,
-          'Export AutoCAD DXF', 'UTM 45N CAD Drawing', _exportDxf),
-      ];
+  Widget _gridOrList(List<Widget> items) => Padding(
+    padding: const EdgeInsets.all(12),
+    child: _gridLayout
+        ? GridView.count(
+            crossAxisCount: 3,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            children: items,
+          )
+        : ListView(children: items),
+  );
 
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: _gridLayout
-          ? GridView.count(
-              crossAxisCount: 3,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-              children: items,
-            )
-          : ListView(children: items),
+  void _openImportSheet() {
+    showImportSheet(
+      context,
+      _layers,
+      onLoaded: () => setState(() => _tabIndex = 2),
+    );
+  }
+
+  Widget _buildProjectTab() {
+    return _gridOrList([
+      _buildMenuTile(
+        Icons.add_location_alt,
+        Colors.cyanAccent,
+        'Create Survey',
+        'New survey',
+        _createSurvey,
+      ),
+      _buildMenuTile(
+        Icons.folder_special,
+        Colors.amberAccent,
+        'Project Manager',
+        _projectName,
+        _openSurveyManager,
+      ),
+      _buildMenuTile(
+        Icons.list_alt,
+        Colors.pinkAccent,
+        'Points Database',
+        '${_savedPoints.length} points',
+        _openPointsDatabase,
+      ),
+      _buildMenuTile(
+        Icons.layers,
+        Colors.deepPurpleAccent,
+        'Import Map / CAD',
+        '${_layers.layers.length} layers',
+        _openImportSheet,
+      ),
+      _buildMenuTile(
+        Icons.table_chart,
+        Colors.greenAccent,
+        'Export CSV',
+        'Lat/Lon & UTM',
+        _exportCsv,
+      ),
+      _buildMenuTile(
+        Icons.architecture,
+        Colors.orangeAccent,
+        'Export AutoCAD DXF',
+        'UTM 45N drawing',
+        _exportDxf,
+      ),
+    ]);
+  }
+
+  Future<void> _selectBluetoothDevice() async {
+    if (!await _ensureBtPermission()) return;
+    final bonded = await _bluetooth.bondedDevices ?? [];
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: bonded.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'No paired devices. Pair the receiver in Android Bluetooth settings first.',
+                ),
+              )
+            : ListView(
+                shrinkWrap: true,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      'Paired Devices',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  for (final d in bonded)
+                    ListTile(
+                      leading: const Icon(Icons.bluetooth),
+                      title: Text(d.name ?? 'Unknown'),
+                      subtitle: Text(d.address),
+                      onTap: () {
+                        setState(() {
+                          _btDeviceName = d.name ?? 'BT GNSS';
+                          _btDeviceAddress = d.address;
+                        });
+                        _saveSettings();
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                ],
+              ),
+      ),
     );
   }
 
@@ -1033,28 +1608,33 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('GNSS Receiver (7Semi LG290P)',
-                    style:
-                        TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text(
+                  'GNSS Receiver',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
                     ChoiceChip(
                       label: const Text('USB OTG'),
                       selected: _connMode == 'USB',
-                      onSelected: (_) {
-                        setState(() => _connMode = 'USB');
-                        _saveSettings();
-                      },
+                      onSelected: _roverConnected
+                          ? null
+                          : (_) {
+                              setState(() => _connMode = 'USB');
+                              _saveSettings();
+                            },
                     ),
                     const SizedBox(width: 10),
                     ChoiceChip(
                       label: const Text('Bluetooth'),
                       selected: _connMode == 'BT',
-                      onSelected: (_) {
-                        setState(() => _connMode = 'BT');
-                        _saveSettings();
-                      },
+                      onSelected: _roverConnected
+                          ? null
+                          : (_) {
+                              setState(() => _connMode = 'BT');
+                              _saveSettings();
+                            },
                     ),
                   ],
                 ),
@@ -1062,11 +1642,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 if (_connMode == 'USB')
                   DropdownButtonFormField<int>(
                     value: _baudRate,
-                    decoration: const InputDecoration(labelText: 'Baud Rate'),
-                    items: const [4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]
-                        .map((b) =>
-                            DropdownMenuItem(value: b, child: Text('$b bps')))
-                        .toList(),
+                    decoration: const InputDecoration(labelText: 'Baud rate'),
+                    items:
+                        const [
+                              4800,
+                              9600,
+                              19200,
+                              38400,
+                              57600,
+                              115200,
+                              230400,
+                              460800,
+                              921600,
+                            ]
+                            .map(
+                              (b) => DropdownMenuItem(
+                                value: b,
+                                child: Text('$b bps'),
+                              ),
+                            )
+                            .toList(),
                     onChanged: (v) {
                       if (v != null) {
                         setState(() => _baudRate = v);
@@ -1077,34 +1672,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 else
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(_btDeviceName.isEmpty
-                        ? 'No Bluetooth Device Selected'
-                        : '$_btDeviceName ($_btDeviceAddress)'),
+                    title: Text(
+                      _btDeviceName.isEmpty
+                          ? 'No device selected'
+                          : '$_btDeviceName ($_btDeviceAddress)',
+                    ),
                     trailing: ElevatedButton(
-                      onPressed: () async {
-                        final bonded = await _bluetooth.bondedDevices ?? [];
-                        if (!mounted) return;
-                        showModalBottomSheet(
-                          context: context,
-                          builder: (ctx) => ListView(
-                            children: bonded
-                                .map((d) => ListTile(
-                                      title: Text(d.name ?? 'Unknown'),
-                                      subtitle: Text(d.address),
-                                      onTap: () {
-                                        setState(() {
-                                          _btDeviceName = d.name ?? 'BT GNSS';
-                                          _btDeviceAddress = d.address;
-                                        });
-                                        _saveSettings();
-                                        Navigator.pop(ctx);
-                                      },
-                                    ))
-                                .toList(),
-                          ),
-                        );
-                      },
-                      child: const Text('Select BT'),
+                      onPressed: _selectBluetoothDevice,
+                      child: const Text('Select'),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -1113,17 +1688,28 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _roverConnected
-                          ? const Color(0xFFD50000)
-                          : const Color(0xFF00FF66),
-                      foregroundColor: _roverConnected ? Colors.white : Colors.black,
-                      minimumSize: const Size.fromHeight(52),
-                      textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                          ? const Color(0xFFFF1744)
+                          : const Color(0xFF00FF41),
+                      foregroundColor: _roverConnected
+                          ? Colors.white
+                          : Colors.black,
+                      elevation: 6,
+                      side: const BorderSide(color: Colors.white, width: 2),
+                      minimumSize: const Size.fromHeight(58),
+                      textStyle: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1,
+                      ),
                     ),
                     onPressed: _toggleRoverConnection,
-                    icon: Icon(_roverConnected ? Icons.link_off : Icons.link),
-                    label: Text(_roverConnected
-                        ? 'Disconnect Rover'
-                        : 'Connect Rover'),
+                    icon: Icon(
+                      _roverConnected ? Icons.link_off : Icons.link,
+                      size: 26,
+                    ),
+                    label: Text(
+                      _roverConnected ? 'DISCONNECT ROVER' : 'CONNECT ROVER',
+                    ),
                   ),
                 ),
               ],
@@ -1140,54 +1726,81 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               children: [
                 Row(
                   children: [
-                    const Text('CORS / NTRIP Caster',
-                        style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.bold)),
+                    const Text(
+                      'CORS / NTRIP',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     const Spacer(),
-                    Text(_ntripStatus,
+                    Flexible(
+                      child: Text(
+                        _ntripStatus,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            color: _ntripConnected
-                                ? Colors.greenAccent
-                                : Colors.orangeAccent,
-                            fontSize: 12)),
+                          color: _ntripConnected
+                              ? Colors.greenAccent
+                              : Colors.orangeAccent,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
                 TextField(
-                    controller: _hostCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'CORS IP / Host')),
+                  controller: _hostCtrl,
+                  enabled: !_ntripWanted,
+                  decoration: const InputDecoration(labelText: 'Host / IP'),
+                ),
                 TextField(
-                    controller: _portCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Port')),
+                  controller: _portCtrl,
+                  enabled: !_ntripWanted,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Port'),
+                ),
                 TextField(
-                    controller: _mountCtrl,
-                    decoration: const InputDecoration(labelText: 'Mountpoint')),
+                  controller: _mountCtrl,
+                  enabled: !_ntripWanted,
+                  decoration: const InputDecoration(labelText: 'Mountpoint'),
+                ),
                 TextField(
-                    controller: _userCtrl,
-                    decoration: const InputDecoration(labelText: 'Username')),
+                  controller: _userCtrl,
+                  enabled: !_ntripWanted,
+                  decoration: const InputDecoration(labelText: 'Username'),
+                ),
                 TextField(
-                    controller: _passCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Password')),
+                  controller: _passCtrl,
+                  enabled: !_ntripWanted,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Password'),
+                ),
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _ntripConnected
-                          ? const Color(0xFFD50000)
+                      backgroundColor: _ntripWanted
+                          ? const Color(0xFFFF1744)
                           : const Color(0xFFFFEA00),
-                      foregroundColor: _ntripConnected ? Colors.white : Colors.black,
-                      minimumSize: const Size.fromHeight(52),
-                      textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                      foregroundColor: _ntripWanted
+                          ? Colors.white
+                          : Colors.black,
+                      elevation: 6,
+                      side: const BorderSide(color: Colors.white, width: 2),
+                      minimumSize: const Size.fromHeight(58),
+                      textStyle: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1,
+                      ),
                     ),
                     onPressed: _toggleNtrip,
                     icon: Icon(
-                        _ntripConnected ? Icons.portable_wifi_off : Icons.cell_tower),
-                    label: Text(_ntripConnected
-                        ? 'Disconnect CORS'
-                        : 'Start NTRIP / CORS'),
+                      _ntripWanted ? Icons.stop_circle : Icons.cell_tower,
+                      size: 26,
+                    ),
+                    label: Text(_ntripWanted ? 'STOP NTRIP' : 'START NTRIP'),
                   ),
                 ),
               ],
@@ -1199,47 +1812,110 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Widget _buildToolsTab() {
-    final items = [
-      _buildMenuTile(Icons.crop_square, Colors.amberAccent,
-          'COGO (4th Corner)', '90° Offset Stakeout', _openCogo4thCornerDialog),
-      _buildMenuTile(Icons.flag, Colors.orangeAccent, 'Point Stakeout',
-          'Navigate to Point', () {
-        setState(() {
-          _mapTool = 'stakeout';
-          _tabIndex = 2;
-        });
-      }),
-      _buildMenuTile(Icons.square_foot, Colors.greenAccent, 'Area',
-          '1 Katha = 4.366 Dec', () {
-        setState(() {
-          _mapTool = 'area';
-          _tabIndex = 2;
-        });
-      }),
-      _buildMenuTile(Icons.straighten, Colors.cyanAccent, 'Rubber-Band Line',
-          '5 Live Lines (Feet)', () {
-        setState(() {
-          _mapTool = 'rubber';
-          _tabIndex = 2;
-        });
-      }),
-    ];
+    return _gridOrList([
+      _buildMenuTile(
+        Icons.crop_square,
+        Colors.amberAccent,
+        'COGO',
+        '4th corner (90° offset)',
+        _openCogo4thCornerDialog,
+      ),
+      _buildMenuTile(
+        Icons.flag,
+        Colors.orangeAccent,
+        'Stakeout',
+        'Navigate to point',
+        () {
+          if (_savedPoints.isEmpty) {
+            _toast('No saved points');
+          } else {
+            _openPointsDatabase(pickForStakeout: true);
+          }
+        },
+      ),
+      _buildMenuTile(
+        Icons.square_foot,
+        Colors.greenAccent,
+        'Area',
+        'Polygon area',
+        () => _activateTool('area'),
+      ),
+      _buildMenuTile(
+        Icons.straighten,
+        Colors.cyanAccent,
+        'Live Lines',
+        'Distance to last 5 points',
+        () => _activateTool('rubber'),
+      ),
+    ]);
+  }
 
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: _gridLayout
-          ? GridView.count(
-              crossAxisCount: 3,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-              children: items,
-            )
-          : ListView(children: items),
+  Widget _statusAction({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required String tip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tip,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 24, color: color),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
+  }
+
+  Future<void> _editCompanyName() async {
+    final ctrl = TextEditingController(text: _companyName);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Company Name'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Company name'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    setState(() => _companyName = name);
+    _saveSettings();
   }
 
   @override
   void dispose() {
+    _ntripWanted = false;
+    _ntripRetry?.cancel();
+    _layers.removeListener(_onLayersChanged);
+    _layers.dispose();
     _watchdogTimer?.cancel();
     _phoneGpsSub?.cancel();
     _usbSub?.cancel();
@@ -1254,6 +1930,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   Widget build(BuildContext context) {
     final qText = _qualityText(_fix.fixQuality);
     final qColor = _qualityColor(_fix.fixQuality);
+    final corsColor = _ntripConnected
+        ? Colors.greenAccent
+        : _ntripWanted
+        ? Colors.amberAccent
+        : Colors.redAccent;
 
     return Scaffold(
       drawer: Drawer(
@@ -1267,21 +1948,29 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  const Icon(Icons.satellite_alt,
-                      color: Colors.cyanAccent, size: 38),
+                  const Icon(
+                    Icons.satellite_alt,
+                    color: Colors.cyanAccent,
+                    size: 38,
+                  ),
                   const SizedBox(height: 10),
-                  Text(_companyName,
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.bold)),
-                  Text(_projectName,
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.white70)),
+                  Text(
+                    _companyName,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    _projectName,
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
                 ],
               ),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.grid_view, color: Colors.cyanAccent),
-              title: const Text('Grid Layout (List / Grid)'),
+              title: const Text('Grid View'),
               value: _gridLayout,
               onChanged: (v) {
                 setState(() => _gridLayout = v);
@@ -1289,9 +1978,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               },
             ),
             SwitchListTile(
-              secondary:
-                  const Icon(Icons.record_voice_over, color: Colors.amberAccent),
-              title: const Text('Sound Prompts'),
+              secondary: const Icon(Icons.volume_up, color: Colors.amberAccent),
+              title: const Text('Sound Feedback'),
               value: _speechEnabled,
               onChanged: (v) {
                 setState(() => _speechEnabled = v);
@@ -1300,16 +1988,53 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             ),
             SwitchListTile(
               secondary: const Icon(Icons.timeline, color: Colors.greenAccent),
-              title: const Text('Track Record'),
+              title: const Text('Track Recording'),
+              subtitle: Text('${_track.length} track points'),
               value: _trackRecord,
-              onChanged: (v) => setState(() => _trackRecord = v),
+              onChanged: (v) {
+                setState(() => _trackRecord = v);
+                _toast(
+                  v ? 'Track recording started' : 'Track recording stopped',
+                  seconds: 2,
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_sweep, color: Colors.redAccent),
+              title: const Text('Clear Track'),
+              enabled: _track.isNotEmpty,
+              onTap: () {
+                setState(() => _track.clear());
+                Navigator.pop(context);
+                _toast('Track cleared', seconds: 2);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.business, color: Colors.white70),
+              title: const Text('Company Name'),
+              onTap: () {
+                Navigator.pop(context);
+                _editCompanyName();
+              },
             ),
             const Divider(),
             ListTile(
               leading: const Icon(Icons.info_outline, color: Colors.white70),
-              title: const Text('About Software'),
-              subtitle: const Text('M.F PLUS RTK Survey v2.0 (Bihar UTM 45N)'),
-              onTap: () => Navigator.pop(context),
+              title: const Text('About'),
+              subtitle: const Text('M.F PLUS RTK Survey v2.4 (UTM 45N)'),
+              onTap: () {
+                Navigator.pop(context);
+                showAboutDialog(
+                  context: context,
+                  applicationName: 'M.F PLUS RTK Survey',
+                  applicationVersion: '2.4.0',
+                  children: const [
+                    Text(
+                      'RTK GNSS land survey system.\nCoordinate system: WGS84 / UTM Zone 45N.',
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ),
@@ -1329,15 +2054,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               child: Text(
                 qText,
                 style: TextStyle(
-                    color: qColor, fontWeight: FontWeight.bold, fontSize: 10.5),
+                  color: qColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 10.5,
+                ),
               ),
             ),
-            const SizedBox(width: 5),
-            const Icon(Icons.satellite_alt, size: 15, color: Colors.white),
+            const SizedBox(width: 6),
+            const Icon(Icons.satellite_alt, size: 17, color: Colors.white),
             const SizedBox(width: 2),
             Text(
               '${_fix.sats}',
-              style: const TextStyle(fontSize: 10.5, color: Colors.white70),
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
             ),
             const SizedBox(width: 6),
             Flexible(
@@ -1361,28 +2093,21 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ],
         ),
         actions: [
-          IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            tooltip: _roverConnected ? 'Disconnect Rover' : 'Connect Rover',
-            icon: Icon(
-              Icons.settings_input_antenna,
-              size: 25,
-              color: _roverConnected ? Colors.greenAccent : Colors.redAccent,
-            ),
-            onPressed: _toggleRoverConnection,
+          _statusAction(
+            icon: _roverConnected ? Icons.sensors : Icons.sensors_off,
+            label: 'ROVER',
+            color: _roverConnected ? Colors.greenAccent : Colors.redAccent,
+            tip: _roverConnected ? 'Disconnect Rover' : 'Connect Rover',
+            onTap: _toggleRoverConnection,
           ),
-          IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            tooltip: _ntripConnected ? 'Disconnect CORS' : 'Connect CORS',
-            icon: Icon(
-              Icons.cell_tower,
-              size: 25,
-              color: _ntripConnected ? Colors.greenAccent : Colors.orangeAccent,
-            ),
-            onPressed: _toggleNtrip,
+          _statusAction(
+            icon: Icons.cell_tower,
+            label: 'CORS',
+            color: corsColor,
+            tip: _ntripWanted ? 'Stop NTRIP' : 'Start NTRIP',
+            onTap: _toggleNtrip,
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: IndexedStack(
@@ -1394,7 +2119,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             fix: _fix,
             savedPoints: _savedPoints,
             savedNames: _savedNames,
+            trackPoints: _track,
+            layers: _layers,
             initialTool: _mapTool,
+            toolNonce: _toolNonce,
             initialStakeoutIndex: _stakeIndex,
             customStakeoutTarget: _cogoStakeTarget,
             customStakeoutLabel: _cogoStakeLabel,
@@ -1418,7 +2146,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.folder), label: 'Project'),
           BottomNavigationBarItem(
-              icon: Icon(Icons.settings_input_antenna), label: 'Device'),
+            icon: Icon(Icons.settings_input_antenna),
+            label: 'Device',
+          ),
           BottomNavigationBarItem(icon: Icon(Icons.map), label: 'Survey'),
           BottomNavigationBarItem(icon: Icon(Icons.handyman), label: 'Tools'),
         ],
