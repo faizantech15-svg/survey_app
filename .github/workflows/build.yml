@@ -61,11 +61,14 @@ jobs:
           with open(manifest_path, "w") as f:
               f.write(manifest)
 
-          # 2. Configure signingConfig in build.gradle or build.gradle.kts
+          # 2. Configure signingConfig & explicit versionCode in build.gradle or build.gradle.kts
+          run_num = os.environ.get("GITHUB_RUN_NUMBER", "100")
           for gf in glob.glob("android/app/build.gradle*"):
               with open(gf, "r") as f:
                   content = f.read()
               if gf.endswith(".kts"):
+                  content = content.replace("versionCode = flutter.versionCode", f"versionCode = {run_num}")
+                  content = content.replace('versionName = flutter.versionName', f'versionName = "1.0.{run_num}"')
                   content = content.replace(
                       'signingConfig = signingConfigs.getByName("debug")',
                       'signingConfig = signingConfigs.getByName("release")'
@@ -82,6 +85,10 @@ jobs:
           '''
                   content = content.replace("buildTypes {", signing_cfg + "\n    buildTypes {", 1)
               else:
+                  content = content.replace("versionCode flutterVersionCode.toInteger()", f"versionCode {run_num}")
+                  content = content.replace("versionCode flutter.versionCode", f"versionCode {run_num}")
+                  content = content.replace("versionName flutterVersionName", f'versionName "1.0.{run_num}"')
+                  content = content.replace("versionName flutter.versionName", f'versionName "1.0.{run_num}"')
                   content = content.replace(
                       "signingConfig signingConfigs.debug",
                       "signingConfig signingConfigs.release"
@@ -100,7 +107,7 @@ jobs:
               with open(gf, "w") as f:
                   f.write(content)
 
-          # 3. Direct replacement in flutter_blue_classic-0.0.9 & all pub-cache plugins
+          # 3. Direct replacement in pub-cache plugins
           pub_cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")
           for pg in glob.glob(os.path.join(pub_cache, "*/android/build.gradle")):
               with open(pg, "r") as f:
