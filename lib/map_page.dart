@@ -1,0 +1,2715 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:printing/printing.dart' show Printing, PdfRaster;
+import 'package:sqflite/sqflite.dart';
+import 'package:xml/xml.dart';
+
+import 'dxf.dart';
+import 'nmea.dart';
+import 'units.dart';
+
+// ---------------------------------------------------------------------------
+// Layer model
+// ---------------------------------------------------------------------------
+
+enum LayerKind { vector, image, tiles }
+
+class MapLayer {
+  MapLayer({required this.id, required this.name, required this.kind});
+
+  final int id;
+  String name;
+  final LayerKind kind;
+  bool visible = true;
+  double opacity = 1.0;
+
+  // Vector
+  List<Polyline> lines = const [];
+  List<Polygon> polygons = const [];
+  List<CircleMarker> dots = const [];
+
+  // Image / PDF
+  ImageProvider? image;
+  LatLngBounds? imageBounds;
+
+  // MBTiles
+  MbtilesSource? tiles;
+  TileProvider? provider;
+
+  // Zoom-to extent
+  LatLngBounds? extent;
+}
+
+class LayerManager extends ChangeNotifier {
+  final List<MapLayer> layers = [];
+  MapLayer? pendingGeoref;
+  LatLngBounds? focus;
+  int focusNonce = 0;
+  int _seq = 0;
+
+  int nextId() => ++_seq;
+
+  void add(MapLayer l, {bool zoom = true}) {
+    layers.add(l);
+    if (zoom && l.extent != null) requestFocus(l.extent!);
+    notifyListeners();
+  }
+
+  void remove(MapLayer l) {
+    l.tiles?.close();
+    layers.remove(l);
+    if (identical(pendingGeoref, l)) pendingGeoref = null;
+    notifyListeners();
+  }
+
+  void clearAll() {
+    for (final l in layers) {
+      l.tiles?.close();
+    }
+    layers.clear();
+    pendingGeoref = null;
+    notifyListeners();
+  }
+
+  void beginGeoref(MapLayer l) {
+    pendingGeoref = l;
+    notifyListeners();
+  }
+
+  void endGeoref() {
+    pendingGeoref = null;
+    notifyListeners();
+  }
+
+  void requestFocus(LatLngBounds b) {
+    focus = b;
+    focusNonce++;
+    notifyListeners();
+  }
+
+  void changed() => notifyListeners();
+}
+
+// ---------------------------------------------------------------------------
+// MBTiles (offline raster tiles)
+// ---------------------------------------------------------------------------
+
+final Uint8List _blankTile = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+);
+
+class MbtilesSource {
+  MbtilesSource._(this.db, this.minZoom, this.maxZoom, this.bounds);
+
+  final Database db;
+  final int minZoom;
+  final int maxZoom;
+  final LatLngBounds? bounds;
+
+  static Future<MbtilesSource> open(String path) async {
+    final db = await openDatabase(path, readOnly: true, singleInstance: false);
+    try {
+      final meta = <String, String>{};
+      try {
+        for (final r in await db.rawQuery('SELECT name, value FROM metadata')) {
+          meta['${r['name']}'] = '${r['value']}';
+        }
+      } catch (_) {}
+      final format = (meta['format'] ?? 'png').toLowerCase();
+      if (format == 'pbf' || format == 'mvt') {
+        throw 'Vector MBTiles (.pbf) is not supported. Use a raster MBTiles file.';
+      }
+      var minZ = int.tryParse(meta['minzoom'] ?? '');
+      var maxZ = int.tryParse(meta['maxzoom'] ?? '');
+      if (minZ == null || maxZ == null) {
+        final r = await db.rawQuery(
+          'SELECT MIN(zoom_level) AS mn, MAX(zoom_level) AS mx FROM tiles',
+        );
+        minZ = (r.first['mn'] as num?)?.toInt();
+        maxZ = (r.first['mx'] as num?)?.toInt();
+      }
+      if (minZ == null || maxZ == null) throw 'MBTiles file has no tiles.';
+      LatLngBounds? b;
+      final parts = (meta['bounds'] ?? '').split(',');
+      if (parts.length == 4) {
+        final v = parts.map((e) => double.tryParse(e.trim())).toList();
+        if (!v.contains(null)) {
+          b = LatLngBounds(LatLng(v[1]!, v[0]!), LatLng(v[3]!, v[2]!));
+        }
+      }
+      return MbtilesSource._(db, minZ, maxZ, b);
+    } catch (_) {
+      await db.close();
+      rethrow;
+    }
+  }
+
+  Future<Uint8List?> tile(int z, int x, int y) async {
+    final tmsY = (1 << z) - 1 - y;
+    final r = await db.rawQuery(
+      'SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=? LIMIT 1',
+      [z, x, tmsY],
+    );
+    if (r.isEmpty) return null;
+    final d = r.first['tile_data'];
+    return d is Uint8List ? d : null;
+  }
+
+  Future<void> close() async {
+    try {
+      await db.close();
+    } catch (_) {}
+  }
+}
+
+class MbtilesTileProvider extends TileProvider {
+  MbtilesTileProvider(this.src);
+  final MbtilesSource src;
+
+  @override
+  ImageProvider getImage(TileCoordinates coordinates, TileLayer options) =>
+      _MbtilesImage(src, coordinates.z, coordinates.x, coordinates.y);
+}
+
+class _MbtilesImage extends ImageProvider<_MbtilesImage> {
+  const _MbtilesImage(this.src, this.z, this.x, this.y);
+  final MbtilesSource src;
+  final int z, x, y;
+
+  @override
+  Future<_MbtilesImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<_MbtilesImage>(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _MbtilesImage key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1.0);
+
+  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+    Uint8List bytes = _blankTile;
+    try {
+      bytes = await src.tile(z, x, y) ?? _blankTile;
+    } catch (_) {}
+    try {
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } catch (_) {
+      return decode(await ui.ImmutableBuffer.fromUint8List(_blankTile));
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _MbtilesImage &&
+      other.src == src &&
+      other.z == z &&
+      other.x == x &&
+      other.y == y;
+
+  @override
+  int get hashCode => Object.hash(src, z, x, y);
+}
+
+// ---------------------------------------------------------------------------
+// Coordinate helpers & parsers
+// ---------------------------------------------------------------------------
+
+/// UTM (E, N) -> WGS84 LatLng.
+LatLng utmToLatLng(double easting, double northing, int zone, bool north) {
+  const a = 6378137.0, f = 1 / 298.257223563, k0 = 0.9996;
+  final e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+  final x = easting - 500000.0;
+  final y = north ? northing : northing - 10000000.0;
+  final m = y / k0;
+  final mu = m / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256));
+  final e1 = (1 - math.sqrt(1 - e2)) / (1 + math.sqrt(1 - e2));
+  final phi1 =
+      mu +
+      (3 * e1 / 2 - 27 * math.pow(e1, 3) / 32) * math.sin(2 * mu) +
+      (21 * e1 * e1 / 16 - 55 * math.pow(e1, 4) / 32) * math.sin(4 * mu) +
+      (151 * math.pow(e1, 3) / 96) * math.sin(6 * mu) +
+      (1097 * math.pow(e1, 4) / 512) * math.sin(8 * mu);
+  final s = math.sin(phi1), c = math.cos(phi1), t = math.tan(phi1);
+  final n1 = a / math.sqrt(1 - e2 * s * s);
+  final t1 = t * t, c1 = ep2 * c * c;
+  final r1 = a * (1 - e2) / math.pow(1 - e2 * s * s, 1.5);
+  final d = x / (n1 * k0);
+  final lat =
+      phi1 -
+      (n1 * t / r1) *
+          (d * d / 2 -
+              (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * ep2) *
+                  math.pow(d, 4) /
+                  24 +
+              (61 +
+                      90 * t1 +
+                      298 * c1 +
+                      45 * t1 * t1 -
+                      252 * ep2 -
+                      3 * c1 * c1) *
+                  math.pow(d, 6) /
+                  720);
+  final lon0 = ((zone - 1) * 6 - 180 + 3) * math.pi / 180;
+  final lon =
+      lon0 +
+      (d -
+              (1 + 2 * t1 + c1) * math.pow(d, 3) / 6 +
+              (5 - 2 * c1 + 28 * t1 - 3 * c1 * c1 + 8 * ep2 + 24 * t1 * t1) *
+                  math.pow(d, 5) /
+                  120) /
+          c;
+  return LatLng(lat * 180 / math.pi, lon * 180 / math.pi);
+}
+
+class _Geo {
+  final List<List<LatLng>> lines = [];
+  final List<List<List<LatLng>>> polys = []; // [outer, hole1, hole2...]
+  final List<LatLng> pts = [];
+}
+
+LatLng _lonLat(dynamic c) {
+  final lon = (c[0] as num).toDouble();
+  final lat = (c[1] as num).toDouble();
+  if (lat.abs() > 90 || lon.abs() > 180) {
+    throw const FormatException('Coordinates must be WGS84 (lat/lon).');
+  }
+  return LatLng(lat, lon);
+}
+
+void _geoJson(dynamic g, _Geo out) {
+  if (g is! Map) return;
+  final c = g['coordinates'];
+  switch (g['type']) {
+    case 'Point':
+      out.pts.add(_lonLat(c));
+      break;
+    case 'MultiPoint':
+      for (final p in c as List) {
+        out.pts.add(_lonLat(p));
+      }
+      break;
+    case 'LineString':
+      out.lines.add([for (final p in c as List) _lonLat(p)]);
+      break;
+    case 'MultiLineString':
+      for (final l in c as List) {
+        out.lines.add([for (final p in l as List) _lonLat(p)]);
+      }
+      break;
+    case 'Polygon':
+      out.polys.add([
+        for (final r in c as List) [for (final p in r as List) _lonLat(p)],
+      ]);
+      break;
+    case 'MultiPolygon':
+      for (final poly in c as List) {
+        out.polys.add([
+          for (final r in poly as List) [for (final p in r as List) _lonLat(p)],
+        ]);
+      }
+      break;
+    case 'GeometryCollection':
+      for (final x in (g['geometries'] as List? ?? const [])) {
+        _geoJson(x, out);
+      }
+      break;
+    case 'Feature':
+      _geoJson(g['geometry'], out);
+      break;
+    case 'FeatureCollection':
+      for (final f in (g['features'] as List? ?? const [])) {
+        _geoJson(f, out);
+      }
+      break;
+  }
+}
+
+_Geo _parseGeoJson(String text) {
+  final out = _Geo();
+  _geoJson(jsonDecode(text), out);
+  return out;
+}
+
+_Geo _parseKml(String text) {
+  final out = _Geo();
+  final doc = XmlDocument.parse(text);
+  for (final c in doc.findAllElements('coordinates')) {
+    final pts = <LatLng>[];
+    for (final tok in c.innerText.trim().split(RegExp(r'\s+'))) {
+      if (tok.isEmpty) continue;
+      final p = tok.split(',');
+      if (p.length < 2) continue;
+      pts.add(_lonLat([double.parse(p[0]), double.parse(p[1])]));
+    }
+    if (pts.isEmpty) continue;
+    final parent = c.parentElement?.name.local;
+    if (parent == 'Point') {
+      out.pts.add(pts.first);
+    } else if (parent == 'LineString') {
+      out.lines.add(pts);
+    } else if (parent == 'LinearRing') {
+      final role = c.parentElement?.parentElement?.name.local;
+      if (role == 'innerBoundaryIs' && out.polys.isNotEmpty) {
+        out.polys.last.add(pts);
+      } else if (role == 'outerBoundaryIs' || role == 'innerBoundaryIs') {
+        out.polys.add([pts]);
+      } else {
+        out.lines.add(pts);
+      }
+    }
+  }
+  return out;
+}
+
+DxfData _parseDxfIsolate(String text) => parseDxf(text);
+
+const _palette = <Color>[
+  Color(0xFFFFEA00),
+  Color(0xFF00E5FF),
+  Color(0xFFFF9100),
+  Color(0xFFE040FB),
+  Color(0xFF76FF03),
+  Color(0xFFFF5252),
+];
+
+MapLayer _vectorLayer(
+  LayerManager lm,
+  String name,
+  List<List<LatLng>> lines,
+  List<List<List<LatLng>>> polys,
+  List<LatLng> pts,
+) {
+  final all = <LatLng>[
+    for (final l in lines) ...l,
+    for (final p in polys) ...p.first,
+    ...pts,
+  ];
+  if (all.isEmpty) throw 'No drawable geometry found in file.';
+  final color = _palette[lm.layers.length % _palette.length];
+  final layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.vector);
+  layer.lines = [
+    for (final l in lines)
+      if (l.length > 1) Polyline(points: l, strokeWidth: 2, color: color),
+  ];
+  layer.polygons = [
+    for (final p in polys)
+      if (p.first.length > 2)
+        Polygon(
+          points: p.first,
+          holePointsList: p.length > 1 ? p.sublist(1) : null,
+          color: color.withOpacity(0.18),
+          borderColor: color,
+          borderStrokeWidth: 2,
+        ),
+  ];
+  layer.dots = [
+    for (final p in pts)
+      CircleMarker(
+        point: p,
+        radius: 4,
+        color: color,
+        borderColor: Colors.black,
+        borderStrokeWidth: 1,
+      ),
+  ];
+  layer.extent = LatLngBounds.fromPoints(all);
+  return layer;
+}
+
+String _errText(Object e) {
+  if (e is String) return e;
+  if (e is FormatException) return e.message;
+  final s = e.toString();
+  return s.startsWith('Exception: ') ? s.substring(11) : s;
+}
+
+// ---------------------------------------------------------------------------
+// Import sheet
+// ---------------------------------------------------------------------------
+
+Future<void> showImportSheet(
+  BuildContext context,
+  LayerManager lm, {
+  VoidCallback? onLoaded,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF171E29),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+    ),
+    builder: (ctx) => _ImportSheet(lm: lm, host: context, onLoaded: onLoaded),
+  );
+}
+
+class _ImportSheet extends StatelessWidget {
+  const _ImportSheet({required this.lm, required this.host, this.onLoaded});
+  final LayerManager lm;
+  final BuildContext host;
+  final VoidCallback? onLoaded;
+
+  static const _types = <String, List<String>>{
+    'dxf': ['dxf'],
+    'raster': ['pdf', 'jpg', 'jpeg', 'png'],
+    'mbtiles': ['mbtiles'],
+    'vector': ['kml', 'geojson', 'json'],
+  };
+
+  Future<T> _busy<T>(BuildContext ctx, Future<T> Function() job) async {
+    showDialog<void>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+    );
+    try {
+      return await job();
+    } finally {
+      if (ctx.mounted) Navigator.of(ctx).pop();
+    }
+  }
+
+  Future<({int zone, bool north})?> _askUtm(BuildContext ctx) {
+    final zoneCtrl = TextEditingController(text: '45');
+    var north = true;
+    return showDialog<({int zone, bool north})>(
+      context: ctx,
+      builder: (dctx) => StatefulBuilder(
+        builder: (dctx, setS) => AlertDialog(
+          title: const Text('DXF Coordinate System'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Drawing looks like UTM (metres). Select the zone.',
+                style: TextStyle(fontSize: 13),
+              ),
+              TextField(
+                controller: zoneCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'UTM Zone (1-60)'),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  north ? 'Northern Hemisphere' : 'Southern Hemisphere',
+                ),
+                value: north,
+                onChanged: (v) => setS(() => north = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final z = int.tryParse(zoneCtrl.text.trim());
+                if (z == null || z < 1 || z > 60) return;
+                Navigator.pop(dctx, (zone: z, north: north));
+              },
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<int?> _askPage(BuildContext ctx, int count) {
+    final c = TextEditingController(text: '1');
+    return showDialog<int>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        title: Text('PDF Page (1-$count)'),
+        content: TextField(
+          controller: c,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Page number'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final p = int.tryParse(c.text.trim());
+              if (p == null || p < 1 || p > count) return;
+              Navigator.pop(dctx, p);
+            },
+            child: const Text('Load'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<MapLayer?> _loadPdf(
+    BuildContext ctx,
+    String path,
+    String name,
+  ) async {
+    final bytes = await File(path).readAsBytes();
+    if (!ctx.mounted) return null;
+    final rasters = await _busy<List<PdfRaster>>(
+      ctx,
+      () => Printing.raster(bytes, dpi: 150).toList(),
+    );
+    if (!ctx.mounted) return null;
+    if (rasters.isEmpty) throw 'PDF has no pages.';
+    var page = 1;
+    if (rasters.length > 1) {
+      final picked = await _askPage(ctx, rasters.length);
+      if (picked == null || !ctx.mounted) return null;
+      page = picked;
+    }
+    final png = await _busy<Uint8List>(
+      ctx,
+      () => rasters[page - 1].toPng(),
+    );
+    return MapLayer(
+      id: lm.nextId(),
+      name: rasters.length > 1 ? '$name (p.$page)' : name,
+      kind: LayerKind.image,
+    )..image = MemoryImage(png);
+  }
+
+  Future<void> _import(BuildContext ctx, String type) async {
+    final messenger = ScaffoldMessenger.of(host);
+    final exts = _types[type]!;
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: exts,
+    );
+    final path = res?.files.single.path;
+    if (path == null || !ctx.mounted) return;
+    final ext = path.split('.').last.toLowerCase();
+    final name = path.split(RegExp(r'[\\/]')).last;
+    if (!exts.contains(ext)) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unsupported file type: .$ext')),
+      );
+      return;
+    }
+
+    MapLayer? layer;
+    var georef = false;
+    try {
+      if (type == 'dxf') {
+        final bytes = await File(path).readAsBytes();
+        if (!ctx.mounted) return;
+        if (bytes.length > 22 &&
+            utf8.decode(bytes.sublist(0, 22), allowMalformed: true) ==
+                'AutoCAD Binary DXF\r\n') {
+          throw 'Binary DXF is not supported. Save as ASCII DXF.';
+        }
+        final dxf = await _busy(ctx, () async {
+          final text = utf8.decode(bytes, allowMalformed: true);
+          return compute(_parseDxfIsolate, text);
+        });
+        if (!ctx.mounted) return;
+        LatLng Function(Offset) conv;
+        final geographic =
+            dxf.minX >= -180 &&
+            dxf.maxX <= 180 &&
+            dxf.minY >= -90 &&
+            dxf.maxY <= 90;
+        final utmLike =
+            dxf.minX >= 100000 &&
+            dxf.maxX <= 900000 &&
+            dxf.minY >= 0 &&
+            dxf.maxY <= 10000000;
+        if (geographic) {
+          conv = (o) => LatLng(o.dy, o.dx);
+        } else if (utmLike) {
+          final z = await _askUtm(ctx);
+          if (z == null) return;
+          conv = (o) => utmToLatLng(o.dx, o.dy, z.zone, z.north);
+        } else {
+          throw 'DXF uses local coordinates. Only UTM or Lat/Lon drawings are supported.';
+        }
+        final lines = <List<LatLng>>[];
+        final pts = <LatLng>[];
+        for (final l in dxf.lines) {
+          if (l.length == 2 && l[0] == l[1]) {
+            pts.add(conv(l[0]));
+          } else {
+            lines.add([for (final o in l) conv(o)]);
+          }
+        }
+        layer = _vectorLayer(lm, name, lines, const [], pts);
+      } else if (type == 'vector') {
+        layer = await _busy(ctx, () async {
+          final text = utf8.decode(
+            await File(path).readAsBytes(),
+            allowMalformed: true,
+          );
+          final g = ext == 'kml' ? _parseKml(text) : _parseGeoJson(text);
+          return _vectorLayer(lm, name, g.lines, g.polys, g.pts);
+        });
+      } else if (type == 'mbtiles') {
+        layer = await _busy(ctx, () async {
+          final src = await MbtilesSource.open(path);
+          final l = MapLayer(
+            id: lm.nextId(),
+            name: name,
+            kind: LayerKind.tiles,
+          );
+          l.tiles = src;
+          l.provider = MbtilesTileProvider(src);
+          l.extent = src.bounds;
+          return l;
+        });
+      } else {
+        if (ext == 'pdf') {
+          layer = await _loadPdf(ctx, path, name);
+          if (layer == null) return;
+        } else {
+          layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.image)
+            ..image = ResizeImage.resizeIfNeeded(
+              4096,
+              null,
+              FileImage(File(path)),
+            );
+        }
+        georef = true;
+      }
+    } catch (e) {
+      if (ctx.mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('Import failed: ${_errText(e)}')),
+        );
+      }
+      return;
+    }
+    if (!ctx.mounted) return;
+    if (georef) {
+      lm.beginGeoref(layer!);
+      lm.layers.add(layer);
+      lm.changed();
+      Navigator.of(ctx).pop();
+      onLoaded?.call();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Tap Top-Left and Bottom-Right on map to place ${layer.name}',
+          ),
+        ),
+      );
+    } else {
+      lm.add(layer!);
+      Navigator.of(ctx).pop();
+      onLoaded?.call();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Loaded layer: ${layer.name}')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.layers, color: Colors.cyanAccent),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Import Map / CAD Layer',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const Divider(),
+            _tile(
+              context,
+              icon: Icons.architecture,
+              color: Colors.amberAccent,
+              title: 'AutoCAD DXF (.dxf)',
+              subtitle: 'ASCII DXF (UTM or Lat/Lon)',
+              type: 'dxf',
+            ),
+            _tile(
+              context,
+              icon: Icons.picture_as_pdf,
+              color: Colors.redAccent,
+              title: 'PDF / Image Plan (.pdf, .png, .jpg)',
+              subtitle: '2-Point Georeference (Top-Left & Bottom-Right)',
+              type: 'raster',
+            ),
+            _tile(
+              context,
+              icon: Icons.grid_on,
+              color: Colors.greenAccent,
+              title: 'Offline MBTiles (.mbtiles)',
+              subtitle: 'Raster offline map tiles',
+              type: 'mbtiles',
+            ),
+            _tile(
+              context,
+              icon: Icons.polyline,
+              color: Colors.cyanAccent,
+              title: 'KML / GeoJSON (.kml, .geojson, .json)',
+              subtitle: 'WGS84 points, lines & polygons',
+              type: 'vector',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(
+    BuildContext ctx, {
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required String type,
+  }) {
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: color.withOpacity(0.16),
+        child: Icon(icon, color: color),
+      ),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _import(ctx, type),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MapPage
+// ---------------------------------------------------------------------------
+
+class MapPage extends StatefulWidget {
+  const MapPage({
+    super.key,
+    required this.fix,
+    required this.projectLocked,
+    required this.savedPoints,
+    required this.savedNames,
+    required this.trackPoints,
+    required this.layers,
+    required this.initialTool,
+    required this.toolNonce,
+    required this.initialStakeoutIndex,
+    required this.customStakeoutTarget,
+    required this.customStakeoutLabel,
+    required this.onRecordPoint,
+    required this.onOpenPointsTab,
+    required this.onAddManualPoint,
+    required this.onMovePoint,
+    required this.onDeletePoint,
+    required this.onSpeak,
+  });
+
+  final GnssFix fix;
+  final bool projectLocked;
+  final List<LatLng> savedPoints;
+  final List<String> savedNames;
+  final List<LatLng> trackPoints;
+  final LayerManager layers;
+  final String initialTool;
+  final int toolNonce;
+  final int? initialStakeoutIndex;
+  final LatLng? customStakeoutTarget;
+  final String? customStakeoutLabel;
+  final VoidCallback onRecordPoint;
+  final VoidCallback onOpenPointsTab;
+  final void Function(String name, double lat, double lon) onAddManualPoint;
+  final void Function(int idx, double lat, double lon) onMovePoint;
+  final void Function(int idx) onDeletePoint;
+  final void Function(String text) onSpeak;
+
+  @override
+  State<MapPage> createState() => _MapPageState();
+}
+
+class _MapPageState extends State<MapPage> {
+  static const double _maxMapZoom = 25.5;
+  static const double _minMapZoom = 2.0;
+
+  final MapController _map = MapController();
+  bool _ready = false;
+
+  // Safe cached camera state (never read _map.camera before _ready or in build)
+  double _currentZoom = 18.0;
+  double _currentRotation = 0.0;
+  LatLng _currentCenter = const LatLng(25.99, 86.46);
+
+  bool _followGps = true;
+  bool _menuExpanded = true;
+  int _baseMapMode = 0; // 0 = Satellite, 1 = OSM Street, 2 = Dark Offline
+
+  late String _tool; // 'rubber', 'dist', 'area', 'stakeout'
+  int? _stakeIdx;
+  LatLng? _cogoTarget;
+  String? _cogoLabel;
+
+  final List<LatLng> _measurePts = [];
+  int? _movingPointIdx;
+  LatLng? _georefCorner1;
+  int _lastFocusNonce = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _tool = widget.initialTool;
+    _stakeIdx = widget.initialStakeoutIndex;
+    _cogoTarget = widget.customStakeoutTarget;
+    _cogoLabel = widget.customStakeoutLabel;
+    _lastFocusNonce = widget.layers.focusNonce;
+    if (widget.fix.lat != null && widget.fix.lon != null) {
+      _currentCenter = LatLng(widget.fix.lat!, widget.fix.lon!);
+    }
+    widget.layers.addListener(_onLayersUpdated);
+  }
+
+  @override
+  void didUpdateWidget(covariant MapPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.layers, widget.layers)) {
+      oldWidget.layers.removeListener(_onLayersUpdated);
+      widget.layers.addListener(_onLayersUpdated);
+    }
+
+    if (widget.toolNonce != oldWidget.toolNonce ||
+        widget.initialTool != oldWidget.initialTool) {
+      _tool = widget.initialTool;
+      _stakeIdx = widget.initialStakeoutIndex;
+      _cogoTarget = widget.customStakeoutTarget;
+      _cogoLabel = widget.customStakeoutLabel;
+      _movingPointIdx = null;
+      if (_tool == 'area' || _tool == 'dist') {
+        _measurePts.clear();
+      }
+    } else if (widget.initialStakeoutIndex != oldWidget.initialStakeoutIndex ||
+        widget.customStakeoutTarget != oldWidget.customStakeoutTarget) {
+      _stakeIdx = widget.initialStakeoutIndex;
+      _cogoTarget = widget.customStakeoutTarget;
+      _cogoLabel = widget.customStakeoutLabel;
+    }
+
+    if (widget.projectLocked && _movingPointIdx != null) {
+      _movingPointIdx = null;
+    }
+
+    if (_ready &&
+        _followGps &&
+        widget.fix.lat != null &&
+        widget.fix.lon != null &&
+        (widget.fix.lat != oldWidget.fix.lat ||
+            widget.fix.lon != oldWidget.fix.lon)) {
+      final p = LatLng(widget.fix.lat!, widget.fix.lon!);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_ready || !_followGps) return;
+        _map.move(p, _currentZoom);
+        _safeSetState(() => _currentCenter = p);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.layers.removeListener(_onLayersUpdated);
+    super.dispose();
+  }
+
+  void _safeSetState(VoidCallback fn) {
+    if (!mounted) return;
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(fn);
+      });
+    } else {
+      setState(fn);
+    }
+  }
+
+  void _onLayersUpdated() {
+    if (widget.layers.pendingGeoref == null && _georefCorner1 != null) {
+      _georefCorner1 = null;
+    }
+    if (_ready &&
+        widget.layers.focus != null &&
+        widget.layers.focusNonce != _lastFocusNonce) {
+      _lastFocusNonce = widget.layers.focusNonce;
+      final bounds = widget.layers.focus!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_ready) return;
+        _followGps = false;
+        _map.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.all(36),
+            maxZoom: 22.0,
+          ),
+        );
+      });
+    }
+    _safeSetState(() {});
+  }
+
+  void _showMsg(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  void _showLockedWarning() {
+    _showMsg(
+      'Project locked by Project Manager. Geometry editing, import, and deletion are restricted.',
+    );
+  }
+
+  LatLng? get _roverLatLng =>
+      (widget.fix.lat != null && widget.fix.lon != null)
+          ? LatLng(widget.fix.lat!, widget.fix.lon!)
+          : null;
+
+  LatLng? get _stakeTarget {
+    if (_tool != 'stakeout') return null;
+    if (_stakeIdx != null &&
+        _stakeIdx! >= 0 &&
+        _stakeIdx! < widget.savedPoints.length) {
+      return widget.savedPoints[_stakeIdx!];
+    }
+    return _cogoTarget;
+  }
+
+  String get _stakeLabel {
+    if (_stakeIdx != null &&
+        _stakeIdx! >= 0 &&
+        _stakeIdx! < widget.savedNames.length) {
+      return widget.savedNames[_stakeIdx!];
+    }
+    return _cogoLabel ?? 'TARGET';
+  }
+
+  void _handleMapTap(LatLng tapPoint) {
+    final pending = widget.layers.pendingGeoref;
+    if (pending != null) {
+      if (widget.projectLocked) {
+        widget.layers.endGeoref();
+        widget.layers.remove(pending);
+        _georefCorner1 = null;
+        _showLockedWarning();
+        return;
+      }
+      if (_georefCorner1 == null) {
+        _safeSetState(() => _georefCorner1 = tapPoint);
+        _showMsg('Top-Left set. Now tap Bottom-Right corner.');
+      } else {
+        final bounds = LatLngBounds(_georefCorner1!, tapPoint);
+        pending.imageBounds = bounds;
+        pending.extent = bounds;
+        _georefCorner1 = null;
+        widget.layers.endGeoref();
+        widget.layers.requestFocus(bounds);
+        _showMsg('Georeference applied to ${pending.name}');
+      }
+      return;
+    }
+
+    if (_movingPointIdx != null) {
+      if (widget.projectLocked) {
+        _safeSetState(() => _movingPointIdx = null);
+        _showLockedWarning();
+        return;
+      }
+      final idx = _movingPointIdx!;
+      _safeSetState(() => _movingPointIdx = null);
+      widget.onMovePoint(idx, tapPoint.latitude, tapPoint.longitude);
+      _showMsg('Point moved');
+      return;
+    }
+
+    if (_tool == 'dist' || _tool == 'area') {
+      _safeSetState(() => _measurePts.add(tapPoint));
+      return;
+    }
+  }
+
+  void _placeGeorefAtCurrentView(MapLayer pending) {
+    if (widget.projectLocked) {
+      widget.layers.endGeoref();
+      widget.layers.remove(pending);
+      _georefCorner1 = null;
+      _showLockedWarning();
+      return;
+    }
+    final halfMeters = 60.0 * math.pow(2.0, (18.0 - _currentZoom).clamp(-4.0, 8.0));
+    final dLat = halfMeters / 111132.0;
+    final cosLat = math.cos(_currentCenter.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
+    final dLon = halfMeters / (111320.0 * cosLat);
+    final tl = LatLng(_currentCenter.latitude + dLat, _currentCenter.longitude - dLon);
+    final br = LatLng(_currentCenter.latitude - dLat, _currentCenter.longitude + dLon);
+    final bounds = LatLngBounds(tl, br);
+    pending.imageBounds = bounds;
+    pending.extent = bounds;
+    _georefCorner1 = null;
+    widget.layers.endGeoref();
+    _showMsg('Placed ${pending.name} at current map center');
+  }
+
+  void _zoomIn() {
+    if (!_ready) return;
+    final z = (_currentZoom + 1.0).clamp(_minMapZoom, _maxMapZoom);
+    _map.move(_currentCenter, z);
+    _safeSetState(() => _currentZoom = z);
+  }
+
+  void _zoomOut() {
+    if (!_ready) return;
+    final z = (_currentZoom - 1.0).clamp(_minMapZoom, _maxMapZoom);
+    _map.move(_currentCenter, z);
+    _safeSetState(() => _currentZoom = z);
+  }
+
+  void _resetNorth() {
+    if (!_ready) return;
+    _map.rotate(0.0);
+    _safeSetState(() => _currentRotation = 0.0);
+  }
+
+  void _centerOnRover() {
+    final rover = _roverLatLng;
+    if (rover == null) {
+      _showMsg('No GPS / Rover position available');
+      return;
+    }
+    if (!_ready) return;
+    final targetZoom = _currentZoom < 17.0 ? 18.0 : _currentZoom;
+    _map.move(rover, targetZoom);
+    _safeSetState(() {
+      _followGps = true;
+      _currentCenter = rover;
+      _currentZoom = targetZoom;
+    });
+  }
+
+  void _zoomToFit() {
+    if (!_ready) return;
+    final pts = <LatLng>[...widget.savedPoints, ...widget.trackPoints];
+    final rover = _roverLatLng;
+    if (rover != null) pts.add(rover);
+    for (final l in widget.layers.layers) {
+      if (l.visible && l.extent != null) {
+        pts.add(l.extent!.southWest);
+        pts.add(l.extent!.northEast);
+      }
+    }
+    if (pts.isEmpty) {
+      _showMsg('Nothing to fit on map yet');
+      return;
+    }
+    if (pts.length == 1) {
+      _map.move(pts.first, 19.0);
+      _safeSetState(() {
+        _followGps = false;
+        _currentCenter = pts.first;
+        _currentZoom = 19.0;
+      });
+      return;
+    }
+    final bounds = LatLngBounds.fromPoints(pts);
+    _followGps = false;
+    _map.fitCamera(
+      CameraFit.bounds(
+        bounds: bounds,
+        padding: const EdgeInsets.all(42),
+        maxZoom: 22.0,
+      ),
+    );
+  }
+
+  void _openImportMenu() {
+    if (widget.projectLocked) {
+      _showLockedWarning();
+      return;
+    }
+    showImportSheet(context, widget.layers);
+  }
+
+  void _openLayersSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF171E29),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.layers, color: Colors.cyanAccent),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Map Layers (${widget.layers.layers.length})',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (!widget.projectLocked &&
+                          widget.layers.layers.isNotEmpty)
+                        TextButton.icon(
+                          onPressed: () {
+                            widget.layers.clearAll();
+                            setModal(() {});
+                          },
+                          icon: const Icon(
+                            Icons.delete_sweep,
+                            color: Colors.redAccent,
+                            size: 18,
+                          ),
+                          label: const Text(
+                            'Clear',
+                            style: TextStyle(color: Colors.redAccent),
+                          ),
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                if (widget.layers.layers.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'No CAD / Map layers imported yet.',
+                      style: TextStyle(color: Colors.white54),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: widget.layers.layers.length,
+                      itemBuilder: (_, i) {
+                        final l = widget.layers.layers[i];
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          child: Card(
+                            color: const Color(0xFF1F2837),
+                            child: Column(
+                              children: [
+                                ListTile(
+                                  dense: true,
+                                  leading: IconButton(
+                                    icon: Icon(
+                                      l.visible
+                                          ? Icons.visibility
+                                          : Icons.visibility_off,
+                                      color: l.visible
+                                          ? Colors.cyanAccent
+                                          : Colors.white38,
+                                    ),
+                                    onPressed: () {
+                                      l.visible = !l.visible;
+                                      widget.layers.changed();
+                                      setModal(() {});
+                                    },
+                                  ),
+                                  title: Text(
+                                    l.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(l.kind.name.toUpperCase()),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (l.extent != null)
+                                        IconButton(
+                                          tooltip: 'Zoom to layer',
+                                          icon: const Icon(
+                                            Icons.center_focus_strong,
+                                            color: Colors.amberAccent,
+                                          ),
+                                          onPressed: () {
+                                            Navigator.pop(ctx);
+                                            widget.layers.requestFocus(
+                                              l.extent!,
+                                            );
+                                          },
+                                        ),
+                                      if (!widget.projectLocked)
+                                        IconButton(
+                                          tooltip: 'Remove layer',
+                                          icon: const Icon(
+                                            Icons.delete,
+                                            color: Colors.redAccent,
+                                          ),
+                                          onPressed: () {
+                                            widget.layers.remove(l);
+                                            setModal(() {});
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                if (l.kind == LayerKind.image ||
+                                    l.kind == LayerKind.tiles)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      0,
+                                      16,
+                                      8,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Text(
+                                          'Opacity',
+                                          style: TextStyle(fontSize: 11),
+                                        ),
+                                        Expanded(
+                                          child: Slider(
+                                            value: l.opacity,
+                                            min: 0.1,
+                                            max: 1.0,
+                                            onChanged: (v) {
+                                              l.opacity = v;
+                                              widget.layers.changed();
+                                              setModal(() {});
+                                            },
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openManualPointDialog() async {
+    if (widget.projectLocked) {
+      _showLockedWarning();
+      return;
+    }
+    final nameCtrl = TextEditingController(
+      text: 'M${widget.savedPoints.length + 1}',
+    );
+    final latOrNCtrl = TextEditingController(
+      text: _currentCenter.latitude.toStringAsFixed(7),
+    );
+    final lonOrECtrl = TextEditingController(
+      text: _currentCenter.longitude.toStringAsFixed(7),
+    );
+    var useUtm = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Add Manual Point'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Point Name'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(useUtm ? 'UTM 45N (m)' : 'WGS84 Lat / Lon'),
+                  value: useUtm,
+                  onChanged: (v) {
+                    setDlg(() {
+                      useUtm = v;
+                      if (useUtm) {
+                        final utm = SurveyUnits.latLonToUtm45N(
+                          _currentCenter.latitude,
+                          _currentCenter.longitude,
+                        );
+                        latOrNCtrl.text = utm[0].toStringAsFixed(3);
+                        lonOrECtrl.text = utm[1].toStringAsFixed(3);
+                      } else {
+                        latOrNCtrl.text =
+                            _currentCenter.latitude.toStringAsFixed(7);
+                        lonOrECtrl.text =
+                            _currentCenter.longitude.toStringAsFixed(7);
+                      }
+                    });
+                  },
+                ),
+                TextField(
+                  controller: latOrNCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: useUtm ? 'Northing (N)' : 'Latitude',
+                  ),
+                ),
+                TextField(
+                  controller: lonOrECtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: useUtm ? 'Easting (E)' : 'Longitude',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final name = nameCtrl.text.trim().isEmpty
+                    ? 'M${widget.savedPoints.length + 1}'
+                    : nameCtrl.text.trim();
+                final v1 = double.tryParse(latOrNCtrl.text.trim());
+                final v2 = double.tryParse(lonOrECtrl.text.trim());
+                if (v1 == null || v2 == null) {
+                  _showMsg('Enter valid coordinates');
+                  return;
+                }
+                double lat = v1;
+                double lon = v2;
+                if (useUtm) {
+                  final ll = SurveyUnits.utm45NToLatLon(v1, v2);
+                  lat = ll[0];
+                  lon = ll[1];
+                } else if (lat.abs() > 90 || lon.abs() > 180) {
+                  _showMsg('Invalid Lat/Lon range');
+                  return;
+                }
+                Navigator.pop(ctx);
+                widget.onAddManualPoint(name, lat, lon);
+                if (_ready) {
+                  final p = LatLng(lat, lon);
+                  _followGps = false;
+                  _map.move(p, _currentZoom);
+                  _safeSetState(() => _currentCenter = p);
+                }
+              },
+              child: const Text('Add Point'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openPointActions(int idx) {
+    if (idx < 0 || idx >= widget.savedPoints.length) return;
+    final p = widget.savedPoints[idx];
+    final name =
+        idx < widget.savedNames.length ? widget.savedNames[idx] : 'P${idx + 1}';
+    final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF171E29),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.place, color: Colors.cyanAccent),
+                  const SizedBox(width: 8),
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (widget.projectLocked)
+                    const Chip(
+                      label: Text('LOCKED', style: TextStyle(fontSize: 11)),
+                      avatar: Icon(Icons.lock, size: 15, color: Colors.red),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'N: ${utm[0].toStringAsFixed(3)} m   E: ${utm[1].toStringAsFixed(3)} m',
+                style: const TextStyle(color: Colors.cyanAccent, fontSize: 13),
+              ),
+              Text(
+                'Lat: ${p.latitude.toStringAsFixed(7)}, Lon: ${p.longitude.toStringAsFixed(7)}',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _safeSetState(() {
+                        _tool = 'stakeout';
+                        _stakeIdx = idx;
+                        _cogoTarget = null;
+                      });
+                      widget.onSpeak('Stakeout $name');
+                    },
+                    icon: const Icon(Icons.flag),
+                    label: const Text('Stakeout'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      if (widget.projectLocked) {
+                        _showLockedWarning();
+                        return;
+                      }
+                      _safeSetState(() => _movingPointIdx = idx);
+                      _showMsg('Tap new location on map for $name');
+                    },
+                    icon: const Icon(Icons.open_with),
+                    label: const Text('Move'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.redAccent,
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      if (widget.projectLocked) {
+                        _showLockedWarning();
+                        return;
+                      }
+                      widget.onDeletePoint(idx);
+                    },
+                    icon: const Icon(Icons.delete),
+                    label: const Text('Delete'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  double _polylineLengthMeters(List<LatLng> pts) {
+    var total = 0.0;
+    for (var i = 1; i < pts.length; i++) {
+      total += SurveyUnits.haversineMeters(
+        pts[i - 1].latitude,
+        pts[i - 1].longitude,
+        pts[i].latitude,
+        pts[i].longitude,
+      );
+    }
+    return total;
+  }
+
+  double _polygonAreaSqM(List<LatLng> pts) {
+    if (pts.length < 3) return 0.0;
+    const r = 6378137.0;
+    final lat0 = pts.first.latitude * math.pi / 180.0;
+    final cosLat0 = math.cos(lat0);
+    var sum = 0.0;
+    for (var i = 0; i < pts.length; i++) {
+      final p1 = pts[i];
+      final p2 = pts[(i + 1) % pts.length];
+      final x1 =
+          (p1.longitude - pts.first.longitude) * math.pi / 180.0 * r * cosLat0;
+      final y1 = (p1.latitude - pts.first.latitude) * math.pi / 180.0 * r;
+      final x2 =
+          (p2.longitude - pts.first.longitude) * math.pi / 180.0 * r * cosLat0;
+      final y2 = (p2.latitude - pts.first.latitude) * math.pi / 180.0 * r;
+      sum += (x1 * y2 - x2 * y1);
+    }
+    return sum.abs() * 0.5;
+  }
+
+  /// Dynamic Meter/Feet scale bar using ONLY safe _currentCenter & _currentZoom.
+  Widget _scaleBar() {
+    final latRad = _currentCenter.latitude * math.pi / 180.0;
+    final mPerPx =
+        156543.03392 * math.cos(latRad) / math.pow(2.0, _currentZoom);
+    if (!mPerPx.isFinite || mPerPx <= 0) return const SizedBox.shrink();
+
+    const steps = <double>[
+      0.1,
+      0.2,
+      0.5,
+      1,
+      2,
+      5,
+      10,
+      20,
+      50,
+      100,
+      200,
+      500,
+      1000,
+      2000,
+      5000,
+      10000,
+      25000,
+      50000,
+    ];
+    var chosenM = steps.last;
+    var barPx = 80.0;
+    for (final s in steps) {
+      final px = s / mPerPx;
+      if (px >= 48.0 && px <= 120.0) {
+        chosenM = s;
+        barPx = px;
+        break;
+      }
+    }
+    if (chosenM == steps.last) {
+      barPx = (chosenM / mPerPx).clamp(48.0, 120.0);
+    }
+
+    final mLabel = chosenM >= 1000
+        ? '${(chosenM / 1000).toStringAsFixed(chosenM % 1000 == 0 ? 0 : 1)} km'
+        : chosenM < 1
+            ? '${(chosenM * 100).toStringAsFixed(0)} cm'
+            : '${chosenM.toStringAsFixed(0)} m';
+    final ftVal = chosenM * 3.280839895;
+    final ftLabel = ftVal >= 100
+        ? '${ftVal.toStringAsFixed(0)} ft'
+        : '${ftVal.toStringAsFixed(1)} ft';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.68),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$mLabel  |  $ftLabel',
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 3),
+          SizedBox(
+            width: barPx,
+            height: 6,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: const Border(
+                  left: BorderSide(color: Colors.cyanAccent, width: 2),
+                  right: BorderSide(color: Colors.cyanAccent, width: 2),
+                  bottom: BorderSide(color: Colors.cyanAccent, width: 2.5),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopHud() {
+    final rover = _roverLatLng;
+    String coordLine = 'Waiting for GNSS fix...';
+    if (rover != null) {
+      final utm = SurveyUnits.latLonToUtm45N(rover.latitude, rover.longitude);
+      final altStr =
+          widget.fix.alt != null ? ' | El:${widget.fix.alt!.toStringAsFixed(2)}m' : '';
+      coordLine =
+          'N:${utm[0].toStringAsFixed(3)}  E:${utm[1].toStringAsFixed(3)}$altStr';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.72),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      coordLine,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.cyanAccent,
+                      ),
+                    ),
+                    Text(
+                      'Zoom: ${_currentZoom.toStringAsFixed(1)}x  •  Tool: ${_tool.toUpperCase()}',
+                      style: const TextStyle(fontSize: 10, color: Colors.white70),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (widget.projectLocked) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade900.withOpacity(0.9),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.redAccent, width: 1.2),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock, size: 14, color: Colors.white),
+                    SizedBox(width: 4),
+                    Text(
+                      'LOCKED',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+        if (widget.layers.pendingGeoref != null) ...[
+          const SizedBox(height: 6),
+          _georefBanner(widget.layers.pendingGeoref!),
+        ] else if (_movingPointIdx != null) ...[
+          const SizedBox(height: 6),
+          _infoBanner(
+            color: Colors.amber.shade900,
+            text:
+                'Tap map to move ${widget.savedNames[_movingPointIdx!]} to new position',
+            onClose: () => _safeSetState(() => _movingPointIdx = null),
+          ),
+        ] else if (_tool == 'stakeout' && _stakeTarget != null) ...[
+          const SizedBox(height: 6),
+          _stakeoutBanner(),
+        ] else if (_tool == 'dist' || _tool == 'area') ...[
+          const SizedBox(height: 6),
+          _measureBanner(),
+        ],
+      ],
+    );
+  }
+
+  Widget _georefBanner(MapLayer pending) {
+    final stepText = _georefCorner1 == null
+        ? 'Georef "${pending.name}": Tap TOP-LEFT on map'
+        : 'Georef "${pending.name}": Tap BOTTOM-RIGHT on map';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.deepPurple.shade900.withOpacity(0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.cyanAccent),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              stepText,
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () => _placeGeorefAtCurrentView(pending),
+            child: const Text(
+              'Place Here',
+              style: TextStyle(color: Colors.cyanAccent, fontSize: 11.5),
+            ),
+          ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            icon: const Icon(Icons.close, size: 18, color: Colors.white),
+            onPressed: () {
+              _georefCorner1 = null;
+              widget.layers.remove(pending);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _infoBanner({
+    required Color color,
+    required String text,
+    required VoidCallback onClose,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white30),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: onClose,
+            child: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stakeoutBanner() {
+    final target = _stakeTarget!;
+    final rover = _roverLatLng;
+    var details = 'Waiting for Rover fix...';
+    if (rover != null) {
+      final distM = SurveyUnits.haversineMeters(
+        rover.latitude,
+        rover.longitude,
+        target.latitude,
+        target.longitude,
+      );
+      final brg = SurveyUnits.bearingDeg(
+        rover.latitude,
+        rover.longitude,
+        target.latitude,
+        target.longitude,
+      );
+      final uR = SurveyUnits.latLonToUtm45N(rover.latitude, rover.longitude);
+      final uT = SurveyUnits.latLonToUtm45N(target.latitude, target.longitude);
+      final dN = uT[0] - uR[0];
+      final dE = uT[1] - uR[1];
+      final ns = dN >= 0 ? 'N ${dN.toStringAsFixed(2)}m' : 'S ${(-dN).toStringAsFixed(2)}m';
+      final ew = dE >= 0 ? 'E ${dE.toStringAsFixed(2)}m' : 'W ${(-dE).toStringAsFixed(2)}m';
+      details =
+          'Dist: ${distM.toStringAsFixed(2)}m (${(distM * 3.280839895).toStringAsFixed(1)}ft)  •  ${brg.toStringAsFixed(1)}°\nMove: $ns  |  $ew';
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade900.withOpacity(0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.orangeAccent),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.flag, size: 18, color: Colors.yellowAccent),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              'Stakeout $_stakeLabel\n$details',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: () => _safeSetState(() {
+              _tool = 'rubber';
+              _stakeIdx = null;
+              _cogoTarget = null;
+            }),
+            child: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _measureBanner() {
+    String summary;
+    if (_tool == 'area') {
+      if (_measurePts.length < 3) {
+        summary = 'Area Mode: Tap ${3 - _measurePts.length}+ corners on map';
+      } else {
+        final sqM = _polygonAreaSqM(_measurePts);
+        final perim = _polylineLengthMeters([..._measurePts, _measurePts.first]);
+        summary =
+            'Area: ${sqM.toStringAsFixed(2)} m² | ${SurveyUnits.formatArea(sqM)}\nPerimeter: ${perim.toStringAsFixed(2)} m (${(perim * 3.280839895).toStringAsFixed(1)} ft)';
+      }
+    } else {
+      if (_measurePts.length < 2) {
+        summary = 'Distance Mode: Tap points on map to measure';
+      } else {
+        final dM = _polylineLengthMeters(_measurePts);
+        summary =
+            'Distance: ${dM.toStringAsFixed(2)} m  |  ${(dM * 3.280839895).toStringAsFixed(2)} ft';
+      }
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.teal.shade900.withOpacity(0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.cyanAccent),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              summary,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ),
+          if (_measurePts.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () => _safeSetState(() => _measurePts.removeLast()),
+              child: const Padding(
+                padding: EdgeInsets.all(2),
+                child: Icon(Icons.undo, size: 18, color: Colors.amberAccent),
+              ),
+            ),
+            InkWell(
+              onTap: () => _safeSetState(() => _measurePts.clear()),
+              child: const Padding(
+                padding: EdgeInsets.all(2),
+                child: Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+              ),
+            ),
+          ],
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: () => _safeSetState(() {
+              _measurePts.clear();
+              _tool = 'rubber';
+            }),
+            child: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompass() {
+    return GestureDetector(
+      onTap: _resetNorth,
+      child: Container(
+        width: 46,
+        height: 46,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.black.withOpacity(0.72),
+          border: Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Transform.rotate(
+              angle: -_currentRotation * math.pi / 180.0,
+              child: const Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    'N',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.redAccent,
+                      height: 1.0,
+                    ),
+                  ),
+                  Icon(Icons.navigation, size: 22, color: Colors.white),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _floatBtn({
+    required IconData icon,
+    required String tip,
+    required VoidCallback onTap,
+    Color color = Colors.white,
+    String? badge,
+    bool active = false,
+  }) {
+    return Tooltip(
+      message: tip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: active
+                ? Colors.cyanAccent.withOpacity(0.24)
+                : Colors.black.withOpacity(0.72),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: active ? Colors.cyanAccent : Colors.white24,
+            ),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Icon(icon, size: 21, color: color),
+              if (badge != null)
+                Positioned(
+                  right: 3,
+                  top: 3,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.cyanAccent,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      badge,
+                      style: const TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRightFloatingMenu() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _floatBtn(
+          icon: _menuExpanded ? Icons.keyboard_arrow_up : Icons.menu,
+          tip: _menuExpanded ? 'Collapse tools' : 'Expand tools',
+          onTap: () => _safeSetState(() => _menuExpanded = !_menuExpanded),
+        ),
+        if (_menuExpanded) ...[
+          const SizedBox(height: 6),
+          _floatBtn(
+            icon: Icons.file_upload,
+            tip: 'Import DXF / PDF / MBTiles / KML',
+            color: widget.projectLocked ? Colors.white38 : Colors.amberAccent,
+            onTap: _openImportMenu,
+          ),
+          const SizedBox(height: 6),
+          _floatBtn(
+            icon: Icons.layers,
+            tip: 'Manage Layers',
+            color: Colors.cyanAccent,
+            badge: widget.layers.layers.isEmpty
+                ? null
+                : '${widget.layers.layers.length}',
+            onTap: _openLayersSheet,
+          ),
+          const SizedBox(height: 6),
+          _floatBtn(
+            icon: _baseMapMode == 0
+                ? Icons.satellite
+                : _baseMapMode == 1
+                    ? Icons.map
+                    : Icons.dark_mode,
+            tip: _baseMapMode == 0
+                ? 'Base: Satellite (tap to switch)'
+                : _baseMapMode == 1
+                    ? 'Base: Street OSM (tap to switch)'
+                    : 'Base: Dark Offline (tap to switch)',
+            color: Colors.lightBlueAccent,
+            onTap: () {
+              _safeSetState(() => _baseMapMode = (_baseMapMode + 1) % 3);
+              _showMsg(
+                _baseMapMode == 0
+                    ? 'Base map: Satellite'
+                    : _baseMapMode == 1
+                        ? 'Base map: Street (OSM)'
+                        : 'Base map: Dark Offline',
+              );
+            },
+          ),
+          const SizedBox(height: 6),
+          _floatBtn(
+            icon: Icons.straighten,
+            tip: 'Measure Distance',
+            active: _tool == 'dist',
+            color: _tool == 'dist' ? Colors.cyanAccent : Colors.white,
+            onTap: () => _safeSetState(() {
+              _measurePts.clear();
+              _tool = _tool == 'dist' ? 'rubber' : 'dist';
+            }),
+          ),
+          const SizedBox(height: 6),
+          _floatBtn(
+            icon: Icons.square_foot,
+            tip: 'Measure Area',
+            active: _tool == 'area',
+            color: _tool == 'area' ? Colors.greenAccent : Colors.white,
+            onTap: () => _safeSetState(() {
+              _measurePts.clear();
+              _tool = _tool == 'area' ? 'rubber' : 'area';
+            }),
+          ),
+          const SizedBox(height: 6),
+          _floatBtn(
+            icon: Icons.add_location_alt,
+            tip: 'Add Manual Point',
+            color: widget.projectLocked ? Colors.white38 : Colors.greenAccent,
+            onTap: _openManualPointDialog,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildZoomCluster() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.75),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _zoomClusterBtn(Icons.add, 'Zoom In', _zoomIn),
+          const Divider(height: 1, color: Colors.white24),
+          _zoomClusterBtn(Icons.remove, 'Zoom Out', _zoomOut),
+          const Divider(height: 1, color: Colors.white24),
+          _zoomClusterBtn(Icons.fit_screen, 'Zoom to Fit', _zoomToFit),
+          const Divider(height: 1, color: Colors.white24),
+          _zoomClusterBtn(
+            Icons.my_location,
+            'Center on Rover',
+            _centerOnRover,
+            color: _followGps ? Colors.cyanAccent : Colors.white,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _zoomClusterBtn(
+    IconData icon,
+    String tip,
+    VoidCallback onTap, {
+    Color color = Colors.white,
+  }) {
+    return Tooltip(
+      message: tip,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          width: 42,
+          height: 38,
+          child: Icon(icon, size: 20, color: color),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildMapLayers() {
+    final rover = _roverLatLng;
+    final stakeTarget = _stakeTarget;
+
+    // Live lines from rover to last 5 saved points when tool == 'rubber'
+    final liveLines = <Polyline>[];
+    final liveLabels = <Marker>[];
+    if (_tool == 'rubber' && rover != null && widget.savedPoints.isNotEmpty) {
+      final start = math.max(0, widget.savedPoints.length - 5);
+      for (var i = start; i < widget.savedPoints.length; i++) {
+        final pt = widget.savedPoints[i];
+        final d = SurveyUnits.haversineMeters(
+          rover.latitude,
+          rover.longitude,
+          pt.latitude,
+          pt.longitude,
+        );
+        liveLines.add(
+          Polyline(
+            points: [rover, pt],
+            color: Colors.cyanAccent.withOpacity(0.75),
+            strokeWidth: 1.8,
+            pattern: StrokePattern.dashed(segments: const [8, 6]),
+          ),
+        );
+        liveLabels.add(
+          Marker(
+            point: LatLng(
+              (rover.latitude + pt.latitude) * 0.5,
+              (rover.longitude + pt.longitude) * 0.5,
+            ),
+            width: 82,
+            height: 20,
+            rotate: true,
+            child: Container(
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.72),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                '${d.toStringAsFixed(2)}m',
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: Colors.cyanAccent,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    return [
+      if (_baseMapMode == 0)
+        TileLayer(
+          urlTemplate:
+              'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          maxNativeZoom: 19,
+          maxZoom: _maxMapZoom,
+        )
+      else if (_baseMapMode == 1)
+        TileLayer(
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{y}/{x}.png',
+          userAgentPackageName: 'com.mfplus.survey',
+          maxNativeZoom: 19,
+          maxZoom: _maxMapZoom,
+        ),
+
+      // Imported MBTiles
+      for (final l in widget.layers.layers)
+        if (l.visible && l.kind == LayerKind.tiles && l.provider != null)
+          TileLayer(
+            tileProvider: l.provider!,
+            minNativeZoom: l.tiles?.minZoom ?? 0,
+            maxNativeZoom: l.tiles?.maxZoom ?? 19,
+            maxZoom: _maxMapZoom,
+            tileBuilder: l.opacity >= 0.99
+                ? null
+                : (context, tileWidget, tile) =>
+                    Opacity(opacity: l.opacity, child: tileWidget),
+          ),
+
+      // Imported Images / PDFs
+      for (final l in widget.layers.layers)
+        if (l.visible &&
+            l.kind == LayerKind.image &&
+            l.image != null &&
+            l.imageBounds != null)
+          OverlayImageLayer(
+            overlayImages: [
+              OverlayImage(
+                bounds: l.imageBounds!,
+                imageProvider: l.image!,
+                opacity: l.opacity,
+                gaplessPlayback: true,
+              ),
+            ],
+          ),
+
+      // Imported Vectors (DXF / KML / GeoJSON)
+      for (final l in widget.layers.layers)
+        if (l.visible && l.kind == LayerKind.vector) ...[
+          if (l.polygons.isNotEmpty) PolygonLayer(polygons: l.polygons),
+          if (l.lines.isNotEmpty) PolylineLayer(polylines: l.lines),
+          if (l.dots.isNotEmpty) CircleLayer(circles: l.dots),
+        ],
+
+      // Track recording line
+      if (widget.trackPoints.length > 1)
+        PolylineLayer(
+          polylines: [
+            Polyline(
+              points: widget.trackPoints,
+              color: Colors.greenAccent,
+              strokeWidth: 3.0,
+            ),
+          ],
+        ),
+
+      // Live lines
+      if (liveLines.isNotEmpty) PolylineLayer(polylines: liveLines),
+      if (liveLabels.isNotEmpty) MarkerLayer(markers: liveLabels),
+
+      // Distance / Area measurement overlays
+      if (_tool == 'area' && _measurePts.length >= 3)
+        PolygonLayer(
+          polygons: [
+            Polygon(
+              points: _measurePts,
+              color: Colors.greenAccent.withOpacity(0.22),
+              borderColor: Colors.greenAccent,
+              borderStrokeWidth: 2.5,
+            ),
+          ],
+        ),
+      if ((_tool == 'dist' || _tool == 'area') && _measurePts.length >= 2)
+        PolylineLayer(
+          polylines: [
+            Polyline(
+              points: _tool == 'area' && _measurePts.length >= 3
+                  ? [..._measurePts, _measurePts.first]
+                  : _measurePts,
+              color: _tool == 'area' ? Colors.greenAccent : Colors.cyanAccent,
+              strokeWidth: 3.0,
+            ),
+          ],
+        ),
+      if (_measurePts.isNotEmpty)
+        CircleLayer(
+          circles: [
+            for (final mp in _measurePts)
+              CircleMarker(
+                point: mp,
+                radius: 5,
+                color: Colors.yellowAccent,
+                borderColor: Colors.black,
+                borderStrokeWidth: 1.5,
+              ),
+          ],
+        ),
+
+      // Stakeout guide line & target
+      if (stakeTarget != null && rover != null)
+        PolylineLayer(
+          polylines: [
+            Polyline(
+              points: [rover, stakeTarget],
+              color: Colors.orangeAccent,
+              strokeWidth: 3.0,
+              pattern: StrokePattern.dashed(segments: const [12, 8]),
+            ),
+          ],
+        ),
+      if (stakeTarget != null)
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: stakeTarget,
+              width: 90,
+              height: 46,
+              rotate: true,
+              alignment: Alignment.topCenter,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade900,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      _stakeLabel,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.flag, color: Colors.orangeAccent, size: 26),
+                ],
+              ),
+            ),
+          ],
+        ),
+
+      // Georef corner 1 marker
+      if (_georefCorner1 != null)
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: _georefCorner1!,
+              width: 34,
+              height: 34,
+              rotate: true,
+              child: Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.deepPurpleAccent,
+                  border: Border.all(color: Colors.white, width: 2),
+                ),
+                child: const Text(
+                  'TL',
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
+        ),
+
+      // Saved survey points
+      if (widget.savedPoints.isNotEmpty)
+        MarkerLayer(
+          markers: [
+            for (var i = 0; i < widget.savedPoints.length; i++)
+              Marker(
+                point: widget.savedPoints[i],
+                width: 76,
+                height: 42,
+                rotate: true,
+                child: GestureDetector(
+                  onTap: () => _openPointActions(i),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _stakeIdx == i
+                              ? Colors.orange.shade900
+                              : Colors.black.withOpacity(0.75),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: _stakeIdx == i
+                                ? Colors.orangeAccent
+                                : Colors.white30,
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Text(
+                          i < widget.savedNames.length
+                              ? widget.savedNames[i]
+                              : 'P${i + 1}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _stakeIdx == i
+                              ? Colors.orangeAccent
+                              : Colors.yellowAccent,
+                          border: Border.all(color: Colors.black, width: 1.8),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+
+      // Rover accuracy circle + position crosshair
+      if (rover != null && widget.fix.hAcc < 90.0)
+        CircleLayer(
+          circles: [
+            CircleMarker(
+              point: rover,
+              radius: widget.fix.hAcc.clamp(0.05, 50.0),
+              useRadiusInMeter: true,
+              color: Colors.cyanAccent.withOpacity(0.16),
+              borderColor: Colors.cyanAccent.withOpacity(0.7),
+              borderStrokeWidth: 1.5,
+            ),
+          ],
+        ),
+      if (rover != null)
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: rover,
+              width: 30,
+              height: 30,
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: widget.fix.fixQuality == 4
+                      ? Colors.greenAccent.withOpacity(0.28)
+                      : Colors.cyanAccent.withOpacity(0.25),
+                  border: Border.all(
+                    color: widget.fix.fixQuality == 4
+                        ? Colors.greenAccent
+                        : Colors.cyanAccent,
+                    width: 2.2,
+                  ),
+                ),
+                child: Center(
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.fix.fixQuality == 4
+                          ? Colors.greenAccent
+                          : Colors.cyanAccent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        FlutterMap(
+          mapController: _map,
+          options: MapOptions(
+            initialCenter: _currentCenter,
+            initialZoom: _currentZoom,
+            minZoom: _minMapZoom,
+            maxZoom: _maxMapZoom,
+            backgroundColor: const Color(0xFF0E131B),
+            interactionOptions: const InteractionOptions(
+              flags: InteractiveFlag.all,
+            ),
+            onMapReady: () {
+              _ready = true;
+              if (widget.layers.focus != null) {
+                _lastFocusNonce = widget.layers.focusNonce;
+                _followGps = false;
+                _map.fitCamera(
+                  CameraFit.bounds(
+                    bounds: widget.layers.focus!,
+                    padding: const EdgeInsets.all(36),
+                    maxZoom: 22.0,
+                  ),
+                );
+              } else {
+                final rover = _roverLatLng;
+                if (rover != null) {
+                  _map.move(rover, _currentZoom);
+                  _currentCenter = rover;
+                }
+              }
+              _safeSetState(() {});
+            },
+            onPositionChanged: (MapCamera camera, bool hasGesture) {
+              _currentCenter = camera.center;
+              _currentZoom = camera.zoom;
+              _currentRotation = camera.rotation;
+              if (hasGesture) {
+                _followGps = false;
+              }
+              _safeSetState(() {});
+            },
+            onTap: (TapPosition tapPosition, LatLng point) =>
+                _handleMapTap(point),
+          ),
+          children: _buildMapLayers(),
+        ),
+
+        // Top-left HUD (coords, LOCKED badge, active tool/georef banners)
+        Positioned(
+          top: 10,
+          left: 10,
+          right: 66,
+          child: _buildTopHud(),
+        ),
+
+        // Top-right Live Compass
+        Positioned(
+          top: 10,
+          right: 10,
+          child: _buildCompass(),
+        ),
+
+        // Right-side Floating Import / Layer / Measure Menu
+        Positioned(
+          top: 66,
+          right: 10,
+          child: _buildRightFloatingMenu(),
+        ),
+
+        // Bottom-left Dynamic Scale Bar
+        Positioned(
+          left: 10,
+          bottom: 72,
+          child: _scaleBar(),
+        ),
+
+        // Bottom-right Compact Zoom Cluster (+, -, Fit, Rover)
+        Positioned(
+          right: 10,
+          bottom: 72,
+          child: _buildZoomCluster(),
+        ),
+
+        // Bottom Survey Action Bar
+        Positioned(
+          left: 10,
+          right: 10,
+          bottom: 10,
+          child: Row(
+            children: [
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1A2230),
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 50),
+                  side: const BorderSide(color: Colors.white24),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: widget.onOpenPointsTab,
+                icon: const Icon(Icons.list_alt, color: Colors.cyanAccent),
+                label: Text(
+                  '${widget.savedPoints.length}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: widget.projectLocked
+                        ? Colors.red.shade900
+                        : const Color(0xFF00E676),
+                    foregroundColor:
+                        widget.projectLocked ? Colors.white : Colors.black,
+                    minimumSize: const Size.fromHeight(50),
+                    elevation: 6,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  onPressed: widget.onRecordPoint,
+                  icon: Icon(
+                    widget.projectLocked ? Icons.lock : Icons.add_circle,
+                    size: 24,
+                  ),
+                  label: Text(
+                    widget.projectLocked ? 'PROJECT LOCKED' : 'RECORD POINT',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
