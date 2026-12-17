@@ -31,6 +31,9 @@ jobs:
           rm -rf android
           flutter create --platforms=android --org com.mfplus.survey .
 
+      - name: Get dependencies
+        run: flutter pub get
+
       - name: Configure Android Permissions, Namespace Patch & Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -58,7 +61,7 @@ jobs:
           with open(manifest_path, "w") as f:
               f.write(manifest)
 
-          # 2. Configure signingConfig in build.gradle or build.gradle.kts safely
+          # 2. Configure signingConfig in build.gradle or build.gradle.kts
           for gf in glob.glob("android/app/build.gradle*"):
               with open(gf, "r") as f:
                   content = f.read()
@@ -97,47 +100,18 @@ jobs:
               with open(gf, "w") as f:
                   f.write(content)
 
-          # 3. Auto-patch legacy plugins (like usb_serial) for AGP 8 namespace
-          for rg in glob.glob("android/build.gradle*"):
-              with open(rg, "r") as f:
-                  rc = f.read()
-              if rg.endswith(".kts"):
-                  patch = '''
-          subprojects {
-              afterEvaluate {
-                  if (plugins.hasPlugin("com.android.library")) {
-                      extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
-                          if (namespace == null || namespace!!.isEmpty()) {
-                              namespace = group.toString().ifEmpty { "com.mfplus.plugin." + project.name.replace("-", "_") }
-                          }
-                      }
-                  }
-              }
-          }
-          '''
-              else:
-                  patch = '''
-          subprojects {
-              afterEvaluate { project ->
-                  if (project.hasProperty("android")) {
-                      project.android {
-                          if (namespace == null || namespace.isEmpty()) {
-                              namespace = project.group.toString() ?: "com.mfplus.plugin.${project.name.replace('-', '_')}"
-                          }
-                      }
-                  }
-              }
-          }
-          '''
-              if "namespace ==" not in rc:
-                  rc = rc + "\n" + patch
-                  with open(rg, "w") as f:
-                      f.write(rc)
+          # 3. Directly patch legacy plugins in pub cache (e.g. usb_serial) to avoid Gradle afterEvaluate crash
+          pub_cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")
+          for pg in glob.glob(os.path.join(pub_cache, "*/android/build.gradle")):
+              with open(pg, "r") as f:
+                  pc = f.read()
+              if "android {" in pc and "namespace" not in pc:
+                  pkg_name = os.path.basename(os.path.dirname(os.path.dirname(pg))).split("-")[0]
+                  pc = pc.replace("android {", f'android {{\n    namespace "com.mfplus.plugin.{pkg_name}"', 1)
+                  with open(pg, "w") as f:
+                      f.write(pc)
           EOF
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/mfplus-release.jks
-
-      - name: Get dependencies
-        run: flutter pub get
 
       - name: Build Signed Release APK
         run: flutter build apk --release --build-number=${{ github.run_number }}
