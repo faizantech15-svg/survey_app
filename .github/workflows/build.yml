@@ -36,9 +36,9 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           python3 - << 'EOF'
-          import os, glob, re
+          import os, glob
 
-          # 1. AndroidManifest.xml permissions (USB, Bluetooth, GPS, Internet)
+          # 1. AndroidManifest.xml permissions
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r") as f:
               manifest = f.read()
@@ -58,13 +58,16 @@ jobs:
           with open(manifest_path, "w") as f:
               f.write(manifest)
 
-          # 2. Configure signingConfig in build.gradle or build.gradle.kts
-          gradle_files = glob.glob("android/app/build.gradle*")
-          for gf in gradle_files:
+          # 2. Configure signingConfig in build.gradle or build.gradle.kts safely
+          for gf in glob.glob("android/app/build.gradle*"):
               with open(gf, "r") as f:
                   content = f.read()
               if gf.endswith(".kts"):
-                  signing_block = '''
+                  content = content.replace(
+                      'signingConfig = signingConfigs.getByName("debug")',
+                      'signingConfig = signingConfigs.getByName("release")'
+                  )
+                  signing_cfg = '''
           signingConfigs {
               create("release") {
                   storeFile = file("mfplus-release.jks")
@@ -73,17 +76,14 @@ jobs:
                   keyPassword = "mfplus_survey_2026"
               }
           }
-          buildTypes {
-              getByName("release") {
-                  signingConfig = signingConfigs.getByName("release")
-                  isMinifyEnabled = false
-                  isShrinkResources = false
-              }
-          }
           '''
-                  content = re.sub(r'buildTypes\s*\{[\s\S]*?\n\s*\}', signing_block, content, count=1)
+                  content = content.replace("buildTypes {", signing_cfg + "\n    buildTypes {", 1)
               else:
-                  signing_block = '''
+                  content = content.replace(
+                      "signingConfig signingConfigs.debug",
+                      "signingConfig signingConfigs.release"
+                  )
+                  signing_cfg = '''
           signingConfigs {
               release {
                   storeFile file("mfplus-release.jks")
@@ -92,21 +92,13 @@ jobs:
                   keyPassword "mfplus_survey_2026"
               }
           }
-          buildTypes {
-              release {
-                  signingConfig signingConfigs.release
-                  minifyEnabled false
-                  shrinkResources false
-              }
-          }
           '''
-                  content = re.sub(r'buildTypes\s*\{[\s\S]*?\n\s*\}', signing_block, content, count=1)
+                  content = content.replace("buildTypes {", signing_cfg + "\n    buildTypes {", 1)
               with open(gf, "w") as f:
                   f.write(content)
 
-          # 3. Auto-patch legacy plugins (like usb_serial) for AGP 8 namespace & Kotlin
-          root_gradles = glob.glob("android/build.gradle*")
-          for rg in root_gradles:
+          # 3. Auto-patch legacy plugins (like usb_serial) for AGP 8 namespace
+          for rg in glob.glob("android/build.gradle*"):
               with open(rg, "r") as f:
                   rc = f.read()
               if rg.endswith(".kts"):
