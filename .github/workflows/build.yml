@@ -215,6 +215,7 @@ jobs:
                    "POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"]
           perms = "".join(f'<uses-permission android:name="android.permission.{n}"/>\n    ' for n in names)
           perms += '<uses-feature android:name="android.hardware.usb.host" android:required="false"/>\n    '
+          perms += '<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>\n    '
           m = m.replace("<application", perms + "<application", 1)
           write(path, m.replace('android:label="survey_app"', 'android:label="M.F PLUS"'))
 
