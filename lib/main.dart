@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_classic/flutter_blue_classic.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
@@ -176,10 +177,17 @@ class SurveyHomePage extends StatefulWidget {
 class _SurveyHomePageState extends State<SurveyHomePage> {
   final NmeaParser _nmea = NmeaParser();
   final FlutterBlueClassic _bluetooth = FlutterBlueClassic();
+  final FlutterTts _tts = FlutterTts();
 
   int _tabIndex = 2;
   bool _gridLayout = true;
   bool _speechEnabled = true;
+  bool _ttsReady = false;
+  String _activeVoiceName = 'Auto Female (en-IN / en-US)';
+  String _lastSpokenText = '';
+  DateTime _lastSpokenAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _lastFixQuality = 0;
+
   bool _trackRecord = false;
   String _companyName = 'M.F PLUS';
   String _projectName = 'Bihar_Survey_Project';
@@ -247,6 +255,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     super.initState();
     _layers.addListener(_onLayersChanged);
     _loadAllPrefs();
+    unawaited(_initTts());
     _startInternalGpsFallback();
     _startWatchdog();
   }
@@ -286,11 +295,170 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
   }
 
-  void _speak(String text) {
-    if (_speechEnabled) {
-      SystemSound.play(SystemSoundType.click);
+  // ---- Professional Female Voice TTS --------------------------------------
+
+  Map<String, String>? _pickBestFemaleVoice(
+    List<Map<String, String>> voices,
+  ) {
+    if (voices.isEmpty) return null;
+
+    const preferredExact = <String>[
+      'en-in-x-ene-local',
+      'en-in-x-ene-network',
+      'en-in-x-end-local',
+      'en-in-x-enc-local',
+      'en-us-x-sfg-local',
+      'en-us-x-sfg-network',
+      'en-us-x-tpf-local',
+      'en-us-x-iob-local',
+      'en-us-x-iol-local',
+    ];
+
+    for (final target in preferredExact) {
+      for (final v in voices) {
+        if ((v['name'] ?? '').toLowerCase() == target) {
+          return v;
+        }
+      }
+    }
+
+    bool isFemale(Map<String, String> v) {
+      final name = (v['name'] ?? '').toLowerCase();
+      final gender = (v['gender'] ?? '').toLowerCase();
+      return gender == 'female' ||
+          name.contains('female') ||
+          name.contains('-ene-') ||
+          name.contains('-end-') ||
+          name.contains('-enc-') ||
+          name.contains('-sfg-') ||
+          name.contains('-tpf-') ||
+          name.contains('-iob-') ||
+          name.contains('samantha') ||
+          name.contains('karen') ||
+          name.contains('veena') ||
+          name.contains('rishi') == false && name.contains('lekha');
+    }
+
+    bool hasLocale(Map<String, String> v, String prefix) {
+      final loc = (v['locale'] ?? '').toLowerCase().replaceAll('_', '-');
+      return loc.startsWith(prefix);
+    }
+
+    for (final v in voices) {
+      if (hasLocale(v, 'en-in') && isFemale(v)) return v;
+    }
+    for (final v in voices) {
+      if (hasLocale(v, 'en-us') && isFemale(v)) return v;
+    }
+    for (final v in voices) {
+      if (hasLocale(v, 'en') && isFemale(v)) return v;
+    }
+    for (final v in voices) {
+      if (hasLocale(v, 'en-in')) return v;
+    }
+    for (final v in voices) {
+      if (hasLocale(v, 'en-us')) return v;
+    }
+    for (final v in voices) {
+      if (hasLocale(v, 'en')) return v;
+    }
+    return null;
+  }
+
+  Future<void> _initTts() async {
+    try {
+      await _tts.awaitSpeakCompletion(false);
+      await _tts.setVolume(1.0);
+      await _tts.setLanguage('en-IN');
+
+      final raw = await _tts.getVoices;
+      final parsed = <Map<String, String>>[];
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is Map) {
+            final name = item['name']?.toString() ?? '';
+            final locale = item['locale']?.toString() ?? '';
+            final gender = item['gender']?.toString() ?? '';
+            if (name.isNotEmpty && locale.isNotEmpty) {
+              parsed.add({'name': name, 'locale': locale, 'gender': gender});
+            }
+          }
+        }
+      }
+
+      final chosen = _pickBestFemaleVoice(parsed);
+      if (chosen != null) {
+        final voiceMap = <String, String>{
+          'name': chosen['name']!,
+          'locale': chosen['locale']!,
+        };
+        await _tts.setLanguage(chosen['locale']!);
+        await _tts.setVoice(voiceMap);
+        if (mounted) {
+          setState(() => _activeVoiceName = chosen['name']!);
+        }
+      } else {
+        await _tts.setLanguage('en-IN');
+      }
+
+      // Re-apply speech rate & pitch after language/voice selection
+      await _tts.setSpeechRate(0.50);
+      await _tts.setPitch(1.08);
+      _ttsReady = true;
+    } catch (_) {
+      _ttsReady = false;
     }
   }
+
+  void _speak(String text, {bool force = false}) {
+    if (!_speechEnabled && !force) return;
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+
+    final now = DateTime.now();
+    if (!force &&
+        clean == _lastSpokenText &&
+        now.difference(_lastSpokenAt).inMilliseconds < 1500) {
+      return;
+    }
+    _lastSpokenText = clean;
+    _lastSpokenAt = now;
+    unawaited(_speakAsync(clean));
+  }
+
+  Future<void> _speakAsync(String text) async {
+    try {
+      if (!_ttsReady) {
+        await _initTts();
+      }
+      await _tts.stop();
+      await _tts.setSpeechRate(0.50);
+      await _tts.setPitch(1.08);
+      await _tts.speak(text);
+    } catch (_) {}
+  }
+
+  Future<void> _testVoice() async {
+    if (!_ttsReady) {
+      await _initTts();
+    }
+    _speak(
+      'M.F Plus R T K survey voice alerts active.',
+      force: true,
+    );
+    _toast('Testing voice: $_activeVoiceName', seconds: 2);
+  }
+
+  void _handleFixQualityTransition(int newQuality) {
+    if (newQuality == 4 && _lastFixQuality != 4) {
+      _speak('RTK Fixed.');
+    } else if (_lastFixQuality == 4 && newQuality != 4) {
+      _speak('RTK Fix lost.');
+    }
+    _lastFixQuality = newQuality;
+  }
+
+  // ---- Preferences & Survey Storage ---------------------------------------
 
   void _loadPointListIntoState(String? ptsJson) {
     _savedPoints.clear();
@@ -380,13 +548,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     await prefs.setString('pts_$_projectName', jsonEncode(data));
   }
 
+  // ---- GNSS / Watchdog / Serial -------------------------------------------
+
   void _startWatchdog() {
     _watchdogTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_roverConnected && _lastRoverPacketTime != null) {
         final diff = DateTime.now().difference(_lastRoverPacketTime!).inSeconds;
         if (diff >= 3 && !_usingInternalGps) {
           setState(() => _usingInternalGps = true);
-          _speak('Rover signal lost. Using GPS');
+          _handleFixQualityTransition(1);
         }
       }
     });
@@ -411,6 +581,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ).listen((pos) {
           if (!_roverConnected || _usingInternalGps) {
             if (!mounted) return;
+            _handleFixQualityTransition(1);
             setState(() {
               _usingInternalGps = true;
               _fix = GnssFix(
@@ -485,6 +656,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final updated = _nmea.parseLine(line);
       if (updated == null || !mounted) continue;
       _recordTrack(updated);
+      _handleFixQualityTransition(updated.fixQuality);
       setState(() => _fix = updated);
       if (line.contains('GGA')) _forwardGga(line);
     }
@@ -548,7 +720,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _lastRoverPacketTime = DateTime.now();
       });
       unawaited(_syncBackgroundService());
-      _speak('Receiver connected (USB)');
+      _speak('Rover connected.');
       _toast('Rover connected (USB)', seconds: 2);
     } catch (e) {
       _toast('USB error: $e');
@@ -598,7 +770,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _lastRoverPacketTime = DateTime.now();
       });
       unawaited(_syncBackgroundService());
-      _speak('Receiver connected (BT)');
+      _speak('Rover connected.');
       _toast('Rover connected (Bluetooth)', seconds: 2);
     } catch (e) {
       _toast('Bluetooth error: $e');
@@ -606,6 +778,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _disconnectRover() async {
+    final wasConnected = _roverConnected;
     await _usbSub?.cancel();
     _usbSub = null;
     try {
@@ -617,6 +790,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _btConn?.dispose();
     } catch (_) {}
     if (!mounted) return;
+    _lastFixQuality = 0;
     setState(() {
       _usbPort = null;
       _btConn = null;
@@ -624,7 +798,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _usingInternalGps = true;
     });
     unawaited(_syncBackgroundService());
-    _speak('Receiver disconnected');
+    if (wasConnected) {
+      _speak('Rover disconnected.');
+    }
   }
 
   // ---- Background service (Foreground Service + WakeLock) ------------------
@@ -709,8 +885,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Future<void> _toggleNtrip() async {
     if (_ntripWanted) {
-      _stopNtrip();
-      _speak('CORS disconnected');
+      _stopNtrip(announce: true);
       return;
     }
     final host = _hostCtrl.text.trim();
@@ -805,12 +980,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
       _ntripHeaderDone = true;
       payload = Uint8List.fromList(buf.sublist(end + skip));
+      final wasConnected = _ntripConnected;
       setState(() {
         _ntripConnected = true;
         _ntripStatus = 'Streaming RTCM';
       });
       unawaited(_syncBackgroundService());
-      _speak('CORS connected');
+      if (!wasConnected) {
+        _speak('CORS correction connected.');
+      }
     }
     if (payload.isNotEmpty) _writeToRover(payload);
   }
@@ -834,16 +1012,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _scheduleNtripRetry(String why) {
     if (!_ntripWanted || !mounted) return;
+    final wasConnected = _ntripConnected;
     setState(() {
       _ntripConnected = false;
       _ntripStatus = '$why. Retrying...';
     });
     unawaited(_syncBackgroundService());
+    if (wasConnected) {
+      _speak('CORS disconnected.');
+    }
     _ntripRetry?.cancel();
     _ntripRetry = Timer(const Duration(seconds: 5), _startNtrip);
   }
 
-  void _stopNtrip({String status = 'Disconnected'}) {
+  void _stopNtrip({String status = 'Disconnected', bool announce = false}) {
+    final wasConnected = _ntripConnected;
+    final wasWanted = _ntripWanted;
     _ntripWanted = false;
     _ntripRetry?.cancel();
     _ntripSocket?.destroy();
@@ -854,7 +1038,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _ntripConnected = false;
       _ntripStatus = status;
     });
+    if (announce && (wasConnected || wasWanted)) {
+      _speak('CORS disconnected.');
+    }
   }
+
+  // ---- Helpers & Surveys --------------------------------------------------
 
   String _qualityText(int q) {
     switch (q) {
@@ -1281,7 +1470,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _savedQualities.add(_qualityText(_fix.fixQuality));
     });
     _savePointsToPrefs();
-    _speak('Point Saved');
+    _speak('Point saved.');
     _toast('$name saved (${_qualityText(_fix.fixQuality)})', seconds: 1);
   }
 
@@ -1297,7 +1486,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _savedQualities.add('MANUAL');
     });
     _savePointsToPrefs();
-    _speak('Point Added');
+    _speak('Point saved.');
   }
 
   void _movePoint(int idx, double lat, double lon) {
@@ -1716,7 +1905,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   _tabIndex = 2;
                 });
                 Navigator.pop(ctx);
-                _speak('COGO target set');
+                _speak('COGO target set.');
               },
               child: const Text('Stakeout'),
             ),
@@ -2112,6 +2301,64 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ),
         const SizedBox(height: 10),
         Card(
+          color: const Color(0xFF1A2230),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(
+                    Icons.record_voice_over,
+                    color: Colors.cyanAccent,
+                  ),
+                  title: const Text(
+                    'Voice Alerts (Female Voice)',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(
+                    _speechEnabled
+                        ? 'Active: $_activeVoiceName'
+                        : 'Voice alerts muted',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                  value: _speechEnabled,
+                  onChanged: (v) {
+                    setState(() => _speechEnabled = v);
+                    _saveSettings();
+                    if (!v) {
+                      unawaited(_tts.stop());
+                    } else {
+                      _speak('Voice alerts enabled.', force: true);
+                    }
+                  },
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.cyanAccent,
+                      side: const BorderSide(color: Colors.cyanAccent),
+                      minimumSize: const Size.fromHeight(46),
+                    ),
+                    onPressed: _testVoice,
+                    icon: const Icon(Icons.volume_up),
+                    label: const Text(
+                      'Test Voice',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
           color: const Color(0xFF263238),
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -2241,6 +2488,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   @override
   void dispose() {
+    unawaited(_tts.stop());
     _ntripWanted = false;
     _ntripRetry?.cancel();
     _layers.removeListener(_onLayersChanged);
@@ -2312,12 +2560,20 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               },
             ),
             SwitchListTile(
-              secondary: const Icon(Icons.volume_up, color: Colors.amberAccent),
-              title: const Text('Sound Feedback'),
+              secondary: const Icon(
+                Icons.record_voice_over,
+                color: Colors.amberAccent,
+              ),
+              title: const Text('Voice Alerts (Female)'),
               value: _speechEnabled,
               onChanged: (v) {
                 setState(() => _speechEnabled = v);
                 _saveSettings();
+                if (!v) {
+                  unawaited(_tts.stop());
+                } else {
+                  _speak('Voice alerts enabled.', force: true);
+                }
               },
             ),
             SwitchListTile(
