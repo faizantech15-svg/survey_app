@@ -28,7 +28,7 @@ jobs:
       - name: Recreate Android platform files cleanly
         run: |
           rm -rf android
-          flutter create --platforms=android --org com.mfplus.survey .
+          flutter create --platforms=android --org com.mfplus.survey --project-name survey_app .
 
       - name: Get dependencies
         run: flutter pub get
@@ -36,11 +36,134 @@ jobs:
       - name: Restore release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD || 'mfplus123' }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS || 'mfplus' }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::KEYSTORE_BASE64 secret is empty"; exit 1; fi
-          echo "$KEYSTORE_BASE64" | base64 --decode -i > android/app/mfplus-release.jks
-          keytool -list -keystore android/app/mfplus-release.jks -storepass mfplus123 -alias mfplus
-          printf 'storePassword=mfplus123\nkeyPassword=mfplus123\nkeyAlias=mfplus\nstoreFile=mfplus-release.jks\n' > android/key.properties
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::KEYSTORE_BASE64 secret is empty. Add the permanent mfplus-release.jks (base64) as a repo secret."; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/mfplus-release.jks
+          keytool -list -keystore android/app/mfplus-release.jks -storepass "$KS_PASS" -alias "$KS_ALIAS"
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=mfplus-release.jks\n' "$KS_PASS" "$KS_PASS" "$KS_ALIAS" > android/key.properties
+
+      - name: Generate RTK GPS Rover launcher icon
+        run: |
+          pip install --quiet pillow
+          python3 - << 'EOF'
+          import os, sys, glob
+          from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+          RES = sys.argv[1] if len(sys.argv) > 1 else "android/app/src/main/res"
+          S = 1024
+          NAVY = (13, 27, 42, 255)          # #0D1B2A
+          CYAN = (0, 229, 255, 255)
+          GREEN = (0, 255, 120, 255)
+          WHITE = (235, 250, 255, 255)
+
+          def font(size):
+              for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"):
+                  if os.path.exists(p):
+                      return ImageFont.truetype(p, size)
+              try:
+                  return ImageFont.load_default(size)
+              except TypeError:
+                  return ImageFont.load_default()
+
+          def glyph(d):
+              """RTK rover: survey pole + GNSS mushroom antenna + controller + badge."""
+              px = 372                                        # pole x centre
+              # pole with alternating bands
+              top, bot = 360, 740
+              seg = (bot - top) / 8
+              for i in range(8):
+                  c = CYAN if i % 2 == 0 else WHITE
+                  d.rectangle([px - 13, top + i * seg, px + 13, top + (i + 1) * seg], fill=c)
+              d.polygon([(px - 13, bot), (px + 13, bot), (px, bot + 44)], fill=GREEN)
+              # GNSS mushroom antenna
+              d.pieslice([px - 124, 250, px + 124, 430], 180, 360, fill=CYAN)
+              d.rounded_rectangle([px - 138, 340, px + 138, 374], 14, fill=WHITE)
+              d.rectangle([px - 22, 372, px + 22, 392], fill=CYAN)
+              # satellite signal arcs
+              for r, w in ((170, 12), (215, 12), (260, 12)):
+                  d.arc([px - r, 340 - r, px + r, 340 + r], 232, 308, fill=GREEN, width=w)
+              # handheld controller
+              cx0, cy0, cx1, cy1 = 548, 430, 770, 740
+              d.rounded_rectangle([cx0, cy0, cx1, cy1], 36, fill=(24, 48, 70, 255),
+                                  outline=CYAN, width=10)
+              d.rounded_rectangle([cx0 + 26, cy0 + 30, cx1 - 26, cy0 + 170], 14, fill=(0, 40, 60, 255),
+                                  outline=GREEN, width=6)
+              # mini map on the screen
+              sx, sy = cx0 + 26, cy0 + 30
+              d.line([sx + 22, sy + 110, sx + 70, sy + 50, sx + 120, sy + 96, sx + 168, sy + 40],
+                     fill=GREEN, width=7, joint="curve")
+              d.ellipse([sx + 156, sy + 28, sx + 180, sy + 52], fill=CYAN)
+              # buttons
+              for i in range(3):
+                  bx = cx0 + 52 + i * 62
+                  d.ellipse([bx, cy0 + 205, bx + 40, cy0 + 245], fill=CYAN if i != 1 else GREEN)
+              d.rounded_rectangle([cx0 + 52, cy0 + 262, cx1 - 52, cy0 + 284], 10, fill=(70, 110, 140, 255))
+              # M.F+ badge
+              bx0, by0, bx1, by1 = 330, 792, 694, 872
+              d.rounded_rectangle([bx0, by0, bx1, by1], 40, fill=GREEN)
+              f = font(58)
+              txt = "M.F+"
+              bb = d.textbbox((0, 0), txt, font=f)
+              d.text(((bx0 + bx1) / 2 - (bb[2] - bb[0]) / 2 - bb[0],
+                      (by0 + by1) / 2 - (bb[3] - bb[1]) / 2 - bb[1]), txt, font=f, fill=NAVY)
+
+          def glyph_layer():
+              base = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+              glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+              glyph(ImageDraw.Draw(glow))
+              glow = glow.filter(ImageFilter.GaussianBlur(20))
+              # strengthen glow
+              base = Image.alpha_composite(base, glow)
+              base = Image.alpha_composite(base, glow)
+              crisp = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+              glyph(ImageDraw.Draw(crisp))
+              return Image.alpha_composite(base, crisp)
+
+          def background():
+              bg = Image.new("RGBA", (S, S), NAVY)
+              d = ImageDraw.Draw(bg)
+              for i in range(0, S, 64):                     # faint survey grid
+                  d.line([(i, 0), (i, S)], fill=(24, 52, 78, 255), width=2)
+                  d.line([(0, i), (S, i)], fill=(24, 52, 78, 255), width=2)
+              vignette = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+              ImageDraw.Draw(vignette).ellipse([140, 140, S - 140, S - 140], fill=(20, 60, 90, 110))
+              vignette = vignette.filter(ImageFilter.GaussianBlur(120))
+              return Image.alpha_composite(bg, vignette)
+
+          fg = glyph_layer()
+          legacy = Image.alpha_composite(background(), fg)
+          mask = Image.new("L", (S, S), 0)
+          ImageDraw.Draw(mask).rounded_rectangle([0, 0, S - 1, S - 1], 190, fill=255)
+          legacy.putalpha(mask)
+
+          dens = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
+          for name, k in dens.items():
+              d = os.path.join(RES, "mipmap-" + name)
+              os.makedirs(d, exist_ok=True)
+              for old in glob.glob(os.path.join(d, "ic_launcher*")):
+                  os.remove(old)
+              legacy.resize((int(48 * k), int(48 * k)), Image.LANCZOS).save(os.path.join(d, "ic_launcher.png"))
+              fg.resize((int(108 * k), int(108 * k)), Image.LANCZOS).save(os.path.join(d, "ic_launcher_foreground.png"))
+
+          v26 = os.path.join(RES, "mipmap-anydpi-v26")
+          os.makedirs(v26, exist_ok=True)
+          xml = ('<?xml version="1.0" encoding="utf-8"?>\n'
+                 '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                 '    <background android:drawable="@color/ic_launcher_background"/>\n'
+                 '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+                 '</adaptive-icon>\n')
+          for n in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              open(os.path.join(v26, n), "w").write(xml)
+          vals = os.path.join(RES, "values")
+          os.makedirs(vals, exist_ok=True)
+          open(os.path.join(vals, "ic_launcher_background.xml"), "w").write(
+              '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+              '    <color name="ic_launcher_background">#0D1B2A</color>\n</resources>\n')
+          print("Launcher icons generated in", RES)
+          EOF
 
       - name: Patch permissions, version, signing and old plugins
         run: |
@@ -104,6 +227,10 @@ jobs:
                   s = s.replace("android {", f'android {{\n    namespace "com.mfplus.plugin.{pkg}"', 1)
               write(pg, s)
           EOF
+
+      - name: Show applied version and application id
+        run: |
+          grep -nE "versionCode|versionName|applicationId|namespace" android/app/build.gradle* || true
 
       - name: Build Signed Release APK
         run: flutter build apk --release --build-number=${{ github.run_number }}
