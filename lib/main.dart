@@ -230,6 +230,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _ntripWanted = false;
   Timer? _ntripRetry;
 
+  // Background service (Foreground Service + WakeLock, native Kotlin)
+  static const MethodChannel _bgChannel = MethodChannel(
+    'mfplus/background_service',
+  );
+  bool _bgServiceOn = false;
+  bool _bgSyncing = false;
+  bool _bgSyncAgain = false;
+  bool _bgNotifAsked = false;
+  bool _bgWarned = false;
+  String _bgLastText = '';
+
   @override
   void initState() {
     super.initState();
@@ -512,6 +523,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _usingInternalGps = false;
         _lastRoverPacketTime = DateTime.now();
       });
+      unawaited(_syncBackgroundService());
       _speak('Receiver connected (USB)');
       _toast('Rover connected (USB)', seconds: 2);
     } catch (e) {
@@ -557,6 +569,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _usingInternalGps = false;
         _lastRoverPacketTime = DateTime.now();
       });
+      unawaited(_syncBackgroundService());
       _speak('Receiver connected (BT)');
       _toast('Rover connected (Bluetooth)', seconds: 2);
     } catch (e) {
@@ -582,7 +595,86 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _roverConnected = false;
       _usingInternalGps = true;
     });
+    unawaited(_syncBackgroundService());
     _speak('Receiver disconnected');
+  }
+
+  // ---- Background service (Foreground Service + WakeLock) ------------------
+
+  String _backgroundStatusText() {
+    final rover = _roverConnected
+        ? 'Rover: ${_usbPort != null ? 'USB' : 'Bluetooth'}'
+        : 'Rover: not connected';
+    final cors = _ntripWanted && _ntripConnected
+        ? 'CORS: streaming'
+        : _ntripWanted
+        ? 'CORS: connecting...'
+        : 'CORS: off';
+    return '$rover  |  $cors';
+  }
+
+  /// Call after any change of rover / NTRIP state. Runs one update at a time.
+  Future<void> _syncBackgroundService() async {
+    if (_bgSyncing) {
+      _bgSyncAgain = true;
+      return;
+    }
+    _bgSyncing = true;
+    try {
+      do {
+        _bgSyncAgain = false;
+        await _applyBackgroundService();
+      } while (_bgSyncAgain);
+    } finally {
+      _bgSyncing = false;
+    }
+  }
+
+  Future<void> _applyBackgroundService() async {
+    final want = _roverConnected || _ntripWanted;
+    if (!want) {
+      if (_bgServiceOn) {
+        _bgServiceOn = false;
+        _bgLastText = '';
+        _bgWarned = false;
+        try {
+          await _bgChannel.invokeMethod<bool>('stop');
+        } catch (_) {}
+      }
+      return;
+    }
+
+    final text = _backgroundStatusText();
+    if (_bgServiceOn && text == _bgLastText) return;
+
+    if (!_bgNotifAsked) {
+      _bgNotifAsked = true;
+      try {
+        await Permission.notification.request();
+      } catch (_) {}
+    }
+
+    try {
+      await _bgChannel.invokeMethod<bool>('start', {
+        'title': 'M.F PLUS RTK Survey',
+        'text': text,
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final running = await _bgChannel.invokeMethod<bool>('isRunning') ?? false;
+      _bgServiceOn = running;
+      _bgLastText = running ? text : '';
+      if (!running && !_bgWarned) {
+        _bgWarned = true;
+        _toast(
+          'Background service could not start. Allow Location and Bluetooth permissions.',
+          seconds: 5,
+        );
+      }
+    } on PlatformException catch (e) {
+      _toast('Background service error: ${e.message ?? e.code}');
+    } on MissingPluginException {
+      // Native service not installed in this build.
+    }
   }
 
   // ---- NTRIP / CORS --------------------------------------------------------
@@ -605,6 +697,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     await _saveSettings();
     _ntripWanted = true;
+    unawaited(_syncBackgroundService());
     await _startNtrip();
   }
 
@@ -688,6 +781,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _ntripConnected = true;
         _ntripStatus = 'Streaming RTCM';
       });
+      unawaited(_syncBackgroundService());
       _speak('CORS connected');
     }
     if (payload.isNotEmpty) _writeToRover(payload);
@@ -716,6 +810,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _ntripConnected = false;
       _ntripStatus = '$why. Retrying...';
     });
+    unawaited(_syncBackgroundService());
     _ntripRetry?.cancel();
     _ntripRetry = Timer(const Duration(seconds: 5), _startNtrip);
   }
@@ -725,6 +820,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _ntripRetry?.cancel();
     _ntripSocket?.destroy();
     _ntripSocket = null;
+    unawaited(_syncBackgroundService());
     if (!mounted) return;
     setState(() {
       _ntripConnected = false;
