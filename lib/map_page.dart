@@ -1,981 +1,392 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'nmea.dart';
+
 import 'units.dart';
 
-class MapPage extends StatefulWidget {
-  final GnssFix fix;
-  final List<LatLng> savedPoints;
-  final List<String> savedNames;
-  final String initialTool;
-  final int? initialStakeoutIndex;
-  final LatLng? customStakeoutTarget;
-  final String? customStakeoutLabel;
-  final VoidCallback onRecordPoint;
-  final VoidCallback onOpenPointsTab;
-  final void Function(String name, double lat, double lon) onAddManualPoint;
-  final void Function(int index, double lat, double lon) onMovePoint;
-  final void Function(int index) onDeletePoint;
-  final void Function(String text)? onSpeak;
+class SurveyMapPage extends StatefulWidget {
+  final GnssFix currentFix;
+  final List<SurveyPoint> savedPoints;
+  final List<LatLngPoint> trackPoints;
+  final String surveyName;
+  final Future<void> Function(SurveyPoint) onPointAdded;
+  final Future<void> Function(List<SurveyPoint>) onPointsUpdated;
 
-  const MapPage({
+  const SurveyMapPage({
     super.key,
-    required this.fix,
+    required this.currentFix,
     required this.savedPoints,
-    required this.savedNames,
-    this.initialTool = 'rubber',
-    this.initialStakeoutIndex,
-    this.customStakeoutTarget,
-    this.customStakeoutLabel,
-    required this.onRecordPoint,
-    required this.onOpenPointsTab,
-    required this.onAddManualPoint,
-    required this.onMovePoint,
-    required this.onDeletePoint,
-    this.onSpeak,
+    required this.trackPoints,
+    required this.surveyName,
+    required this.onPointAdded,
+    required this.onPointsUpdated,
   });
 
   @override
-  State<MapPage> createState() => _MapPageState();
+  State<SurveyMapPage> createState() => _SurveyMapPageState();
 }
 
-class _MapPageState extends State<MapPage> {
-  final _mapController = MapController();
-  int _mapMode = 0;
-  bool _centeredOnce = false;
-  late String _activeTool;
-  bool _snapEnabled = true;
-  int? _selectedPointIndex;
-  int? _stakeoutIndex;
-  LatLng? _customTarget;
-  String? _customTargetName;
-  double _mapRotation = 0.0;
+class _SurveyMapPageState extends State<SurveyMapPage> {
+  final MapController _mapController = MapController();
 
-  final List<LatLng> _rubberAnchors = [];
-  final List<LatLng> _areaPoints = [];
-  final List<List<LatLng>> _vectorLines = [];
+  double _currentZoom = 18.0;
+  double _mapRotation = 0.0;
+  bool _followGps = true;
+  bool _hybridMap = true;
+
+  String _activeTool = 'NONE';
+  final List<LatLng> _measurePoints = [];
+  SurveyPoint? _stakeoutTarget;
 
   File? _overlayImageFile;
   LatLngBounds? _overlayBounds;
-  double _overlayOpacity = 0.65;
-  int _geoStep = 0;
-  LatLng? _geoCorner1;
+  double _overlayOpacity = 0.75;
+  bool _lockOverlay = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _activeTool = widget.initialTool;
-    _stakeoutIndex = widget.initialStakeoutIndex;
-    _customTarget = widget.customStakeoutTarget;
-    _customTargetName = widget.customStakeoutLabel;
-  }
+  final List<List<LatLng>> _vectorPolylines = [];
+  final List<LatLng> _vectorPoints = [];
 
-  LatLng? get _currentPos {
-    if (widget.fix.lat == null || widget.fix.lon == null) return null;
-    return LatLng(widget.fix.lat!, widget.fix.lon!);
-  }
-
-  LatLng? get _activeStakeTarget {
-    if (_customTarget != null) return _customTarget;
-    if (_stakeoutIndex != null &&
-        _stakeoutIndex! >= 0 &&
-        _stakeoutIndex! < widget.savedPoints.length) {
-      return widget.savedPoints[_stakeoutIndex!];
+  LatLng get _currentLatLng {
+    if (widget.currentFix.lat != 0 && widget.currentFix.lon != 0) {
+      return LatLng(widget.currentFix.lat, widget.currentFix.lon);
     }
-    return null;
-  }
-
-  String get _activeStakeName {
-    if (_customTarget != null) return _customTargetName ?? 'Target';
-    if (_stakeoutIndex != null &&
-        _stakeoutIndex! >= 0 &&
-        _stakeoutIndex! < widget.savedNames.length) {
-      return widget.savedNames[_stakeoutIndex!];
-    }
-    return 'Point';
+    return const LatLng(25.5941, 85.1376);
   }
 
   @override
-  void didUpdateWidget(covariant MapPage oldWidget) {
+  void didUpdateWidget(covariant SurveyMapPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialTool != oldWidget.initialTool) {
-      _activeTool = widget.initialTool;
-    }
-    if (widget.initialStakeoutIndex != oldWidget.initialStakeoutIndex) {
-      _stakeoutIndex = widget.initialStakeoutIndex;
-      _customTarget = null;
-    }
-    if (widget.customStakeoutTarget != oldWidget.customStakeoutTarget &&
-        widget.customStakeoutTarget != null) {
-      _customTarget = widget.customStakeoutTarget;
-      _customTargetName = widget.customStakeoutLabel;
-      _activeTool = 'stakeout';
-    }
-    final pos = _currentPos;
-    if (pos != null && !_centeredOnce) {
-      _centeredOnce = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _mapController.move(pos, 18.5);
-      });
+    if (_followGps &&
+        widget.currentFix.lat != 0 &&
+        widget.currentFix.lon != 0 &&
+        (oldWidget.currentFix.lat != widget.currentFix.lat ||
+            oldWidget.currentFix.lon != widget.currentFix.lon)) {
+      _mapController.move(_currentLatLng, _currentZoom);
     }
   }
 
-  LatLng _snapIfNeeded(LatLng tap) {
-    if (!_snapEnabled || widget.savedPoints.isEmpty) return tap;
-    LatLng best = tap;
-    double minMeters = 4.5;
-    for (final p in widget.savedPoints) {
-      final d = SurveyUnits.haversineMeters(
-          tap.latitude, tap.longitude, p.latitude, p.longitude);
-      if (d < minMeters) {
-        minMeters = d;
-        best = p;
+  String _getZoomResolutionCm() {
+    final latRad = _currentLatLng.latitude * math.pi / 180.0;
+    final metersPerPx =
+        156543.03392 * math.cos(latRad) / math.pow(2, _currentZoom);
+    final cmPerPx = metersPerPx * 100.0;
+    if (cmPerPx < 100) {
+      return '${cmPerPx.toStringAsFixed(1)} cm/px';
+    }
+    return '${metersPerPx.toStringAsFixed(2)} m/px';
+  }
+
+  double _distanceFeet(LatLng a, LatLng b) {
+    const Distance dist = Distance();
+    final meters = dist.as(LengthUnit.Meter, a, b);
+    return meters * 3.280839895;
+  }
+
+  double _calculateAreaSqFt(List<LatLng> pts) {
+    if (pts.length < 3) return 0.0;
+    final utmPts = pts
+        .map((p) => SurveyUnits.latLonToUtm45N(p.latitude, p.longitude))
+        .toList();
+    double sum = 0.0;
+    for (int i = 0; i < utmPts.length; i++) {
+      final j = (i + 1) % utmPts.length;
+      sum += (utmPts[i].easting * utmPts[j].northing) -
+          (utmPts[j].easting * utmPts[i].northing);
+    }
+    final sqMeters = sum.abs() / 2.0;
+    return sqMeters * 10.7639104167;
+  }
+
+  LatLng _applySnap15Ft(LatLng tapped) {
+    LatLng best = tapped;
+    double minFt = 15.0;
+    for (final sp in widget.savedPoints) {
+      final candidate = LatLng(sp.lat, sp.lon);
+      final d = _distanceFeet(tapped, candidate);
+      if (d <= minFt) {
+        minFt = d;
+        best = candidate;
       }
     }
     return best;
   }
 
-  int? _findNearestPointIndex(LatLng tap) {
-    int? bestIdx;
-    double minMeters = 10.0;
-    for (int i = 0; i < widget.savedPoints.length; i++) {
-      final p = widget.savedPoints[i];
-      final d = SurveyUnits.haversineMeters(
-          tap.latitude, tap.longitude, p.latitude, p.longitude);
-      if (d < minMeters) {
-        minMeters = d;
-        bestIdx = i;
-      }
-    }
-    return bestIdx;
-  }
-
-  double _polygonAreaSqM(List<LatLng> pts) {
-    if (pts.length < 3) return 0;
-    double area = 0;
-    const r = 6371000.0;
-    for (int i = 0; i < pts.length; i++) {
-      final p1 = pts[i];
-      final p2 = pts[(i + 1) % pts.length];
-      final x1 = p1.longitude * pi / 180.0 * r * cos(p1.latitude * pi / 180.0);
-      final y1 = p1.latitude * pi / 180.0 * r;
-      final x2 = p2.longitude * pi / 180.0 * r * cos(p2.latitude * pi / 180.0);
-      final y2 = p2.latitude * pi / 180.0 * r;
-      area += (x1 * y2 - x2 * y1);
-    }
-    return area.abs() / 2.0;
-  }
-
-  String get _tileUrl {
-    const h = 'https://';
-    final g = ['mt1', 'google', 'com'].join('.');
-    if (_mapMode == 0) return '$h$g/vt/lyrs=y&x={x}&y={y}&z={z}';
-    if (_mapMode == 1) return '$h$g/vt/lyrs=s&x={x}&y={y}&z={z}';
-    return '${h}tile.openstreetmap.org/{z}/{x}/{y}.png';
-  }
-
-  void _undoLastVertex() {
-    setState(() {
-      if (_activeTool == 'area' && _areaPoints.isNotEmpty) {
-        _areaPoints.removeLast();
-      } else if (_rubberAnchors.isNotEmpty) {
-        _rubberAnchors.removeLast();
-      }
-    });
-  }
-
-  Future<void> _importMapOrVectorFile() async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.any);
-    if (res == null || res.files.single.path == null) return;
-    final path = res.files.single.path!;
-    final lower = path.toLowerCase();
-
-    if (lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.png')) {
+  void _onMapTap(TapPosition tapPos, LatLng rawLatLng) {
+    if (_activeTool == 'LINE' || _activeTool == 'AREA') {
+      final snapped = _applySnap15Ft(rawLatLng);
       setState(() {
-        _overlayImageFile = File(path);
-        _geoStep = 1;
-        _geoCorner1 = null;
+        _measurePoints.add(snapped);
       });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content:
-                  Text('Step 1: नक्शे के Top-Left कोने की जगह मैप पर टैप करें')),
-        );
-      }
+    }
+  }
+
+  Future<void> _recordCurrentPoint() async {
+    if (widget.currentFix.lat == 0 || widget.currentFix.lon == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('अभी लाइव GPS/RTK लोकेशन उपलब्ध नहीं है।')),
+      );
       return;
     }
 
-    try {
-      final content = await File(path).readAsString();
-      final lines = <List<LatLng>>[];
-      if (lower.endsWith('.kml')) {
-        final reg = RegExp(r'<coordinates>([\s\S]*?)</coordinates>');
-        for (final m in reg.allMatches(content)) {
-          final pts = <LatLng>[];
-          for (final token in m.group(1)!.trim().split(RegExp(r'\s+'))) {
-            final parts = token.split(',');
-            if (parts.length >= 2) {
-              final lon = double.tryParse(parts[0]);
-              final lat = double.tryParse(parts[1]);
-              if (lat != null && lon != null) pts.add(LatLng(lat, lon));
-            }
-          }
-          if (pts.isNotEmpty) lines.add(pts);
-        }
-      } else if (lower.endsWith('.geojson') || lower.endsWith('.json')) {
-        final data = jsonDecode(content);
-        void extractCoords(dynamic node) {
-          if (node is List) {
-            final pts = <LatLng>[];
-            for (final item in node) {
-              if (item is List &&
-                  item.length >= 2 &&
-                  item[0] is num &&
-                  item[1] is num) {
-                pts.add(LatLng(
-                    (item[1] as num).toDouble(), (item[0] as num).toDouble()));
-              } else {
-                extractCoords(item);
-              }
-            }
-            if (pts.isNotEmpty) lines.add(pts);
-          } else if (node is Map) {
-            node.values.forEach(extractCoords);
-          }
-        }
-        extractCoords(data);
-      }
-      if (lines.isNotEmpty) {
-        setState(() {
-          _vectorLines.clear();
-          _vectorLines.addAll(lines);
-        });
-        _mapController.move(lines.first.first, 18);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('File error: $e')));
-      }
-    }
-  }
+    final defaultName = 'P${widget.savedPoints.length + 1}';
+    final nameCtrl = TextEditingController(text: defaultName);
 
-  void _openAddCoordinateDialog() {
-    final nameCtrl =
-        TextEditingController(text: 'M${widget.savedPoints.length + 1}');
-    final latCtrl = TextEditingController(
-        text: _currentPos?.latitude.toStringAsFixed(8) ?? '');
-    final lonCtrl = TextEditingController(
-        text: _currentPos?.longitude.toStringAsFixed(8) ?? '');
-    showDialog(
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Add Coordinate'),
+        backgroundColor: const Color(0xFF161B22),
+        title: const Text('Save Survey Point'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Name')),
-            TextField(
-                controller: latCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true, signed: true),
-                decoration: const InputDecoration(labelText: 'Latitude')),
-            TextField(
-                controller: lonCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true, signed: true),
-                decoration: const InputDecoration(labelText: 'Longitude')),
+              controller: nameCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Point Name / Code',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'N: ${widget.currentFix.northing.toStringAsFixed(3)} m\n'
+              'E: ${widget.currentFix.easting.toStringAsFixed(3)} m\n'
+              'H: ${widget.currentFix.hAcc.toStringAsFixed(3)} m | V: ${widget.currentFix.vAcc.toStringAsFixed(3)} m',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF00E5FF)),
+            ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
-            onPressed: () {
-              final lat = double.tryParse(latCtrl.text.trim());
-              final lon = double.tryParse(lonCtrl.text.trim());
-              if (lat != null && lon != null) {
-                widget.onAddManualPoint(nameCtrl.text.trim(), lat, lon);
-                _mapController.move(LatLng(lat, lon), 19);
-                Navigator.pop(ctx);
-              }
-            },
-            child: const Text('Add'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00E676),
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('SAVE',
+                style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
     );
-  }
 
-  void _openStakeoutSelector() {
-    if (widget.savedPoints.isEmpty && _customTarget == null) {
+    if (confirmed == true) {
+      final fixLabel = widget.currentFix.source == 'GPS'
+          ? 'GPS'
+          : (widget.currentFix.fixQuality == 4
+              ? 'RTK_FIXED'
+              : (widget.currentFix.fixQuality == 5 ? 'RTK_FLOAT' : 'SINGLE'));
+
+      final pt = SurveyPoint(
+        name: nameCtrl.text.trim().isEmpty ? defaultName : nameCtrl.text.trim(),
+        lat: widget.currentFix.lat,
+        lon: widget.currentFix.lon,
+        easting: widget.currentFix.easting,
+        northing: widget.currentFix.northing,
+        elevation: widget.currentFix.alt,
+        fixStatus: fixLabel,
+        timestamp: DateTime.now().toIso8601String(),
+      );
+      await widget.onPointAdded(pt);
+    }
+  }
+    void _showCogoDialog() {
+    if (widget.savedPoints.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('पहले कोई पॉइंट सेव करें या COGO से निकालें')),
+            content: Text('COGO के लिए कम से कम 2 सेव पॉइंट्स होने चाहिए।')),
       );
       return;
     }
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        children: [
-          const ListTile(
-            title: Text('Point Stakeout चुनें',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          ...List.generate(widget.savedPoints.length, (i) {
-            final name = i < widget.savedNames.length
-                ? widget.savedNames[i]
-                : 'P${i + 1}';
-            return ListTile(
-              leading: const Icon(Icons.flag, color: Colors.orange),
-              title: Text(name),
-              subtitle: Text(
-                  '${widget.savedPoints[i].latitude.toStringAsFixed(7)}, ${widget.savedPoints[i].longitude.toStringAsFixed(7)}'),
-              onTap: () {
-                setState(() {
-                  _activeTool = 'stakeout';
-                  _stakeoutIndex = i;
-                  _customTarget = null;
-                });
-                Navigator.pop(ctx);
-              },
-            );
-          }),
-        ],
-      ),
-    );
-  }
 
-  void _openSwToolsSheet() {
-    showModalBottomSheet(
+    SurveyPoint p1 = widget.savedPoints[0];
+    SurveyPoint p2 = widget.savedPoints[1];
+    final d1Ctrl = TextEditingController();
+    final d2Ctrl = TextEditingController();
+    final nameCtrl =
+        TextEditingController(text: 'C4_${widget.savedPoints.length + 1}');
+
+    showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => Padding(
-          padding: const EdgeInsets.all(14),
-          child: SingleChildScrollView(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: const Color(0xFF161B22),
+          title: const Text('COGO: 2-Dist Intersection (4th Corner)',
+              style: TextStyle(fontSize: 16)),
+          content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('Survey & Georeference Tools',
-                    style:
-                        TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                const Divider(),
-                SwitchListTile(
-                  title: const Text('Snap On/Off (15 ft)'),
-                  value: _snapEnabled,
-                  onChanged: (v) {
-                    setState(() => _snapEnabled = v);
-                    setModal(() {});
-                  },
+                DropdownButtonFormField<SurveyPoint>(
+                  value: p1,
+                  decoration: const InputDecoration(labelText: 'Point A'),
+                  items: widget.savedPoints
+                      .map((p) => DropdownMenuItem(value: p, child: Text(p.name)))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => p1 = v!),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.straighten, color: Colors.blue),
-                  title: const Text('Rubber-Band Line (5 Live Lines - Feet)'),
-                  selected: _activeTool == 'rubber',
-                  onTap: () {
-                    setState(() => _activeTool = 'rubber');
-                    Navigator.pop(ctx);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.flag, color: Colors.deepOrange),
-                  title: const Text('Point Stakeout (Target पर पहुँचें)'),
-                  selected: _activeTool == 'stakeout',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _openStakeoutSelector();
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.square_foot, color: Colors.green),
-                  title: const Text('Area रकबा (4.366 डिसमिल = 1 कट्ठा)'),
-                  selected: _activeTool == 'area',
-                  onTap: () {
-                    setState(() => _activeTool = 'area');
-                    Navigator.pop(ctx);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.add_location, color: Colors.orange),
-                  title: const Text('Add Point (Tap on Map)'),
-                  selected: _activeTool == 'add_pt',
-                  onTap: () {
-                    setState(() => _activeTool = 'add_pt');
-                    Navigator.pop(ctx);
-                  },
-                ),
-                ListTile(
-                  leading:
-                      const Icon(Icons.edit_location_alt, color: Colors.purple),
-                  title: const Text('Add Coordinate (Lat/Lon)'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _openAddCoordinateDialog();
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.open_with, color: Colors.teal),
-                  title: const Text('Move Point'),
-                  selected: _activeTool == 'move_pt',
-                  onTap: () {
-                    setState(() {
-                      _activeTool = 'move_pt';
-                      _selectedPointIndex = null;
-                    });
-                    Navigator.pop(ctx);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.delete_forever, color: Colors.red),
-                  title: const Text('Delete Point'),
-                  selected: _activeTool == 'del_pt',
-                  onTap: () {
-                    setState(() => _activeTool = 'del_pt');
-                    Navigator.pop(ctx);
-                  },
-                ),
-                const Divider(),
-                ListTile(
-                  leading: const Icon(Icons.layers, color: Colors.indigo),
-                  title: const Text(
-                      'Open Map / Georeference (JPG, PNG, KML, GeoJSON)'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _importMapOrVectorFile();
-                  },
-                ),
-                if (_overlayImageFile != null) ...[
-                  Text('Opacity: ${(_overlayOpacity * 100).round()}%'),
-                  Slider(
-                    value: _overlayOpacity,
-                    min: 0.1,
-                    max: 1.0,
-                    onChanged: (v) {
-                      setState(() => _overlayOpacity = v);
-                      setModal(() {});
-                    },
+                const SizedBox(height: 8),
+                TextField(
+                  controller: d1Ctrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Distance from Point A (Feet)',
+                    border: OutlineInputBorder(),
                   ),
-                ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<SurveyPoint>(
+                  value: p2,
+                  decoration: const InputDecoration(labelText: 'Point B'),
+                  items: widget.savedPoints
+                      .map((p) => DropdownMenuItem(value: p, child: Text(p.name)))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => p2 = v!),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: d2Ctrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Distance from Point B (Feet)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'New Corner Name',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
               ],
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00E676),
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () async {
+                final r1Ft = double.tryParse(d1Ctrl.text.trim()) ?? 0;
+                final r2Ft = double.tryParse(d2Ctrl.text.trim()) ?? 0;
+                if (r1Ft <= 0 || r2Ft <= 0) return;
+
+                final r1 = r1Ft / 3.280839895;
+                final r2 = r2Ft / 3.280839895;
+
+                final dx = p2.easting - p1.easting;
+                final dy = p2.northing - p1.northing;
+                final d = math.hypot(dx, dy);
+
+                if (d > r1 + r2 || d < (r1 - r2).abs() || d == 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text(
+                            'दी गई दूरियों से दोनों वृत्त आपस में नहीं कट रहे हैं।')),
+                  );
+                  return;
+                }
+
+                final a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
+                final h = math.sqrt(math.max(0, r1 * r1 - a * a));
+                final x2 = p1.easting + a * dx / d;
+                final y2 = p1.northing + a * dy / d;
+
+                final sol1E = x2 + h * dy / d;
+                final sol1N = y2 - h * dx / d;
+                final sol2E = x2 - h * dy / d;
+                final sol2N = y2 + h * dx / d;
+
+                final ll1 = SurveyUnits.utm45NToLatLon(sol1E, sol1N);
+                final ll2 = SurveyUnits.utm45NToLatLon(sol2E, sol2N);
+
+                Navigator.pop(ctx);
+                _pickCogoSolution(nameCtrl.text.trim(), sol1E, sol1N, ll1,
+                    sol2E, sol2N, ll2);
+              },
+              child: const Text('Calculate',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  void _handleMapTap(LatLng rawTap) {
-    final tap = _snapIfNeeded(rawTap);
-
-    if (_geoStep == 1) {
-      setState(() {
-        _geoCorner1 = tap;
-        _geoStep = 2;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content:
-                Text('Step 2: अब Bottom-Right कोने की जगह मैप पर टैप करें')),
-      );
-      return;
-    } else if (_geoStep == 2 && _geoCorner1 != null) {
-      setState(() {
-        _overlayBounds = LatLngBounds(
-          LatLng(min(_geoCorner1!.latitude, tap.latitude),
-              min(_geoCorner1!.longitude, tap.longitude)),
-          LatLng(max(_geoCorner1!.latitude, tap.latitude),
-              max(_geoCorner1!.longitude, tap.longitude)),
-        );
-        _geoStep = 0;
-      });
-      return;
-    }
-
-    if (_activeTool == 'add_pt') {
-      widget.onAddManualPoint(
-          'T${widget.savedPoints.length + 1}', tap.latitude, tap.longitude);
-      return;
-    }
-    if (_activeTool == 'del_pt') {
-      final idx = _findNearestPointIndex(rawTap);
-      if (idx != null) widget.onDeletePoint(idx);
-      return;
-    }
-    if (_activeTool == 'move_pt') {
-      if (_selectedPointIndex == null) {
-        final idx = _findNearestPointIndex(rawTap);
-        if (idx != null) {
-          setState(() => _selectedPointIndex = idx);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(
-                    'Point ${widget.savedNames[idx]} चुना गया — अब नई जगह टैप करें')),
-          );
-        }
-      } else {
-        widget.onMovePoint(_selectedPointIndex!, tap.latitude, tap.longitude);
-        setState(() => _selectedPointIndex = null);
-      }
-      return;
-    }
-
-    setState(() {
-      if (_activeTool == 'area') {
-        _areaPoints.add(tap);
-      } else {
-        if (_rubberAnchors.length >= 5) _rubberAnchors.removeAt(0);
-        _rubberAnchors.add(tap);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pos = _currentPos;
-    final center = pos ?? const LatLng(25.9997, 86.4651);
-    final areaSqM = _polygonAreaSqM(_areaPoints);
-    final stakeTarget = _activeStakeTarget;
-    final utm = pos != null
-        ? SurveyUnits.latLonToUtm45N(pos.latitude, pos.longitude)
-        : null;
-
-    double? stakeDistFt;
-    String stakeDir = '';
-    if (_activeTool == 'stakeout' && pos != null && stakeTarget != null) {
-      final dM = SurveyUnits.haversineMeters(pos.latitude, pos.longitude,
-          stakeTarget.latitude, stakeTarget.longitude);
-      stakeDistFt = dM * 3.280839895;
-      final dN =
-          (stakeTarget.latitude - pos.latitude) * 111132.0 * 3.280839895;
-      final dE = (stakeTarget.longitude - pos.longitude) *
-          111320.0 *
-          cos(pos.latitude * pi / 180.0) *
-          3.280839895;
-      final ns = dN >= 0
-          ? 'North ${dN.abs().toStringAsFixed(1)} ft'
-          : 'South ${dN.abs().toStringAsFixed(1)} ft';
-      final ew = dE >= 0
-          ? 'East ${dE.abs().toStringAsFixed(1)} ft'
-          : 'West ${dE.abs().toStringAsFixed(1)} ft';
-      stakeDir = '$ns  |  $ew';
-    }
-
-    return Column(
-      children: [
-        Expanded(
-          child: Stack(
-            children: [
-              FlutterMap(
-                mapController: _mapController,
-                options: MapOptions(
-                  initialCenter: center,
-                  initialZoom: 18.5,
-                  maxZoom: 22,
-                  onPositionChanged: (cam, hasGesture) {
-                    if ((cam.rotation - _mapRotation).abs() > 0.5) {
-                      setState(() => _mapRotation = cam.rotation);
-                    }
-                  },
-                  onTap: (tapPos, latlng) => _handleMapTap(latlng),
-                ),
-                children: [
-                  TileLayer(
-                    urlTemplate: _tileUrl,
-                    maxNativeZoom: 20,
-                    maxZoom: 22,
-                    userAgentPackageName: 'com.mfplus.survey',
-                  ),
-                  if (_overlayImageFile != null && _overlayBounds != null)
-                    OverlayImageLayer(
-                      overlayImages: [
-                        OverlayImage(
-                          bounds: _overlayBounds!,
-                          opacity: _overlayOpacity,
-                          imageProvider: FileImage(_overlayImageFile!),
-                        ),
-                      ],
-                    ),
-                  if (_vectorLines.isNotEmpty)
-                    PolylineLayer(
-                      polylines: _vectorLines
-                          .map((pts) => Polyline(
-                              points: pts,
-                              color: Colors.cyanAccent,
-                              strokeWidth: 2.5))
-                          .toList(),
-                    ),
-                  if (_activeTool == 'area' && _areaPoints.length >= 3)
-                    PolygonLayer(
-                      polygons: [
-                        Polygon(
-                          points: _areaPoints,
-                          color: Colors.greenAccent.withOpacity(0.25),
-                          borderColor: Colors.greenAccent,
-                          borderStrokeWidth: 2.5,
-                        ),
-                      ],
-                    ),
-                  if (_activeTool == 'rubber' &&
-                      pos != null &&
-                      _rubberAnchors.isNotEmpty)
-                    PolylineLayer(
-                      polylines: List.generate(
-                        _rubberAnchors.length,
-                        (i) => Polyline(
-                            points: [_rubberAnchors[i], pos],
-                            color: Colors.white,
-                            strokeWidth: 2.5),
-                      ),
-                    ),
-                  if (_activeTool == 'stakeout' &&
-                      pos != null &&
-                      stakeTarget != null)
-                    PolylineLayer(
-                      polylines: [
-                        Polyline(
-                          points: [pos, stakeTarget],
-                          color: Colors.orangeAccent,
-                          strokeWidth: 3.5,
-                        ),
-                      ],
-                    ),
-                  MarkerLayer(
-                    markers: [
-                      if (_activeTool == 'rubber')
-                        ...List.generate(
-                          _rubberAnchors.length,
-                          (i) => Marker(
-                            point: _rubberAnchors[i],
-                            width: 34,
-                            height: 34,
-                            alignment: Alignment.topCenter,
-                            child: const Icon(Icons.location_on,
-                                color: Colors.yellow, size: 34),
-                          ),
-                        ),
-                      if (_activeTool == 'rubber' && pos != null)
-                        ...List.generate(_rubberAnchors.length, (i) {
-                          final a = _rubberAnchors[i];
-                          final mid = LatLng((a.latitude + pos.latitude) / 2.0,
-                              (a.longitude + pos.longitude) / 2.0);
-                          final dFeet = SurveyUnits.haversineMeters(a.latitude,
-                                  a.longitude, pos.latitude, pos.longitude) *
-                              3.280839895;
-                          return Marker(
-                            point: mid,
-                            width: 115,
-                            height: 24,
-                            child: Container(
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.82),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                '${dFeet.toStringAsFixed(2)} feet',
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          );
-                        }),
-                      if (_activeTool == 'stakeout' && stakeTarget != null)
-                        Marker(
-                          point: stakeTarget,
-                          width: 70,
-                          height: 44,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(
-                                    color: Colors.deepOrange,
-                                    borderRadius: BorderRadius.circular(4)),
-                                child: Text(_activeStakeName,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold)),
-                              ),
-                              const Icon(Icons.flag,
-                                  color: Colors.orangeAccent, size: 22),
-                            ],
-                          ),
-                        ),
-                      if (_activeTool == 'area')
-                        ...List.generate(
-                          _areaPoints.length,
-                          (i) => Marker(
-                            point: _areaPoints[i],
-                            width: 26,
-                            height: 26,
-                            child: CircleAvatar(
-                              backgroundColor: Colors.greenAccent,
-                              child: Text('${i + 1}',
-                                  style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.black)),
-                            ),
-                          ),
-                        ),
-                      ...List.generate(widget.savedPoints.length, (i) {
-                        final label = i < widget.savedNames.length
-                            ? widget.savedNames[i]
-                            : 'P${i + 1}';
-                        final isSelected = _selectedPointIndex == i;
-                        return Marker(
-                          point: widget.savedPoints[i],
-                          width: 60,
-                          height: 36,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 4, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? Colors.orange
-                                      : Colors.red.shade800,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(label,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.bold)),
-                              ),
-                              Icon(Icons.circle,
-                                  color: isSelected
-                                      ? Colors.orangeAccent
-                                      : Colors.redAccent,
-                                  size: 12),
-                            ],
-                          ),
-                        );
-                      }),
-                      if (pos != null)
-                        Marker(
-                          point: pos,
-                          width: 36,
-                          height: 36,
-                          child: const Icon(Icons.my_location,
-                              color: Colors.lightBlueAccent, size: 32),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-              Positioned(
-                top: 10,
-                left: 10,
-                child: Column(
-                  children: [
-                    FloatingActionButton.small(
-                      heroTag: 'north_up',
-                      backgroundColor: Colors.black87,
-                      tooltip: 'North Up',
-                      onPressed: () {
-                        _mapController.rotate(0);
-                        setState(() => _mapRotation = 0);
-                      },
-                      child: Transform.rotate(
-                        angle: _mapRotation * pi / 180.0,
-                        child: const Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text('N',
-                                style: TextStyle(
-                                    color: Colors.redAccent,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold)),
-                            Icon(Icons.navigation,
-                                color: Colors.white, size: 16),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if ((_activeTool == 'rubber' &&
-                            _rubberAnchors.isNotEmpty) ||
-                        (_activeTool == 'area' && _areaPoints.isNotEmpty)) ...[
-                      const SizedBox(height: 8),
-                      FloatingActionButton.small(
-                        heroTag: 'undo_btn',
-                        backgroundColor: Colors.amber.shade800,
-                        tooltip: 'Undo',
-                        onPressed: _undoLastVertex,
-                        child: const Icon(Icons.undo, color: Colors.white),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (_activeTool == 'stakeout' && stakeTarget != null)
-                Positioned(
-                  top: 10,
-                  left: 65,
-                  right: 10,
-                  child: Card(
-                    color: Colors.black.withOpacity(0.88),
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Stakeout -> $_activeStakeName : ${stakeDistFt != null ? "${stakeDistFt.toStringAsFixed(2)} feet" : "No GPS"}',
-                                  style: const TextStyle(
-                                      color: Colors.orangeAccent,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13),
-                                ),
-                                if (stakeDir.isNotEmpty)
-                                  Text(stakeDir,
-                                      style: const TextStyle(
-                                          color: Colors.white, fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close,
-                                color: Colors.redAccent),
-                            onPressed: () =>
-                                setState(() => _activeTool = 'rubber'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              if (_activeTool == 'area' && _areaPoints.length >= 3)
-                Positioned(
-                  top: 10,
-                  left: 65,
-                  right: 10,
-                  child: Card(
-                    color: Colors.black.withOpacity(0.85),
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              SurveyUnits.formatArea(areaSqM),
-                              style: const TextStyle(
-                                  color: Colors.amberAccent,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close,
-                                color: Colors.redAccent),
-                            onPressed: () =>
-                                setState(() => _areaPoints.clear()),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              Positioned(
-                right: 10,
-                bottom: 14,
-                child: Column(
-                  children: [
-                    FloatingActionButton.small(
-                        heroTag: 'sw_tools',
-                        onPressed: _openSwToolsSheet,
-                        child: const Icon(Icons.tune)),
-                    const SizedBox(height: 8),
-                    FloatingActionButton.small(
-                      heroTag: 'pink_pts',
-                      backgroundColor: Colors.pink.shade600,
-                      onPressed: widget.onOpenPointsTab,
-                      child: Badge(
-                          label: Text('${widget.savedPoints.length}'),
-                          child:
-                              const Icon(Icons.list_alt, color: Colors.white)),
-                    ),
-                    const SizedBox(height: 8),
-                    FloatingActionButton(
-                      heroTag: 'red_rec',
-                      backgroundColor: Colors.red.shade700,
-                      onPressed: pos == null ? null : widget.onRecordPoint,
-                      child: const Icon(Icons.add_location_alt,
-                          color: Colors.white, size: 28),
-                    ),
-                    const SizedBox(height: 8),
-                    FloatingActionButton.small(
-                      heroTag: 'sat',
-                      onPressed: () =>
-                          setState(() => _mapMode = (_mapMode + 1) % 3),
-                      child: Icon(
-                          _mapMode == 2 ? Icons.map : Icons.satellite_alt),
-                    ),
-                    const SizedBox(height: 8),
-                    FloatingActionButton.small(
-                      heroTag: 'loc',
-                      onPressed: () {
-                        if (pos != null) _mapController.move(pos, 19);
-                      },
-                      child: const Icon(Icons.gps_fixed),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+  void _pickCogoSolution(
+    String name,
+    double e1,
+    double n1,
+    LatLng ll1,
+    double e2,
+    double n2,
+    LatLng ll2,
+  ) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF161B22),
+        title: const Text('Select Intersection Corner'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: const Text('Option 1 (Right Side)'),
+              subtitle: Text(
+                  'N: ${n1.toStringAsFixed(3)} | E: ${e1.toStringAsFixed(3)}'),
+              onTap: () async {
+                await widget.onPointAdded(SurveyPoint(
+                  name: name,
+                  lat: ll1.latitude,
+                  lon: ll1.longitude,
+                  easting: e1,
+                  northing: n1,
+                  elevation: 0,
+                  fixStatus: 'COGO',
+                  timestamp: DateTime.now().toIso8601String(),
+                ));
+                if (mounted) Navigator.pop(ctx);
+              },
+            ),
+            ListTile(
+              title: const Text('Option 2 (Left Side)'),
+              subtitle: Text(
+                  'N: ${n2.toStringAsFixed(3)} | E: ${e2.toStringAsFixed(3)}'),
+              onTap: () async {
+                await widget.onPointAdded(SurveyPoint(
+                  name: name,
+                  lat: ll2.latitude,
+                  lon: ll2.longitude,
+                  easting: e2,
+                  northing: n2,
+                  elevation: 0,
+                  fixStatus: 'COGO',
+                  timestamp: DateTime.now().toIso8601String(),
+                ));
+                if (mounted) Navigator.pop(ctx);
+              },
+            ),
+          ],
         ),
-        Container(
-          color: const Color(0xFF151922),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  utm != null
-                      ? 'N: ${utm[0].toStringAsFixed(3)} m   E: ${utm[1].toStringAsFixed(3)} m'
-                      : 'N: -   E: - (UTM 45N)',
-                  style: const TextStyle(
-                      color: Colors.lightGreenAccent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold),
-                ),
-              ),
-              Text(
-                'Elev: ${widget.fix.alt?.toStringAsFixed(2) ?? "-"}m',
-                style: const TextStyle(
-                    color: Colors.cyanAccent,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-        ),
-      ],
+      ),
     );
   }
-}
+  
