@@ -250,7 +250,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _userCtrl.text = prefs.getString('ntrip_user') ?? '';
       _passCtrl.text = prefs.getString('ntrip_pass') ?? '';
 
-      final ptsJson = prefs.getString('saved_points_json');
+      final ptsJson = prefs.getString('pts_$_projectName') ??
+          prefs.getString('saved_points_json');
       if (ptsJson != null) {
         final list = jsonDecode(ptsJson) as List;
         _savedPoints.clear();
@@ -298,7 +299,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         'q': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
       };
     });
-    await prefs.setString('saved_points_json', jsonEncode(data));
+    await prefs.setString('pts_$_projectName', jsonEncode(data));
   }
 
   void _startWatchdog() {
@@ -567,7 +568,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       case 2:
         return 'DGPS';
       case 1:
-        return _roverConnected && !_usingInternalGps ? 'SINGLE' : 'PHONE GPS';
+        return _roverConnected && !_usingInternalGps ? 'SINGLE' : 'GPS';
       default:
         return 'NO FIX';
     }
@@ -594,8 +595,70 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     return '${acc.toStringAsFixed(2)}m';
   }
 
-  void _recordCurrentPoint() {
+  void _createSurvey() {
+    final ctrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Create Survey'),
+        content: TextField(controller: ctrl, autofocus: true,
+            decoration: const InputDecoration(labelText: 'Survey name')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              final name = ctrl.text.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+              if (name.isEmpty) return;
+              Navigator.pop(ctx);
+              await _openSurvey(name);
+              if (mounted) setState(() => _tabIndex = 2);
+            },
+            child: const Text('Start'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Har survey ke points alag save hote hain
+  Future<void> _openSurvey(String name) async {
+    await _savePointsToPrefs();
+    final prefs = await SharedPreferences.getInstance();
+    final list = jsonDecode(prefs.getString('pts_$name') ?? '[]') as List;
+    setState(() {
+      _projectName = name;
+      _stakeIndex = null;
+      _savedPoints.clear();
+      _savedNames.clear();
+      _savedAlts.clear();
+      _savedQualities.clear();
+      for (final p in list) {
+        _savedPoints.add(LatLng((p['lat'] as num).toDouble(), (p['lon'] as num).toDouble()));
+        _savedNames.add(p['name'].toString());
+        _savedAlts.add((p['alt'] as num).toDouble());
+        _savedQualities.add(p['q'].toString());
+      }
+    });
+    await _savePointsToPrefs();
+    await _saveSettings();
+  }
+
+  Future<void> _recordCurrentPoint() async {
     if (_fix.lat == null || _fix.lon == null) return;
+    if (_fix.fixQuality != 4) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('RTK FIXED nahi hai'),
+          content: Text('Abhi: ${_qualityText(_fix.fixQuality)}, accuracy ${_fmtAcc(_fix.hAcc)}. Phir bhi save karein?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Nahi')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     final name = 'P${_savedPoints.length + 1}';
     setState(() {
       _savedPoints.add(LatLng(_fix.lat!, _fix.lon!));
@@ -911,32 +974,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Widget _buildProjectTab() {
     final items = [
-      _buildMenuTile(Icons.business, Colors.cyanAccent, 'Company Name',
-          _companyName, () {
-        final ctrl = TextEditingController(text: _companyName);
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Company Name'),
-            content: TextField(controller: ctrl),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: () {
-                  if (ctrl.text.trim().isNotEmpty) {
-                    setState(() => _companyName = ctrl.text.trim());
-                    _saveSettings();
-                  }
-                  Navigator.pop(ctx);
-                },
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        );
-      }),
+      _buildMenuTile(Icons.add_location_alt, Colors.cyanAccent, 'Create Survey',
+          'New survey', _createSurvey),
       _buildMenuTile(Icons.folder_special, Colors.amberAccent,
           'Project Manager', _projectName, () {
         final ctrl = TextEditingController(text: _projectName);
@@ -952,8 +991,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               ElevatedButton(
                 onPressed: () {
                   if (ctrl.text.trim().isNotEmpty) {
-                    setState(() => _projectName = ctrl.text.trim());
-                    _saveSettings();
+                    _openSurvey(ctrl.text.trim());
                   }
                   Navigator.pop(ctx);
                 },
@@ -969,15 +1007,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           'Excel & Coordinates', _exportCsv),
       _buildMenuTile(Icons.architecture, Colors.orangeAccent,
           'Export AutoCAD DXF', 'UTM 45N CAD Drawing', _exportDxf),
-      _buildMenuTile(Icons.public, Colors.lightBlueAccent, 'Coordinate System',
-          'WGS84 / UTM Zone 45N', () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text(
-                  'Bihar Survey: WGS84 / UTM Zone 45N (EPSG:32645) Active')),
-        );
-      }),
-    ];
+      ];
 
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -1033,7 +1063,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   DropdownButtonFormField<int>(
                     value: _baudRate,
                     decoration: const InputDecoration(labelText: 'Baud Rate'),
-                    items: const [9600, 38400, 115200, 230400, 460800, 921600]
+                    items: const [4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]
                         .map((b) =>
                             DropdownMenuItem(value: b, child: Text('$b bps')))
                         .toList(),
@@ -1083,8 +1113,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _roverConnected
-                          ? Colors.red.shade700
-                          : Colors.green.shade700,
+                          ? const Color(0xFFD50000)
+                          : const Color(0xFF00FF66),
+                      foregroundColor: _roverConnected ? Colors.white : Colors.black,
+                      minimumSize: const Size.fromHeight(52),
+                      textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
                     ),
                     onPressed: _toggleRoverConnection,
                     icon: Icon(_roverConnected ? Icons.link_off : Icons.link),
@@ -1143,12 +1176,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _ntripConnected
-                          ? Colors.red.shade700
-                          : Colors.blue.shade700,
+                          ? const Color(0xFFD50000)
+                          : const Color(0xFFFFEA00),
+                      foregroundColor: _ntripConnected ? Colors.white : Colors.black,
+                      minimumSize: const Size.fromHeight(52),
+                      textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
                     ),
                     onPressed: _toggleNtrip,
                     icon: Icon(
-                        _ntripConnected ? Icons.cloud_off : Icons.cloud_done),
+                        _ntripConnected ? Icons.portable_wifi_off : Icons.cell_tower),
                     label: Text(_ntripConnected
                         ? 'Disconnect CORS'
                         : 'Start NTRIP / CORS'),
@@ -1297,8 +1333,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               ),
             ),
             const SizedBox(width: 5),
+            const Icon(Icons.satellite_alt, size: 15, color: Colors.white),
+            const SizedBox(width: 2),
             Text(
-              'Sat:${_fix.sats}',
+              '${_fix.sats}',
               style: const TextStyle(fontSize: 10.5, color: Colors.white70),
             ),
             const SizedBox(width: 6),
@@ -1328,8 +1366,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: _roverConnected ? 'Disconnect Rover' : 'Connect Rover',
             icon: Icon(
-              _connMode == 'USB' ? Icons.usb : Icons.bluetooth,
-              size: 18,
+              Icons.settings_input_antenna,
+              size: 25,
               color: _roverConnected ? Colors.greenAccent : Colors.redAccent,
             ),
             onPressed: _toggleRoverConnection,
@@ -1339,8 +1377,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: _ntripConnected ? 'Disconnect CORS' : 'Connect CORS',
             icon: Icon(
-              _ntripConnected ? Icons.cloud_done : Icons.cloud_off,
-              size: 18,
+              Icons.cell_tower,
+              size: 25,
               color: _ntripConnected ? Colors.greenAccent : Colors.orangeAccent,
             ),
             onPressed: _toggleNtrip,
