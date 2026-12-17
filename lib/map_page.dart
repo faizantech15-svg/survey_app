@@ -140,11 +140,21 @@ class MbtilesSource {
         maxZ = (r.first['mx'] as num?)?.toInt();
       }
       if (minZ == null || maxZ == null) throw 'MBTiles file has no tiles.';
+      minZ = minZ.clamp(0, 22);
+      maxZ = maxZ.clamp(minZ, 22);
       LatLngBounds? b;
       final parts = (meta['bounds'] ?? '').split(',');
       if (parts.length == 4) {
         final v = parts.map((e) => double.tryParse(e.trim())).toList();
-        if (!v.contains(null)) {
+        if (!v.contains(null) &&
+            v[0]!.isFinite &&
+            v[1]!.isFinite &&
+            v[2]!.isFinite &&
+            v[3]!.isFinite &&
+            v[1]!.abs() <= 90 &&
+            v[3]!.abs() <= 90 &&
+            v[0]!.abs() <= 180 &&
+            v[2]!.abs() <= 180) {
           b = LatLngBounds(LatLng(v[1]!, v[0]!), LatLng(v[3]!, v[2]!));
         }
       }
@@ -279,10 +289,13 @@ class _Geo {
 }
 
 LatLng _lonLat(dynamic c) {
+  if (c is! List || c.length < 2 || c[0] is! num || c[1] is! num) {
+    throw const FormatException('Invalid coordinate pair.');
+  }
   final lon = (c[0] as num).toDouble();
   final lat = (c[1] as num).toDouble();
-  if (lat.abs() > 90 || lon.abs() > 180) {
-    throw const FormatException('Coordinates must be WGS84 (lat/lon).');
+  if (!lat.isFinite || !lon.isFinite || lat.abs() > 90 || lon.abs() > 180) {
+    throw const FormatException('Coordinates must be finite WGS84 (lat/lon).');
   }
   return LatLng(lat, lon);
 }
@@ -295,28 +308,45 @@ void _geoJson(dynamic g, _Geo out) {
       out.pts.add(_lonLat(c));
       break;
     case 'MultiPoint':
-      for (final p in c as List) {
+      if (c is! List) return;
+      for (final p in c) {
         out.pts.add(_lonLat(p));
       }
       break;
     case 'LineString':
-      out.lines.add([for (final p in c as List) _lonLat(p)]);
+      if (c is! List) return;
+      final line = [for (final p in c) _lonLat(p)];
+      if (line.length > 1) out.lines.add(line);
       break;
     case 'MultiLineString':
-      for (final l in c as List) {
-        out.lines.add([for (final p in l as List) _lonLat(p)]);
+      if (c is! List) return;
+      for (final l in c) {
+        if (l is! List) continue;
+        final line = [for (final p in l) _lonLat(p)];
+        if (line.length > 1) out.lines.add(line);
       }
       break;
     case 'Polygon':
-      out.polys.add([
-        for (final r in c as List) [for (final p in r as List) _lonLat(p)],
-      ]);
+      if (c is! List || c.isEmpty) return;
+      final rings = <List<LatLng>>[
+        for (final r in c)
+          if (r is List && r.isNotEmpty) [for (final p in r) _lonLat(p)],
+      ];
+      if (rings.isNotEmpty && rings.first.length > 2) {
+        out.polys.add(rings);
+      }
       break;
     case 'MultiPolygon':
-      for (final poly in c as List) {
-        out.polys.add([
-          for (final r in poly as List) [for (final p in r as List) _lonLat(p)],
-        ]);
+      if (c is! List) return;
+      for (final poly in c) {
+        if (poly is! List || poly.isEmpty) continue;
+        final rings = <List<LatLng>>[
+          for (final r in poly)
+            if (r is List && r.isNotEmpty) [for (final p in r) _lonLat(p)],
+        ];
+        if (rings.isNotEmpty && rings.first.length > 2) {
+          out.polys.add(rings);
+        }
       }
       break;
     case 'GeometryCollection':
@@ -350,21 +380,26 @@ _Geo _parseKml(String text) {
       if (tok.isEmpty) continue;
       final p = tok.split(',');
       if (p.length < 2) continue;
-      pts.add(_lonLat([double.parse(p[0]), double.parse(p[1])]));
+      final lon = double.tryParse(p[0]);
+      final lat = double.tryParse(p[1]);
+      if (lon == null || lat == null) {
+        throw const FormatException('Invalid coordinate in KML.');
+      }
+      pts.add(_lonLat([lon, lat]));
     }
     if (pts.isEmpty) continue;
     final parent = c.parentElement?.name.local;
     if (parent == 'Point') {
       out.pts.add(pts.first);
     } else if (parent == 'LineString') {
-      out.lines.add(pts);
+      if (pts.length > 1) out.lines.add(pts);
     } else if (parent == 'LinearRing') {
       final role = c.parentElement?.parentElement?.name.local;
       if (role == 'innerBoundaryIs' && out.polys.isNotEmpty) {
-        out.polys.last.add(pts);
+        if (pts.length > 2) out.polys.last.add(pts);
       } else if (role == 'outerBoundaryIs' || role == 'innerBoundaryIs') {
-        out.polys.add([pts]);
-      } else {
+        if (pts.length > 2) out.polys.add([pts]);
+      } else if (pts.length > 1) {
         out.lines.add(pts);
       }
     }
@@ -392,7 +427,8 @@ MapLayer _vectorLayer(
 ) {
   final all = <LatLng>[
     for (final l in lines) ...l,
-    for (final p in polys) ...p.first,
+    for (final p in polys)
+      if (p.isNotEmpty) ...p.first,
     ...pts,
   ];
   if (all.isEmpty) throw 'No drawable geometry found in file.';
@@ -404,7 +440,7 @@ MapLayer _vectorLayer(
   ];
   layer.polygons = [
     for (final p in polys)
-      if (p.first.length > 2)
+      if (p.isNotEmpty && p.first.length > 2)
         Polygon(
           points: p.first,
           holePointsList: p.length > 1 ? p.sublist(1) : null,
@@ -588,7 +624,7 @@ class _ImportSheet extends StatelessWidget {
       id: lm.nextId(),
       name: rasters.length > 1 ? '$name (p.$page)' : name,
       kind: LayerKind.image,
-    )..image = MemoryImage(png);
+    )..image = ResizeImage.resizeIfNeeded(4096, null, MemoryImage(png));
   }
 
   Future<void> _import(BuildContext ctx, String type) async {
@@ -625,6 +661,12 @@ class _ImportSheet extends StatelessWidget {
           return compute(_parseDxfIsolate, text);
         });
         if (!ctx.mounted) return;
+        if (!dxf.minX.isFinite ||
+            !dxf.maxX.isFinite ||
+            !dxf.minY.isFinite ||
+            !dxf.maxY.isFinite) {
+          throw 'DXF contains invalid (NaN/Infinite) coordinates.';
+        }
         LatLng Function(Offset) conv;
         final geographic =
             dxf.minX >= -180 &&
@@ -648,10 +690,24 @@ class _ImportSheet extends StatelessWidget {
         final lines = <List<LatLng>>[];
         final pts = <LatLng>[];
         for (final l in dxf.lines) {
-          if (l.length == 2 && l[0] == l[1]) {
-            pts.add(conv(l[0]));
+          final converted = <LatLng>[];
+          for (final o in l) {
+            if (!o.dx.isFinite || !o.dy.isFinite) continue;
+            final ll = conv(o);
+            if (ll.latitude.isFinite &&
+                ll.longitude.isFinite &&
+                ll.latitude.abs() <= 90 &&
+                ll.longitude.abs() <= 180) {
+              converted.add(ll);
+            }
+          }
+          if (converted.isEmpty) continue;
+          if (converted.length == 2 && converted[0] == converted[1]) {
+            pts.add(converted[0]);
+          } else if (converted.length == 1) {
+            pts.add(converted[0]);
           } else {
-            lines.add([for (final o in l) conv(o)]);
+            lines.add(converted);
           }
         }
         layer = _vectorLayer(lm, name, lines, const [], pts);
@@ -869,13 +925,14 @@ class _MapPageState extends State<MapPage> {
   LatLng _currentCenter = const LatLng(25.99, 86.46);
 
   bool _followGps = true;
-  bool _menuExpanded = true;
+  bool _menuExpanded = false;
   int _baseMapMode = 0; // 0 = Satellite, 1 = OSM Street, 2 = Dark Offline
 
   late String _tool; // 'rubber', 'dist', 'area', 'stakeout'
   int? _stakeIdx;
   LatLng? _cogoTarget;
   String? _cogoLabel;
+  DateTime _lastStakeBeep = DateTime.fromMillisecondsSinceEpoch(0);
 
   final List<LatLng> _measurePts = [];
   int? _movingPointIdx;
@@ -925,6 +982,25 @@ class _MapPageState extends State<MapPage> {
       _movingPointIdx = null;
     }
 
+    // Stakeout proximity sound cue
+    final rover = _roverLatLng;
+    final target = _stakeTarget;
+    if (_tool == 'stakeout' && rover != null && target != null) {
+      final distM = SurveyUnits.haversineMeters(
+        rover.latitude,
+        rover.longitude,
+        target.latitude,
+        target.longitude,
+      );
+      if (distM <= 0.15) {
+        final now = DateTime.now();
+        if (now.difference(_lastStakeBeep).inSeconds >= 3) {
+          _lastStakeBeep = now;
+          widget.onSpeak('Target reached');
+        }
+      }
+    }
+
     if (_ready &&
         _followGps &&
         widget.fix.lat != null &&
@@ -958,6 +1034,28 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
+  void _fitBoundsSafe(LatLngBounds bounds) {
+    if (!_ready) return;
+    final dLat = (bounds.north - bounds.south).abs();
+    final dLon = (bounds.east - bounds.west).abs();
+    _followGps = false;
+    if (dLat < 1e-7 && dLon < 1e-7) {
+      _map.move(bounds.center, 19.0);
+      _safeSetState(() {
+        _currentCenter = bounds.center;
+        _currentZoom = 19.0;
+      });
+      return;
+    }
+    _map.fitCamera(
+      CameraFit.bounds(
+        bounds: bounds,
+        padding: const EdgeInsets.all(40),
+        maxZoom: 22.0,
+      ),
+    );
+  }
+
   void _onLayersUpdated() {
     if (widget.layers.pendingGeoref == null && _georefCorner1 != null) {
       _georefCorner1 = null;
@@ -969,14 +1067,7 @@ class _MapPageState extends State<MapPage> {
       final bounds = widget.layers.focus!;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_ready) return;
-        _followGps = false;
-        _map.fitCamera(
-          CameraFit.bounds(
-            bounds: bounds,
-            padding: const EdgeInsets.all(36),
-            maxZoom: 22.0,
-          ),
-        );
+        _fitBoundsSafe(bounds);
       });
     }
     _safeSetState(() {});
@@ -996,7 +1087,10 @@ class _MapPageState extends State<MapPage> {
   }
 
   LatLng? get _roverLatLng =>
-      (widget.fix.lat != null && widget.fix.lon != null)
+      (widget.fix.lat != null &&
+              widget.fix.lon != null &&
+              widget.fix.lat!.isFinite &&
+              widget.fix.lon!.isFinite)
           ? LatLng(widget.fix.lat!, widget.fix.lon!)
           : null;
 
@@ -1033,6 +1127,12 @@ class _MapPageState extends State<MapPage> {
         _safeSetState(() => _georefCorner1 = tapPoint);
         _showMsg('Top-Left set. Now tap Bottom-Right corner.');
       } else {
+        final dLat = (_georefCorner1!.latitude - tapPoint.latitude).abs();
+        final dLon = (_georefCorner1!.longitude - tapPoint.longitude).abs();
+        if (dLat < 1e-7 || dLon < 1e-7) {
+          _showMsg('Corners are too close. Tap a distinct Bottom-Right corner.');
+          return;
+        }
         final bounds = LatLngBounds(_georefCorner1!, tapPoint);
         pending.imageBounds = bounds;
         pending.extent = bounds;
@@ -1071,12 +1171,20 @@ class _MapPageState extends State<MapPage> {
       _showLockedWarning();
       return;
     }
-    final halfMeters = 60.0 * math.pow(2.0, (18.0 - _currentZoom).clamp(-4.0, 8.0));
+    final halfMeters =
+        60.0 * math.pow(2.0, (18.0 - _currentZoom).clamp(-4.0, 8.0));
     final dLat = halfMeters / 111132.0;
-    final cosLat = math.cos(_currentCenter.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
+    final cosLat =
+        math.cos(_currentCenter.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
     final dLon = halfMeters / (111320.0 * cosLat);
-    final tl = LatLng(_currentCenter.latitude + dLat, _currentCenter.longitude - dLon);
-    final br = LatLng(_currentCenter.latitude - dLat, _currentCenter.longitude + dLon);
+    final tl = LatLng(
+      (_currentCenter.latitude + dLat).clamp(-89.9, 89.9),
+      (_currentCenter.longitude - dLon).clamp(-179.9, 179.9),
+    );
+    final br = LatLng(
+      (_currentCenter.latitude - dLat).clamp(-89.9, 89.9),
+      (_currentCenter.longitude + dLon).clamp(-179.9, 179.9),
+    );
     final bounds = LatLngBounds(tl, br);
     pending.imageBounds = bounds;
     pending.extent = bounds;
@@ -1136,24 +1244,7 @@ class _MapPageState extends State<MapPage> {
       _showMsg('Nothing to fit on map yet');
       return;
     }
-    if (pts.length == 1) {
-      _map.move(pts.first, 19.0);
-      _safeSetState(() {
-        _followGps = false;
-        _currentCenter = pts.first;
-        _currentZoom = 19.0;
-      });
-      return;
-    }
-    final bounds = LatLngBounds.fromPoints(pts);
-    _followGps = false;
-    _map.fitCamera(
-      CameraFit.bounds(
-        bounds: bounds,
-        padding: const EdgeInsets.all(42),
-        maxZoom: 22.0,
-      ),
-    );
+    _fitBoundsSafe(LatLngBounds.fromPoints(pts));
   }
 
   void _openImportMenu() {
@@ -1430,7 +1521,7 @@ class _MapPageState extends State<MapPage> {
                     : nameCtrl.text.trim();
                 final v1 = double.tryParse(latOrNCtrl.text.trim());
                 final v2 = double.tryParse(lonOrECtrl.text.trim());
-                if (v1 == null || v2 == null) {
+                if (v1 == null || v2 == null || !v1.isFinite || !v2.isFinite) {
                   _showMsg('Enter valid coordinates');
                   return;
                 }
@@ -1440,8 +1531,12 @@ class _MapPageState extends State<MapPage> {
                   final ll = SurveyUnits.utm45NToLatLon(v1, v2);
                   lat = ll[0];
                   lon = ll[1];
-                } else if (lat.abs() > 90 || lon.abs() > 180) {
-                  _showMsg('Invalid Lat/Lon range');
+                }
+                if (!lat.isFinite ||
+                    !lon.isFinite ||
+                    lat.abs() > 90 ||
+                    lon.abs() > 180) {
+                  _showMsg('Invalid coordinate range');
                   return;
                 }
                 Navigator.pop(ctx);
@@ -1690,8 +1785,9 @@ class _MapPageState extends State<MapPage> {
     String coordLine = 'Waiting for GNSS fix...';
     if (rover != null) {
       final utm = SurveyUnits.latLonToUtm45N(rover.latitude, rover.longitude);
-      final altStr =
-          widget.fix.alt != null ? ' | El:${widget.fix.alt!.toStringAsFixed(2)}m' : '';
+      final altStr = widget.fix.alt != null
+          ? ' | El:${widget.fix.alt!.toStringAsFixed(2)}m'
+          : '';
       coordLine =
           'N:${utm[0].toStringAsFixed(3)}  E:${utm[1].toStringAsFixed(3)}$altStr';
     }
@@ -1705,7 +1801,8 @@ class _MapPageState extends State<MapPage> {
           children: [
             Flexible(
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
                   color: Colors.black.withOpacity(0.72),
                   borderRadius: BorderRadius.circular(10),
@@ -1726,7 +1823,8 @@ class _MapPageState extends State<MapPage> {
                     ),
                     Text(
                       'Zoom: ${_currentZoom.toStringAsFixed(1)}x  •  Tool: ${_tool.toUpperCase()}',
-                      style: const TextStyle(fontSize: 10, color: Colors.white70),
+                      style:
+                          const TextStyle(fontSize: 10, color: Colors.white70),
                     ),
                   ],
                 ),
@@ -1799,7 +1897,8 @@ class _MapPageState extends State<MapPage> {
           Flexible(
             child: Text(
               stepText,
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              style:
+                  const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
           ),
           const SizedBox(width: 6),
@@ -1847,7 +1946,8 @@ class _MapPageState extends State<MapPage> {
           Flexible(
             child: Text(
               text,
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              style:
+                  const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
           ),
           const SizedBox(width: 6),
@@ -1881,8 +1981,12 @@ class _MapPageState extends State<MapPage> {
       final uT = SurveyUnits.latLonToUtm45N(target.latitude, target.longitude);
       final dN = uT[0] - uR[0];
       final dE = uT[1] - uR[1];
-      final ns = dN >= 0 ? 'N ${dN.toStringAsFixed(2)}m' : 'S ${(-dN).toStringAsFixed(2)}m';
-      final ew = dE >= 0 ? 'E ${dE.toStringAsFixed(2)}m' : 'W ${(-dE).toStringAsFixed(2)}m';
+      final ns = dN >= 0
+          ? 'N ${dN.toStringAsFixed(2)}m'
+          : 'S ${(-dN).toStringAsFixed(2)}m';
+      final ew = dE >= 0
+          ? 'E ${dE.toStringAsFixed(2)}m'
+          : 'W ${(-dE).toStringAsFixed(2)}m';
       details =
           'Dist: ${distM.toStringAsFixed(2)}m (${(distM * 3.280839895).toStringAsFixed(1)}ft)  •  ${brg.toStringAsFixed(1)}°\nMove: $ns  |  $ew';
     }
@@ -1901,9 +2005,29 @@ class _MapPageState extends State<MapPage> {
           Flexible(
             child: Text(
               'Stakeout $_stakeLabel\n$details',
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              style:
+                  const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
           ),
+          if (_stakeIdx == null &&
+              _cogoTarget != null &&
+              !widget.projectLocked) ...[
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () {
+                widget.onAddManualPoint(
+                  _cogoLabel ?? 'COGO_PT',
+                  target.latitude,
+                  target.longitude,
+                );
+                _showMsg('COGO target saved to points');
+              },
+              child: const Padding(
+                padding: EdgeInsets.all(2),
+                child: Icon(Icons.save, size: 18, color: Colors.greenAccent),
+              ),
+            ),
+          ],
           const SizedBox(width: 6),
           InkWell(
             onTap: () => _safeSetState(() {
@@ -1925,7 +2049,8 @@ class _MapPageState extends State<MapPage> {
         summary = 'Area Mode: Tap ${3 - _measurePts.length}+ corners on map';
       } else {
         final sqM = _polygonAreaSqM(_measurePts);
-        final perim = _polylineLengthMeters([..._measurePts, _measurePts.first]);
+        final perim =
+            _polylineLengthMeters([..._measurePts, _measurePts.first]);
         summary =
             'Area: ${sqM.toStringAsFixed(2)} m² | ${SurveyUnits.formatArea(sqM)}\nPerimeter: ${perim.toStringAsFixed(2)} m (${(perim * 3.280839895).toStringAsFixed(1)} ft)';
       }
@@ -1967,7 +2092,11 @@ class _MapPageState extends State<MapPage> {
               onTap: () => _safeSetState(() => _measurePts.clear()),
               child: const Padding(
                 padding: EdgeInsets.all(2),
-                child: Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                child: Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: Colors.redAccent,
+                ),
               ),
             ),
           ],
@@ -1995,28 +2124,23 @@ class _MapPageState extends State<MapPage> {
           color: Colors.black.withOpacity(0.72),
           border: Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
         ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Transform.rotate(
-              angle: -_currentRotation * math.pi / 180.0,
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    'N',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.redAccent,
-                      height: 1.0,
-                    ),
-                  ),
-                  Icon(Icons.navigation, size: 22, color: Colors.white),
-                ],
+        child: Transform.rotate(
+          angle: -_currentRotation * math.pi / 180.0,
+          child: const Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                'N',
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.redAccent,
+                  height: 1.0,
+                ),
               ),
-            ),
-          ],
+              Icon(Icons.navigation, size: 22, color: Colors.white),
+            ],
+          ),
         ),
       ),
     );
@@ -2036,8 +2160,8 @@ class _MapPageState extends State<MapPage> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
         child: Container(
-          width: 42,
-          height: 42,
+          width: 40,
+          height: 40,
           decoration: BoxDecoration(
             color: active
                 ? Colors.cyanAccent.withOpacity(0.24)
@@ -2050,7 +2174,7 @@ class _MapPageState extends State<MapPage> {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Icon(icon, size: 21, color: color),
+              Icon(icon, size: 20, color: color),
               if (badge != null)
                 Positioned(
                   right: 3,
@@ -2212,6 +2336,50 @@ class _MapPageState extends State<MapPage> {
     );
   }
 
+  List<Marker> _segmentLabels(List<LatLng> pts, bool closed, Color color) {
+    final labels = <Marker>[];
+    if (pts.length < 2) return labels;
+    final count = closed ? pts.length : pts.length - 1;
+    for (var i = 0; i < count; i++) {
+      final a = pts[i];
+      final b = pts[(i + 1) % pts.length];
+      final d = SurveyUnits.haversineMeters(
+        a.latitude,
+        a.longitude,
+        b.latitude,
+        b.longitude,
+      );
+      labels.add(
+        Marker(
+          point: LatLng(
+            (a.latitude + b.latitude) * 0.5,
+            (a.longitude + b.longitude) * 0.5,
+          ),
+          width: 74,
+          height: 18,
+          rotate: true,
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.75),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: color.withOpacity(0.7), width: 0.7),
+            ),
+            child: Text(
+              '${d.toStringAsFixed(2)}m',
+              style: TextStyle(
+                fontSize: 9.5,
+                color: color,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return labels;
+  }
+
   List<Widget> _buildMapLayers() {
     final rover = _roverLatLng;
     final stakeTarget = _stakeTarget;
@@ -2266,6 +2434,14 @@ class _MapPageState extends State<MapPage> {
       }
     }
 
+    final measureLabels = (_tool == 'dist' || _tool == 'area')
+        ? _segmentLabels(
+            _measurePts,
+            _tool == 'area' && _measurePts.length >= 3,
+            _tool == 'area' ? Colors.greenAccent : Colors.cyanAccent,
+          )
+        : const <Marker>[];
+
     return [
       if (_baseMapMode == 0)
         TileLayer(
@@ -2287,8 +2463,11 @@ class _MapPageState extends State<MapPage> {
         if (l.visible && l.kind == LayerKind.tiles && l.provider != null)
           TileLayer(
             tileProvider: l.provider!,
-            minNativeZoom: l.tiles?.minZoom ?? 0,
-            maxNativeZoom: l.tiles?.maxZoom ?? 19,
+            minNativeZoom: (l.tiles?.minZoom ?? 0).clamp(0, 22),
+            maxNativeZoom: (l.tiles?.maxZoom ?? 19).clamp(
+              (l.tiles?.minZoom ?? 0).clamp(0, 22),
+              22,
+            ),
             maxZoom: _maxMapZoom,
             tileBuilder: l.opacity >= 0.99
                 ? null
@@ -2361,6 +2540,7 @@ class _MapPageState extends State<MapPage> {
             ),
           ],
         ),
+      if (measureLabels.isNotEmpty) MarkerLayer(markers: measureLabels),
       if (_measurePts.isNotEmpty)
         CircleLayer(
           circles: [
@@ -2584,14 +2764,7 @@ class _MapPageState extends State<MapPage> {
               _ready = true;
               if (widget.layers.focus != null) {
                 _lastFocusNonce = widget.layers.focusNonce;
-                _followGps = false;
-                _map.fitCamera(
-                  CameraFit.bounds(
-                    bounds: widget.layers.focus!,
-                    padding: const EdgeInsets.all(36),
-                    maxZoom: 22.0,
-                  ),
-                );
+                _fitBoundsSafe(widget.layers.focus!);
               } else {
                 final rover = _roverLatLng;
                 if (rover != null) {
@@ -2631,11 +2804,17 @@ class _MapPageState extends State<MapPage> {
           child: _buildCompass(),
         ),
 
-        // Right-side Floating Import / Layer / Measure Menu
+        // Right-side Floating Import / Layer / Measure Menu (safe gap above zoom)
         Positioned(
-          top: 66,
+          top: 64,
+          bottom: 238,
           right: 10,
-          child: _buildRightFloatingMenu(),
+          child: Align(
+            alignment: Alignment.topRight,
+            child: SingleChildScrollView(
+              child: _buildRightFloatingMenu(),
+            ),
+          ),
         ),
 
         // Bottom-left Dynamic Scale Bar
