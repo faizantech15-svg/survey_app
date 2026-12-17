@@ -117,8 +117,8 @@ class SurveyUnits {
     final dhur = kattha * 20.0;
     final dhurki = dhur * 20.0;
     final acre = decimal / 100.0;
-    return '${sqFeet.toStringAsFixed(1)} sq.ft | ${decimal.toStringAsFixed(3)} डिसमिल | '
-        '${kattha.toStringAsFixed(3)} कट्ठा | ${dhur.toStringAsFixed(2)} धुर | '
-        '${dhurki.toStringAsFixed(1)} धुरकी | ${acre.toStringAsFixed(4)} एकड़';
+    return '${sqFeet.toStringAsFixed(1)} sq.ft | ${decimal.toStringAsFixed(3)} Dec | '
+        '${kattha.toStringAsFixed(3)} Katha | ${dhur.toStringAsFixed(2)} Dhur | '
+        '${dhurki.toStringAsFixed(1)} Dhurki | ${acre.toStringAsFixed(4)} Acre';
   }
 }

@@ -308,7 +308,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final diff = DateTime.now().difference(_lastRoverPacketTime!).inSeconds;
         if (diff >= 3 && !_usingInternalGps) {
           setState(() => _usingInternalGps = true);
-          _speak('Rover signal lost');
+          _speak('Rover signal lost. Using GPS');
         }
       }
     });
@@ -396,7 +396,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (devices.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('कोई USB OTG Rover नहीं मिला')),
+          const SnackBar(content: Text('No USB OTG receiver detected')),
         );
       }
       return;
@@ -426,7 +426,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _usingInternalGps = false;
       _lastRoverPacketTime = DateTime.now();
     });
-    _speak('USB Rover Connected');
+    _speak('Receiver connected (USB)');
   }
 
   Future<void> _connectBluetooth() async {
@@ -434,7 +434,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-              content: Text('पहले Device टैब से Bluetooth डिवाइस चुनें')),
+              content: Text('Select Bluetooth device first')),
         );
       }
       return;
@@ -452,11 +452,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _usingInternalGps = false;
         _lastRoverPacketTime = DateTime.now();
       });
-      _speak('Bluetooth Rover Connected');
+      _speak('Receiver connected (BT)');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('BT Error: $e')));
+            .showSnackBar(SnackBar(content: Text('Bluetooth error: $e')));
       }
     }
   }
@@ -472,7 +472,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _roverConnected = false;
       _usingInternalGps = true;
     });
-    _speak('Rover Disconnected');
+    _speak('Receiver disconnected');
   }
 
   Future<void> _toggleNtrip() async {
@@ -495,7 +495,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
     if (host.isEmpty || mount.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('CORS IP और Mountpoint भरें')),
+        const SnackBar(content: Text('Enter CORS host and mountpoint')),
       );
       return;
     }
@@ -522,7 +522,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 _ntripConnected = true;
                 _ntripStatus = 'RTCM Streaming';
               });
-              _speak('CORS Connected');
+              _speak('CORS connected');
             }
           }
           if (_roverConnected && _usbPort != null) {
@@ -649,10 +649,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('RTK FIXED nahi hai'),
-          content: Text('Abhi: ${_qualityText(_fix.fixQuality)}, accuracy ${_fmtAcc(_fix.hAcc)}. Phir bhi save karein?'),
+          title: const Text('No RTK Fix'),
+          content: Text('Status: ${_qualityText(_fix.fixQuality)}, H: ${_fmtAcc(_fix.hAcc)}. Save anyway?'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Nahi')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
           ],
         ),
@@ -832,7 +832,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (_savedPoints.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('पहले कम से कम 2 कोने (P1 और P2) रिकॉर्ड करें')),
+            content: Text('Select at least 2 base points')),
       );
       return;
     }
@@ -917,7 +917,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   _tabIndex = 2;
                 });
                 Navigator.pop(ctx);
-                _speak('COGO point ready');
+                _speak('COGO target set');
               },
               child: const Text('Stakeout on Map'),
             ),
@@ -1209,8 +1209,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           _tabIndex = 2;
         });
       }),
-      _buildMenuTile(Icons.square_foot, Colors.greenAccent, 'Area रकबा',
-          '4.366 डिसमिल = 1 कट्ठा', () {
+      _buildMenuTile(Icons.square_foot, Colors.greenAccent, 'Area',
+          '1 Katha = 4.366 Dec', () {
         setState(() {
           _mapTool = 'area';
           _tabIndex = 2;
@@ -1291,7 +1291,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             SwitchListTile(
               secondary:
                   const Icon(Icons.record_voice_over, color: Colors.amberAccent),
-              title: const Text('Speech Prompt (आवाज़)'),
+              title: const Text('Sound Prompts'),
               value: _speechEnabled,
               onChanged: (v) {
                 setState(() => _speechEnabled = v);

@@ -121,7 +121,7 @@ class _MapPageState extends State<MapPage> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Add point here'),
+        title: const Text('Add Point'),
         content: TextField(controller: ctrl),
         actions: [
           TextButton(
@@ -158,7 +158,7 @@ class _MapPageState extends State<MapPage> {
               _stake = i;
             });
           }),
-          item(Icons.open_with, 'Move (then tap new place)',
+          item(Icons.open_with, 'Move point',
               () => setState(() => _moving = i)),
           item(Icons.delete, 'Delete', () {
             _stake = null;
@@ -200,10 +200,10 @@ class _MapPageState extends State<MapPage> {
 
   String _info() {
     final here = _here;
-    if (_moving != null) return 'Nayi jagah par tap karein';
+    if (_moving != null) return 'Tap new position';
     if (_tool == 'area') {
       final pts = widget.savedPoints;
-      if (pts.length < 3) return 'Area ke liye 3 point chahiye';
+      if (pts.length < 3) return 'Min. 3 points required for Area';
       final u = pts.map(_utm).toList();
       var sum = 0.0;
       for (var i = 0; i < u.length; i++) {
@@ -215,7 +215,7 @@ class _MapPageState extends State<MapPage> {
     }
     if (_tool == 'stakeout') {
       final t = _target;
-      if (t == null || here == null) return 'Point par tap karke chunein';
+      if (t == null || here == null) return 'Select stakeout point';
       final a = _utm(here), b = _utm(t);
       final name = widget.customStakeoutTarget != null
           ? widget.customStakeoutLabel ?? 'Target'
@@ -342,7 +342,7 @@ class _MapPageState extends State<MapPage> {
                 onSelected: (v) => setState(() => _tool = v),
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'rubber', child: Text('Rubber line')),
-                  PopupMenuItem(value: 'area', child: Text('Area रकबा')),
+                  PopupMenuItem(value: 'area', child: Text('Area')),
                   PopupMenuItem(value: 'stakeout', child: Text('Stakeout')),
                   PopupMenuItem(value: 'none', child: Text('Off')),
                 ],
@@ -367,7 +367,7 @@ class _MapPageState extends State<MapPage> {
         padding: const EdgeInsets.all(6),
         child: Text(
           utm == null
-              ? 'Waiting for GPS...'
+              ? 'Waiting for position...'
               : 'N: ${utm[0].toStringAsFixed(3)}  E: ${utm[1].toStringAsFixed(3)}  Elev: ${widget.fix.alt?.toStringAsFixed(2) ?? '-'} m',
           style: const TextStyle(
               color: Colors.lightGreenAccent, fontWeight: FontWeight.bold),
