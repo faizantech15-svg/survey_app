@@ -1,645 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:math';
-import 'dart:typed_data';
-
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_blue_classic/flutter_blue_classic.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:latlong2/latlong.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:usb_serial/usb_serial.dart';
-
-import 'map_page.dart';
-import 'nmea.dart';
-import 'units.dart';
-
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MfPlusSurveyApp());
-}
-
-class MfPlusSurveyApp extends StatelessWidget {
-  const MfPlusSurveyApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'M.F PLUS',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0E131B),
-        primaryColor: const Color(0xFF1976D2),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF2196F3),
-          secondary: Color(0xFF00E676),
-          surface: Color(0xFF171E29),
-        ),
-      ),
-      home: const SplashScreen(),
-    );
-  }
-}
-
-class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
-
-  @override
-  State<SplashScreen> createState() => _SplashScreenState();
-}
-
-class _SplashScreenState extends State<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _ctrl;
-  late Animation<double> _fade;
-  late Animation<double> _scale;
-  String _companyName = 'M.F PLUS';
-
-  @override
-  void initState() {
-    super.initState();
-    _loadCompanyName();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    );
-    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeIn);
-    _scale = Tween<double>(
-      begin: 0.85,
-      end: 1.0,
-    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack));
-    _ctrl.forward();
-
-    Timer(const Duration(milliseconds: 3500), () {
-      if (mounted) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const SurveyHomePage()),
-        );
-      }
-    });
-  }
-
-  Future<void> _loadCompanyName() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('company_name');
-    if (saved != null && saved.trim().isNotEmpty && mounted) {
-      setState(() => _companyName = saved.trim());
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0F18),
-      body: Center(
-        child: FadeTransition(
-          opacity: _fade,
-          child: ScaleTransition(
-            scale: _scale,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.cyanAccent, width: 2.5),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.cyanAccent.withOpacity(0.25),
-                        blurRadius: 28,
-                        spreadRadius: 4,
-                      ),
-                    ],
-                  ),
-                  child: const Icon(
-                    Icons.satellite_alt,
-                    size: 72,
-                    color: Colors.cyanAccent,
-                  ),
-                ),
-                const SizedBox(height: 26),
-                Text(
-                  _companyName,
-                  style: const TextStyle(
-                    fontSize: 34,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 3.0,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'RTK GNSS LAND SURVEY SYSTEM',
-                  style: TextStyle(
-                    fontSize: 13,
-                    letterSpacing: 2.0,
-                    color: Colors.cyanAccent,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 36),
-                const SizedBox(
-                  width: 180,
-                  child: LinearProgressIndicator(
-                    color: Colors.cyanAccent,
-                    backgroundColor: Colors.white12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class SurveyHomePage extends StatefulWidget {
-  const SurveyHomePage({super.key});
-
-  @override
-  State<SurveyHomePage> createState() => _SurveyHomePageState();
-}
-
-class _SurveyHomePageState extends State<SurveyHomePage> {
-  final NmeaParser _nmea = NmeaParser();
-  final FlutterBlueClassic _bluetooth = FlutterBlueClassic();
-
-  int _tabIndex = 2;
-  bool _gridLayout = true;
-  bool _speechEnabled = true;
-  bool _trackRecord = false;
-  String _companyName = 'M.F PLUS';
-  String _projectName = 'Bihar_Survey_Project';
-  bool _projectLocked = false;
-
-  String _connMode = 'USB';
-  int _baudRate = 460800;
-  UsbPort? _usbPort;
-  StreamSubscription<Uint8List>? _usbSub;
-  BluetoothConnection? _btConn;
-  StreamSubscription<Uint8List>? _btSub;
-  String _btDeviceName = '';
-  String _btDeviceAddress = '';
-
-  bool _roverConnected = false;
-  bool _usingInternalGps = false;
-  DateTime? _lastRoverPacketTime;
-  Timer? _watchdogTimer;
-  StreamSubscription<Position>? _phoneGpsSub;
-
-  Socket? _ntripSocket;
-  bool _ntripConnected = false;
-  String _ntripStatus = 'Disconnected';
-  final _hostCtrl = TextEditingController(text: '103.205.244.106');
-  final _portCtrl = TextEditingController(text: '2101');
-  final _mountCtrl = TextEditingController(text: 'RTCM32_GREC');
-  final _userCtrl = TextEditingController();
-  final _passCtrl = TextEditingController();
-
-  GnssFix _fix = GnssFix();
-  final List<LatLng> _savedPoints = [];
-  final List<String> _savedNames = [];
-  final List<double> _savedAlts = [];
-  final List<String> _savedQualities = [];
-
-  String _mapTool = 'rubber';
-  int? _stakeIndex;
-  LatLng? _cogoStakeTarget;
-  String? _cogoStakeLabel;
-
-  String _nmeaBuffer = '';
-
-  final LayerManager _layers = LayerManager();
-  int _toolNonce = 0;
-  final List<LatLng> _track = [];
-  DateTime _lastGgaSent = DateTime.fromMillisecondsSinceEpoch(0);
-  final BytesBuilder _ntripHeader = BytesBuilder();
-  bool _ntripHeaderDone = false;
-  bool _ntripWanted = false;
-  Timer? _ntripRetry;
-
-  // Background service (Foreground Service + WakeLock, native Kotlin)
-  static const MethodChannel _bgChannel = MethodChannel(
-    'mfplus/background_service',
-  );
-  bool _bgServiceOn = false;
-  bool _bgSyncing = false;
-  bool _bgSyncAgain = false;
-  bool _bgNotifAsked = false;
-  bool _bgWarned = false;
-  String _bgLastText = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _layers.addListener(_onLayersChanged);
-    _loadAllPrefs();
-    _startInternalGpsFallback();
-    _startWatchdog();
-  }
-
-  void _onLayersChanged() {
-    if (mounted) setState(() {});
-  }
-
-  void _toast(String msg, {int seconds = 3}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          duration: Duration(seconds: seconds),
-        ),
-      );
-  }
-
-  void _toastShare(String label, String path) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 8),
-          content: Text('$label saved:\n$path', maxLines: 3),
-          action: SnackBarAction(
-            label: 'SHARE',
-            onPressed: () => Share.shareXFiles([XFile(path)]),
-          ),
-        ),
-      );
-  }
-
-  void _speak(String text) {
-    if (_speechEnabled) {
-      SystemSound.play(SystemSoundType.click);
-    }
-  }
-
-  Future<void> _loadAllPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _companyName = prefs.getString('company_name') ?? 'M.F PLUS';
-      _projectName = prefs.getString('project_name') ?? 'Bihar_Survey_Project';
-      _projectLocked = prefs.getBool('locked_$_projectName') ?? false;
-      _gridLayout = prefs.getBool('grid_layout') ?? true;
-      _speechEnabled = prefs.getBool('speech_enabled') ?? true;
-      _connMode = prefs.getString('conn_mode') ?? 'USB';
-      _baudRate = prefs.getInt('baud_rate') ?? 460800;
-      _btDeviceName = prefs.getString('bt_name') ?? '';
-      _btDeviceAddress = prefs.getString('bt_addr') ?? '';
-
-      _hostCtrl.text = prefs.getString('ntrip_host') ?? '103.205.244.106';
-      _portCtrl.text = prefs.getString('ntrip_port') ?? '2101';
-      _mountCtrl.text = prefs.getString('ntrip_mount') ?? 'RTCM32_GREC';
-      _userCtrl.text = prefs.getString('ntrip_user') ?? '';
-      _passCtrl.text = prefs.getString('ntrip_pass') ?? '';
-
-      final ptsJson =
-          prefs.getString('pts_$_projectName') ??
-          prefs.getString('saved_points_json');
-      if (ptsJson != null) {
-        final list = jsonDecode(ptsJson) as List;
-        _savedPoints.clear();
-        _savedNames.clear();
-        _savedAlts.clear();
-        _savedQualities.clear();
-        for (final item in list) {
-          _savedPoints.add(
-            LatLng(
-              (item['lat'] as num).toDouble(),
-              (item['lon'] as num).toDouble(),
-            ),
-          );
-          _savedNames.add(item['name']?.toString() ?? 'P');
-          _savedAlts.add((item['alt'] as num?)?.toDouble() ?? 0.0);
-          _savedQualities.add(item['q']?.toString() ?? 'GPS');
-        }
-      }
-    });
-  }
-
-  Future<void> _saveSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('company_name', _companyName);
-    await prefs.setString('project_name', _projectName);
-    await prefs.setBool('grid_layout', _gridLayout);
-    await prefs.setBool('speech_enabled', _speechEnabled);
-    await prefs.setString('conn_mode', _connMode);
-    await prefs.setInt('baud_rate', _baudRate);
-    await prefs.setString('bt_name', _btDeviceName);
-    await prefs.setString('bt_addr', _btDeviceAddress);
-    await prefs.setString('ntrip_host', _hostCtrl.text.trim());
-    await prefs.setString('ntrip_port', _portCtrl.text.trim());
-    await prefs.setString('ntrip_mount', _mountCtrl.text.trim());
-    await prefs.setString('ntrip_user', _userCtrl.text.trim());
-    await prefs.setString('ntrip_pass', _passCtrl.text.trim());
-  }
-
-  Future<void> _savePointsToPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = List.generate(_savedPoints.length, (i) {
-      return {
-        'name': _savedNames[i],
-        'lat': _savedPoints[i].latitude,
-        'lon': _savedPoints[i].longitude,
-        'alt': i < _savedAlts.length ? _savedAlts[i] : 0.0,
-        'q': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
-      };
-    });
-    await prefs.setString('pts_$_projectName', jsonEncode(data));
-  }
-
-  void _startWatchdog() {
-    _watchdogTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_roverConnected && _lastRoverPacketTime != null) {
-        final diff = DateTime.now().difference(_lastRoverPacketTime!).inSeconds;
-        if (diff >= 3 && !_usingInternalGps) {
-          setState(() => _usingInternalGps = true);
-          _speak('Rover signal lost. Using GPS');
-        }
-      }
-    });
-  }
-
-  Future<void> _startInternalGpsFallback() async {
-    LocationPermission perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.deniedForever ||
-        perm == LocationPermission.denied) {
-      return;
-    }
-
-    _phoneGpsSub =
-        Geolocator.getPositionStream(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.bestForNavigation,
-            distanceFilter: 0,
-          ),
-        ).listen((pos) {
-          if (!_roverConnected || _usingInternalGps) {
-            setState(() {
-              _usingInternalGps = true;
-              _fix = GnssFix(
-                lat: pos.latitude,
-                lon: pos.longitude,
-                alt: pos.altitude,
-                fixQuality: 1,
-                sats: 12,
-                hdop: 1.0,
-                hAcc: pos.accuracy,
-                vAcc: pos.altitudeAccuracy > 0
-                    ? pos.altitudeAccuracy
-                    : pos.accuracy * 1.5,
-              );
-            });
-          }
-        });
-  }
-
-  bool _nmeaChecksumOk(String line) {
-    final star = line.indexOf('*');
-    if (star < 0 || line.length < star + 3) return true;
-    var c = 0;
-    for (var i = 1; i < star; i++) {
-      c ^= line.codeUnitAt(i);
-    }
-    final given = int.tryParse(line.substring(star + 1, star + 3), radix: 16);
-    return given == null || given == c;
-  }
-
-  void _recordTrack(GnssFix f) {
-    if (!_trackRecord || f.lat == null || f.lon == null || f.fixQuality == 0) {
-      return;
-    }
-    final p = LatLng(f.lat!, f.lon!);
-    if (_track.isNotEmpty) {
-      final l = _track.last;
-      final d = SurveyUnits.haversineMeters(
-        l.latitude,
-        l.longitude,
-        p.latitude,
-        p.longitude,
-      );
-      if (d < 0.5) return;
-    }
-    _track.add(p);
-  }
-
-  void _forwardGga(String line) {
-    final s = _ntripSocket;
-    if (!_ntripConnected || s == null || _fix.fixQuality == 0) return;
-    final now = DateTime.now();
-    if (now.difference(_lastGgaSent).inSeconds < 5) return;
-    _lastGgaSent = now;
-    try {
-      s.write('$line\r\n');
-    } catch (_) {}
-  }
-
-  void _onIncomingSerialBytes(Uint8List bytes) {
-    _lastRoverPacketTime = DateTime.now();
-    _usingInternalGps = false;
-    _nmeaBuffer += ascii.decode(bytes, allowInvalid: true);
-    if (_nmeaBuffer.length > 4096) {
-      _nmeaBuffer = _nmeaBuffer.substring(_nmeaBuffer.length - 1024);
-    }
-    while (_nmeaBuffer.contains('\n')) {
-      final idx = _nmeaBuffer.indexOf('\n');
-      final line = _nmeaBuffer.substring(0, idx).trim();
-      _nmeaBuffer = _nmeaBuffer.substring(idx + 1);
-      if (!line.startsWith('\$') || !_nmeaChecksumOk(line)) continue;
-      final updated = _nmea.parseLine(line);
-      if (updated == null || !mounted) continue;
-      _recordTrack(updated);
-      setState(() => _fix = updated);
-      if (line.contains('GGA')) _forwardGga(line);
-    }
-  }
-
-  Future<void> _toggleRoverConnection() async {
-    if (_roverConnected) {
-      await _disconnectRover();
-    } else {
-      if (_connMode == 'USB') {
-        await _connectUsb();
-      } else {
-        await _connectBluetooth();
-      }
-    }
-  }
-
-  Future<void> _connectUsb() async {
-    try {
-      final devices = await UsbSerial.listDevices();
-      if (devices.isEmpty) {
-        _toast('No USB receiver detected');
-        return;
-      }
-      final port = await devices.first.create();
-      if (port == null) {
-        _toast('Unable to access USB device');
-        return;
-      }
-      final opened = await port.open();
-      if (!opened) {
-        _toast('Unable to open USB port');
-        return;
-      }
-
-      await port.setDTR(true);
-      await port.setRTS(true);
-      await port.setPortParameters(
-        _baudRate,
-        UsbPort.DATABITS_8,
-        UsbPort.STOPBITS_1,
-        UsbPort.PARITY_NONE,
-      );
-
-      _usbSub?.cancel();
-      _usbSub = port.inputStream?.listen(
-        _onIncomingSerialBytes,
-        onDone: () {
-          _disconnectRover();
-        },
-      );
-
-      setState(() {
-        _usbPort = port;
-        _roverConnected = true;
-        _usingInternalGps = false;
-        _lastRoverPacketTime = DateTime.now();
-      });
-      unawaited(_syncBackgroundService());
-      _speak('Receiver connected (USB)');
-      _toast('Rover connected (USB)', seconds: 2);
-    } catch (e) {
-      _toast('USB error: $e');
-    }
-  }
-
-  Future<bool> _ensureBtPermission() async {
-    final r = await [
-      Permission.bluetoothConnect,
-      Permission.bluetoothScan,
-    ].request();
-    final s = r[Permission.bluetoothConnect];
-    if (s != null && s.isPermanentlyDenied) {
-      _toast('Bluetooth permission denied. Enable it in App Settings.');
-      return false;
-    }
-    return true;
-  }
-
-  Future<void> _connectBluetooth() async {
-    if (_btDeviceAddress.isEmpty) {
-      _toast('Select a Bluetooth device first');
-      return;
-    }
-    if (!await _ensureBtPermission()) return;
-    try {
-      final conn = await _bluetooth.connect(_btDeviceAddress);
-      if (conn == null) {
-        _toast('Bluetooth connection failed');
-        return;
-      }
-      _btSub?.cancel();
-      _btSub = conn.input?.listen(
-        _onIncomingSerialBytes,
-        onDone: () {
-          _disconnectRover();
-        },
-      );
-      setState(() {
-        _btConn = conn;
-        _roverConnected = true;
-        _usingInternalGps = false;
-        _lastRoverPacketTime = DateTime.now();
-      });
-      unawaited(_syncBackgroundService());
-      _speak('Receiver connected (BT)');
-      _toast('Rover connected (Bluetooth)', seconds: 2);
-    } catch (e) {
-      _toast('Bluetooth error: $e');
-    }
-  }
-
-  Future<void> _disconnectRover() async {
-    await _usbSub?.cancel();
-    _usbSub = null;
-    try {
-      await _usbPort?.close();
-    } catch (_) {}
-    await _btSub?.cancel();
-    _btSub = null;
-    try {
-      _btConn?.dispose();
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() {
-      _usbPort = null;
-      _btConn = null;
-      _roverConnected = false;
-      _usingInternalGps = true;
-    });
-    unawaited(_syncBackgroundService());
-    _speak('Receiver disconnected');
-  }
-
-  // ---- Background service (Foreground Service + WakeLock) ------------------
-
-  String _backgroundStatusText() {
-    final rover = _roverConnected
-        ? 'Rover: ${_usbPort != null ? 'USB' : 'Bluetooth'}'
-        : 'Rover: not connected';
-    final cors = _ntripWanted && _ntripConnected
-        ? 'CORS: streaming'
-        : _ntripWanted
-        ? 'CORS: connecting...'
-        : 'CORS: off';
-    return '$rover  |  $cors';
-  }
-
-  /// Call after any change of rover / NTRIP state. Runs one update at a time.
-  Future<void> _syncBackgroundService() async {
-    if (_bgSyncing) {
-      _bgSyncAgain = true;
-      return;
-    }
-    _bgSyncing = true;
-    try {
-      do {
-        _bgSyncAgain = false;
-        await _applyBackgroundService();
-      } while (_bgSyncAgain);
-    } finally {
-      _bgSyncing = false;
-    }
-  }
-
-  Future<void> _applyBackgroundService() async {
-    final want = _roverConnected || _ntripWanted;
-    if (!want) {
-      if (_bgServiceOn) {
-        _bgServiceOn = false;
-        _bgLastText = '';
-        _bgWarned = false;
-        try {
           await _bgChannel.invokeMethod<bool>('stop');
         } catch (_) {}
       }
@@ -861,7 +219,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   String _fmtAcc(double acc) {
-    if (acc >= 90.0) return '--';
+    if (!acc.isFinite || acc >= 90.0) return '--';
     if (acc < 1.0) return '${acc.toStringAsFixed(3)}m';
     return '${acc.toStringAsFixed(2)}m';
   }
@@ -928,10 +286,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   Future<void> _openSurvey(String name) async {
     if (name != _projectName) await _savePointsToPrefs();
     final prefs = await SharedPreferences.getInstance();
-    var list = <dynamic>[];
-    try {
-      list = jsonDecode(prefs.getString('pts_$name') ?? '[]') as List;
-    } catch (_) {}
+    final ptsRaw = prefs.getString('pts_$name');
     if (!mounted) return;
     final isLocked = prefs.getBool('locked_$name') ?? false;
     setState(() {
@@ -940,18 +295,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _stakeIndex = null;
       _cogoStakeTarget = null;
       _track.clear();
-      _savedPoints.clear();
-      _savedNames.clear();
-      _savedAlts.clear();
-      _savedQualities.clear();
-      for (final p in list) {
-        _savedPoints.add(
-          LatLng((p['lat'] as num).toDouble(), (p['lon'] as num).toDouble()),
-        );
-        _savedNames.add(p['name']?.toString() ?? 'P');
-        _savedAlts.add((p['alt'] as num?)?.toDouble() ?? 0.0);
-        _savedQualities.add(p['q']?.toString() ?? 'GPS');
-      }
+      _loadPointListIntoState(ptsRaw);
     });
     await _savePointsToPrefs();
     await _saveSettings();
@@ -1034,8 +378,21 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Future<void> _requestBatteryOptimizationExemption() async {
     try {
+      final ignoring =
+          await _bgChannel.invokeMethod<bool>(
+            'isIgnoringBatteryOptimizations',
+          ) ??
+          false;
+      if (ignoring) {
+        _toast(
+          'Battery optimization is already disabled (Background run allowed).',
+        );
+        return;
+      }
       await _bgChannel.invokeMethod<bool>('requestIgnoreBatteryOptimizations');
       _toast('Battery optimization settings opened.');
+    } on MissingPluginException {
+      _toast('Background battery service is not available in this build.');
     } on PlatformException catch (e) {
       _toast('Unable to open battery settings: ${e.message ?? e.code}');
     } catch (e) {
@@ -1044,23 +401,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _deleteSurvey(String name) async {
-    if (await _projectIsLocked(name)) { _showProjectLockedAlert(); return; }
+    if (await _projectIsLocked(name)) {
+      _showProjectLockedAlert();
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('pts_$name');
     await prefs.remove('locked_$name');
     await prefs.remove('pin_$name');
     if (name == _projectName) {
       await prefs.remove('saved_points_json');
+      final defaultLocked = prefs.getBool('locked_Default_Survey') ?? false;
+      final defaultPtsRaw = prefs.getString('pts_Default_Survey');
       if (!mounted) return;
       setState(() {
         _projectName = 'Default_Survey';
+        _projectLocked = defaultLocked;
         _stakeIndex = null;
         _cogoStakeTarget = null;
         _track.clear();
-        _savedPoints.clear();
-        _savedNames.clear();
-        _savedAlts.clear();
-        _savedQualities.clear();
+        _loadPointListIntoState(defaultPtsRaw);
       });
       await _saveSettings();
     }
@@ -1132,12 +492,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                               builder: (context, snap) {
                                 final isLocked = snap.data ?? false;
                                 return IconButton(
-                                  tooltip: isLocked ? 'Unlock project' : 'Lock project',
+                                  tooltip: isLocked
+                                      ? 'Unlock project'
+                                      : 'Lock project',
                                   icon: Icon(
                                     isLocked ? Icons.lock : Icons.lock_open,
-                                    color: isLocked ? Colors.redAccent : Colors.greenAccent,
+                                    color: isLocked
+                                        ? Colors.redAccent
+                                        : Colors.greenAccent,
                                   ),
-                                  onPressed: () => _toggleProjectLock(sv.key, setModal),
+                                  onPressed: () =>
+                                      _toggleProjectLock(sv.key, setModal),
                                 );
                               },
                             ),
@@ -1210,7 +575,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _recordCurrentPoint() async {
-    if (_projectLocked) { _showProjectLockedAlert(); return; }
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
     if (_fix.lat == null || _fix.lon == null) {
       _toast('No GPS position available');
       return;
@@ -1250,7 +618,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _addManualPoint(String name, double lat, double lon) {
-    if (_projectLocked) { _showProjectLockedAlert(); return; }
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
     setState(() {
       _savedPoints.add(LatLng(lat, lon));
       _savedNames.add(name);
@@ -1262,7 +633,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _movePoint(int idx, double lat, double lon) {
-    if (_projectLocked) { _showProjectLockedAlert(); return; }
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
     if (idx < 0 || idx >= _savedPoints.length) return;
     setState(() {
       _savedPoints[idx] = LatLng(lat, lon);
@@ -1271,7 +645,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _deletePoint(int idx) {
-    if (_projectLocked) { _showProjectLockedAlert(); return; }
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
     if (idx < 0 || idx >= _savedPoints.length) return;
     setState(() {
       _savedPoints.removeAt(idx);
@@ -1284,6 +661,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   String _csvSafe(String v) => v.replaceAll(RegExp(r'[,\r\n]'), '_');
+
+  String _safeFilePrefix() {
+    final clean = _projectName.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    return clean.isEmpty ? 'Survey' : clean;
+  }
 
   Future<Directory> _exportDir() async =>
       await getExternalStorageDirectory() ??
@@ -1300,13 +682,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
       for (int i = 0; i < _savedPoints.length; i++) {
         final p = _savedPoints[i];
+        if (!p.latitude.isFinite || !p.longitude.isFinite) continue;
+        final pName = i < _savedNames.length ? _savedNames[i] : 'P${i + 1}';
+        final pAlt = i < _savedAlts.length ? _savedAlts[i] : 0.0;
+        final pQual = i < _savedQualities.length ? _savedQualities[i] : 'GPS';
         final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
         sb.writeln(
-          '${_csvSafe(_savedNames[i])},${p.latitude.toStringAsFixed(8)},${p.longitude.toStringAsFixed(8)},${utm[0].toStringAsFixed(3)},${utm[1].toStringAsFixed(3)},${_savedAlts[i].toStringAsFixed(2)},${_savedQualities[i]}',
+          '${_csvSafe(pName)},${p.latitude.toStringAsFixed(8)},${p.longitude.toStringAsFixed(8)},${utm[0].toStringAsFixed(3)},${utm[1].toStringAsFixed(3)},${pAlt.toStringAsFixed(2)},${_csvSafe(pQual)}',
         );
       }
       final dir = await _exportDir();
-      final file = File('${dir.path}/${_projectName}_points.csv');
+      final file = File('${dir.path}/${_safeFilePrefix()}_points.csv');
       await file.writeAsString(sb.toString());
       _toastShare('CSV exported', file.path);
     } catch (e) {
@@ -1324,17 +710,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       sb.writeln('0\nSECTION\n2\nENTITIES');
       for (int i = 0; i < _savedPoints.length; i++) {
         final p = _savedPoints[i];
+        if (!p.latitude.isFinite || !p.longitude.isFinite) continue;
+        final pName = (i < _savedNames.length ? _savedNames[i] : 'P${i + 1}')
+            .replaceAll(RegExp(r'[\r\n]'), ' ');
+        final pAlt = i < _savedAlts.length ? _savedAlts[i] : 0.0;
         final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
         sb.writeln(
-          '0\nPOINT\n8\nSURVEY_POINTS\n10\n${utm[1].toStringAsFixed(4)}\n20\n${utm[0].toStringAsFixed(4)}\n30\n${_savedAlts[i].toStringAsFixed(3)}',
+          '0\nPOINT\n8\nSURVEY_POINTS\n10\n${utm[1].toStringAsFixed(4)}\n20\n${utm[0].toStringAsFixed(4)}\n30\n${pAlt.toStringAsFixed(3)}',
         );
         sb.writeln(
-          '0\nTEXT\n8\nPOINT_LABELS\n10\n${(utm[1] + 0.3).toStringAsFixed(4)}\n20\n${(utm[0] + 0.3).toStringAsFixed(4)}\n40\n0.5\n1\n${_savedNames[i]}',
+          '0\nTEXT\n8\nPOINT_LABELS\n10\n${(utm[1] + 0.3).toStringAsFixed(4)}\n20\n${(utm[0] + 0.3).toStringAsFixed(4)}\n40\n0.5\n1\n$pName',
         );
       }
       if (_track.length > 1) {
         sb.writeln('0\nPOLYLINE\n8\nTRACK\n66\n1\n70\n0');
         for (final t in _track) {
+          if (!t.latitude.isFinite || !t.longitude.isFinite) continue;
           final u = SurveyUnits.latLonToUtm45N(t.latitude, t.longitude);
           sb.writeln(
             '0\nVERTEX\n8\nTRACK\n10\n${u[1].toStringAsFixed(4)}\n20\n${u[0].toStringAsFixed(4)}\n30\n0.0',
@@ -1344,7 +735,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
       sb.writeln('0\nENDSEC\n0\nEOF');
       final dir = await _exportDir();
-      final file = File('${dir.path}/${_projectName}_autocad.dxf');
+      final file = File('${dir.path}/${_safeFilePrefix()}_autocad.dxf');
       await file.writeAsString(sb.toString());
       _toastShare('DXF exported', file.path);
     } catch (e) {
@@ -1371,8 +762,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _renamePoint(int i, void Function() refresh) async {
-    if (_projectLocked) { _showProjectLockedAlert(); return; }
-    final ctrl = TextEditingController(text: _savedNames[i]);
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
+    final ctrl = TextEditingController(
+      text: i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+    );
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1445,6 +841,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         itemCount: _savedPoints.length,
                         itemBuilder: (_, i) {
                           final p = _savedPoints[i];
+                          final pName = i < _savedNames.length
+                              ? _savedNames[i]
+                              : 'P${i + 1}';
+                          final pQual = i < _savedQualities.length
+                              ? _savedQualities[i]
+                              : 'GPS';
                           final utm = SurveyUnits.latLonToUtm45N(
                             p.latitude,
                             p.longitude,
@@ -1457,9 +859,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
-                            title: Text(
-                              '${_savedNames[i]}  (${_savedQualities[i]})',
-                            ),
+                            title: Text('$pName  ($pQual)'),
                             subtitle: Text(
                               'N: ${utm[0].toStringAsFixed(3)}  E: ${utm[1].toStringAsFixed(3)}\n'
                               'Lat: ${p.latitude.toStringAsFixed(7)}, Lon: ${p.longitude.toStringAsFixed(7)}',
@@ -1497,7 +897,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                                         builder: (d) => AlertDialog(
                                           title: const Text('Delete Point'),
                                           content: Text(
-                                            'Delete point ${_savedNames[i]}?',
+                                            'Delete point $pName?',
                                           ),
                                           actions: [
                                             TextButton(
@@ -1557,8 +957,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   decoration: const InputDecoration(labelText: 'Base Corner A'),
                   items: List.generate(
                     _savedPoints.length,
-                    (i) =>
-                        DropdownMenuItem(value: i, child: Text(_savedNames[i])),
+                    (i) => DropdownMenuItem(
+                      value: i,
+                      child: Text(
+                        i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+                      ),
+                    ),
                   ),
                   onChanged: (v) => setDlg(() => idxA = v ?? 0),
                 ),
@@ -1567,8 +971,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   decoration: const InputDecoration(labelText: 'Base Corner B'),
                   items: List.generate(
                     _savedPoints.length,
-                    (i) =>
-                        DropdownMenuItem(value: i, child: Text(_savedNames[i])),
+                    (i) => DropdownMenuItem(
+                      value: i,
+                      child: Text(
+                        i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+                      ),
+                    ),
                   ),
                   onChanged: (v) => setDlg(() => idxB = v ?? 1),
                 ),
@@ -1599,7 +1007,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             ElevatedButton(
               onPressed: () {
                 final ft = double.tryParse(sideDistCtrl.text.trim()) ?? 0;
-                if (ft <= 0 || idxA == idxB) return;
+                if (ft <= 0 || !ft.isFinite || idxA == idxB) {
+                  _toast(
+                    'Enter positive side length and choose 2 different corners',
+                  );
+                  return;
+                }
                 final pA = _savedPoints[idxA];
                 final pB = _savedPoints[idxB];
                 final distM = ft / 3.280839895;
@@ -1612,12 +1025,18 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 final turnAngle =
                     bearing + (turnRight ? (pi / 2.0) : (-pi / 2.0));
 
+                final cosLatB = cos(
+                  pB.latitude * pi / 180.0,
+                ).abs().clamp(0.01, 1.0);
                 final newLat =
-                    pB.latitude + (distM * cos(turnAngle)) / 111132.0;
+                    (pB.latitude + (distM * cos(turnAngle)) / 111132.0).clamp(
+                      -89.9,
+                      89.9,
+                    );
                 final newLon =
-                    pB.longitude +
-                    (distM * sin(turnAngle)) /
-                        (111320.0 * cos(pB.latitude * pi / 180.0));
+                    (pB.longitude +
+                            (distM * sin(turnAngle)) / (111320.0 * cosLatB))
+                        .clamp(-179.9, 179.9);
 
                 final target = LatLng(newLat, newLon);
                 setState(() {
@@ -1708,7 +1127,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   );
 
   void _openImportSheet() {
-    if (_projectLocked) { _showProjectLockedAlert(); return; }
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
     showImportSheet(
       context,
       _layers,
@@ -2162,6 +1584,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _btSub?.cancel();
     _btConn?.dispose();
     _ntripSocket?.destroy();
+    _hostCtrl.dispose();
+    _portCtrl.dispose();
+    _mountCtrl.dispose();
+    _userCtrl.dispose();
+    _passCtrl.dispose();
     super.dispose();
   }
 
@@ -2241,10 +1668,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             ListTile(
               leading: const Icon(Icons.delete_sweep, color: Colors.redAccent),
               title: const Text('Clear Track'),
-              enabled: _track.isNotEmpty,
+              enabled: _track.isNotEmpty && !_projectLocked,
               onTap: () {
-                setState(() => _track.clear());
                 Navigator.pop(context);
+                if (_projectLocked) {
+                  _showProjectLockedAlert();
+                  return;
+                }
+                setState(() => _track.clear());
                 _toast('Track cleared', seconds: 2);
               },
             ),
