@@ -1,7 +1,7 @@
 name: survey_app
 description: M.F PLUS RTK GNSS Survey App
 publish_to: 'none'
-version: 2.3.0+3
+version: 2.4.0+4
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -19,6 +19,9 @@ dependencies:
   path_provider: ^2.1.4
   share_plus: ^10.0.2
   shared_preferences: ^2.3.2
+  pdfx: ^2.9.0
+  sqflite: ^2.3.3
+  xml: ^6.5.0
 
 dev_dependencies:
   flutter_test:
@@ -26,4 +29,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  
