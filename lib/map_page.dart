@@ -1006,6 +1006,7 @@ class _ImportSheet extends StatelessWidget {
 
 class MapPage extends StatefulWidget {
   final GnssFix fix;
+  final bool projectLocked;
   final List<LatLng> savedPoints;
   final List<String> savedNames;
   final List<LatLng> trackPoints;
@@ -1025,6 +1026,7 @@ class MapPage extends StatefulWidget {
   const MapPage({
     super.key,
     required this.fix,
+    this.projectLocked = false,
     required this.savedPoints,
     required this.savedNames,
     required this.trackPoints,
@@ -1052,6 +1054,8 @@ class _MapPageState extends State<MapPage> {
   bool _follow = true;
   bool _satellite = true;
   bool _arrived = false;
+  String? _measureMode;
+  final List<LatLng> _measurePoints = [];
   late String _tool = widget.initialTool;
   int? _stake;
   int? _moving;
@@ -1161,9 +1165,14 @@ class _MapPageState extends State<MapPage> {
   }
 
   void _onMapTap(LatLng p) {
+    if (_measureMode != null) {
+      setState(() => _measurePoints.add(p));
+      return;
+    }
     final lm = widget.layers;
     final gl = _grLayer;
     if (gl != null && lm.pendingGeoref != null) {
+      if (widget.projectLocked) { _lockedAlert(); return; }
       if (_grTl == null) {
         setState(() => _grTl = p);
       } else if (_grBr == null) {
@@ -1187,11 +1196,17 @@ class _MapPageState extends State<MapPage> {
     }
     final i = _moving;
     if (i == null) return;
+    if (widget.projectLocked) {
+      setState(() => _moving = null);
+      _lockedAlert();
+      return;
+    }
     widget.onMovePoint(i, p.latitude, p.longitude);
     setState(() => _moving = null);
   }
 
   void _addManual(LatLng p) {
+    if (widget.projectLocked) { _lockedAlert(); return; }
     final ctrl = TextEditingController(
       text: 'M${widget.savedPoints.length + 1}',
     );
@@ -1223,6 +1238,7 @@ class _MapPageState extends State<MapPage> {
   }
 
   Future<void> _confirmDelete(int i) async {
+    if (widget.projectLocked) { _lockedAlert(); return; }
     final name = widget.savedNames[i];
     final ok = await showDialog<bool>(
       context: context,
@@ -1268,12 +1284,14 @@ class _MapPageState extends State<MapPage> {
                 _stake = i;
               });
             }),
-            item(
-              Icons.open_with,
-              'Move Point',
-              () => setState(() => _moving = i),
-            ),
-            item(Icons.delete, 'Delete Point', () => _confirmDelete(i)),
+            if (!widget.projectLocked)
+              item(
+                Icons.open_with,
+                'Move Point',
+                () => setState(() => _moving = i),
+              ),
+            if (!widget.projectLocked)
+              item(Icons.delete, 'Delete Point', () => _confirmDelete(i)),
           ],
         ),
       ),
@@ -1318,6 +1336,102 @@ class _MapPageState extends State<MapPage> {
       child: Icon(icon),
     ),
   );
+
+  void _lockedAlert() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Project locked by Project Manager. Geometry editing and deletion are restricted.'),
+        duration: Duration(seconds: 4),
+      ),
+    );
+  }
+
+  double _measurementAreaSqm(List<LatLng> points) {
+    if (points.length < 3) return 0;
+    final u = points.map(_utm).toList();
+    var sum = 0.0;
+    for (var i = 0; i < u.length; i++) {
+      final j = (i + 1) % u.length;
+      sum += u[i][1] * u[j][0] - u[j][1] * u[i][0];
+    }
+    return sum.abs() / 2;
+  }
+
+  double _measurementDistance() {
+    var total = 0.0;
+    for (var i = 1; i < _measurePoints.length; i++) {
+      total += _meters(_measurePoints[i - 1], _measurePoints[i]);
+    }
+    return total;
+  }
+
+  double _niceScaleDistance(double raw) {
+    if (raw <= 0) return 1;
+    final power = math.pow(10, (math.log(raw) / math.ln10).floor()).toDouble();
+    final n = raw / power;
+    return (n >= 5 ? 5 : n >= 2 ? 2 : 1) * power;
+  }
+
+  Widget _scaleBar() {
+    final lat = _here?.latitude ?? _map.camera.center.latitude;
+    final mpp = 156543.03392 * math.cos(lat * math.pi / 180) /
+        math.pow(2, _map.camera.zoom);
+    final distance = _niceScaleDistance(mpp * 100);
+    final width = (distance / mpp).clamp(24.0, 116.0).toDouble();
+    final feet = distance * 3.280839895;
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.88),
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: Colors.white, width: 1.2),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${distance >= 1000 ? (distance / 1000).toStringAsFixed(2) + ' km' : distance.toStringAsFixed(distance < 10 ? 1 : 0) + ' m'}',
+              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+            Container(width: width, height: 5,
+              decoration: BoxDecoration(border: const Border(
+                left: BorderSide(color: Colors.white, width: 2),
+                right: BorderSide(color: Colors.white, width: 2),
+                bottom: BorderSide(color: Colors.white, width: 2),
+              ), color: Colors.white24)),
+            Text('${feet.toStringAsFixed(feet < 10 ? 1 : 0)} ft',
+              style: const TextStyle(color: Colors.amberAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _measureInfo() {
+    final d = _measurementDistance();
+    final area = _measurementAreaSqm(_measurePoints);
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(color: Colors.black.withOpacity(0.9),
+        borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.amberAccent)),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('DISTANCE: ${d.toStringAsFixed(2)} m  |  ${(d * 3.280839895).toStringAsFixed(2)} ft',
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+        if (_measureMode == 'area')
+          Text(_measurePoints.length < 3 ? 'AREA: Add at least 3 points' :
+            'AREA: ${area.toStringAsFixed(2)} m²  |  ${(area * 10.7639104).toStringAsFixed(2)} ft²',
+            style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 12)),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          TextButton(onPressed: () => setState(() => _measurePoints.clear()),
+            child: const Text('Clear', style: TextStyle(color: Colors.white))),
+          if (_measureMode == 'area' && _measurePoints.length >= 3)
+            TextButton(onPressed: () => setState(() => _measureMode = null),
+              child: const Text('Finish Area', style: TextStyle(color: Colors.greenAccent))),
+          TextButton(onPressed: () => setState(() { _measureMode = null; _measurePoints.clear(); }),
+            child: const Text('Close', style: TextStyle(color: Colors.redAccent))),
+        ]),
+      ]),
+    );
+  }
 
   String _info() {
     final here = _here;
@@ -1470,7 +1584,7 @@ class _MapPageState extends State<MapPage> {
                     child: const Text('Redo'),
                   ),
                   ElevatedButton(
-                    onPressed: _grBr == null ? null : widget.layers.endGeoref,
+                    onPressed: (_grBr == null || widget.projectLocked) ? null : widget.layers.endGeoref,
                     child: const Text('Done'),
                   ),
                 ],
@@ -1534,6 +1648,19 @@ class _MapPageState extends State<MapPage> {
                         ),
                       ],
                     ),
+                  if (_measureMode == 'area' && _measurePoints.length >= 3)
+                    PolygonLayer(polygons: [Polygon(
+                      points: List.of(_measurePoints),
+                      color: Colors.amberAccent.withOpacity(0.20),
+                      borderColor: Colors.amberAccent,
+                      borderStrokeWidth: 3,
+                    )]),
+                  if (_measurePoints.length > 1)
+                    PolylineLayer(polylines: [Polyline(
+                      points: List.of(_measurePoints),
+                      color: Colors.yellowAccent,
+                      strokeWidth: 4,
+                    )]),
                   PolylineLayer(
                     polylines: [
                       if (widget.trackPoints.length > 1)
@@ -1616,6 +1743,9 @@ class _MapPageState extends State<MapPage> {
                             size: 30,
                           ),
                         ),
+                      for (var mi = 0; mi < _measurePoints.length; mi++)
+                        Marker(point: _measurePoints[mi], width: 24, height: 24,
+                          child: const Icon(Icons.location_on, color: Colors.yellowAccent, size: 22)),
                       if (here != null)
                         Marker(
                           point: here,
@@ -1629,9 +1759,24 @@ class _MapPageState extends State<MapPage> {
                   ),
                 ],
               ),
-              if (info.isNotEmpty && !georef)
+              if (widget.projectLocked)
                 Positioned(
-                  top: 8,
+                  top: 8, right: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(color: const Color(0xFFD50000),
+                      border: Border.all(color: Colors.white, width: 2),
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 6)]),
+                    child: const Text('🔒 LOCKED', style: TextStyle(color: Colors.white,
+                      fontSize: 15, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                  ),
+                ),
+              if (_measureMode != null)
+                Positioned(top: 56, left: 8, child: _measureInfo()),
+              if (info.isNotEmpty && !georef && _measureMode == null)
+                Positioned(
+                  top: 54,
                   left: 8,
                   right: 8,
                   child: Container(
@@ -1647,6 +1792,88 @@ class _MapPageState extends State<MapPage> {
                   ),
                 ),
               if (georef) _georefPanel(),
+              Positioned(
+                left: 10,
+                top: 10,
+                child: Column(
+                  children: [
+                    Material(
+                      color: Colors.black87,
+                      shape: const CircleBorder(),
+                      child: IconButton(
+                        tooltip: 'Return to True North',
+                        onPressed: () { if (_ready) _map.rotate(0); },
+                        icon: Transform.rotate(
+                          angle: -_map.camera.rotation * math.pi / 180,
+                          child: const Icon(Icons.explore, color: Colors.cyanAccent, size: 27),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                left: 10,
+                bottom: 10,
+                child: Column(
+                  children: [
+                    _button(Icons.straighten, () => setState(() {
+                      _measureMode = _measureMode == 'distance' ? null : 'distance';
+                      _measurePoints.clear();
+                    }), color: _measureMode == 'distance' ? Colors.orange : const Color(0xFF00695C),
+                      tip: 'Measure Distance'),
+                    _button(Icons.square_foot, () => setState(() {
+                      _measureMode = _measureMode == 'area' ? null : 'area';
+                      _measurePoints.clear();
+                    }), color: _measureMode == 'area' ? Colors.orange : const Color(0xFF8E24AA),
+                      tip: 'Measure Area'),
+                  ],
+                ),
+              ),
+              Positioned(
+                bottom: 12,
+                left: 0,
+                right: 0,
+                child: Center(child: _scaleBar()),
+              ),
+              Positioned(
+                right: 76,
+                bottom: 10,
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(color: Colors.black.withOpacity(0.92),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: Colors.white, width: 1.5)),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(
+                      tooltip: 'Zoom In',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () { if (_ready) _map.move(_map.camera.center, (_map.camera.zoom + 1).clamp(1.0, 25.5).toDouble()); },
+                      icon: const Icon(Icons.add, color: Colors.white, size: 25),
+                    ),
+                    IconButton(
+                      tooltip: 'Zoom Out',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () { if (_ready) _map.move(_map.camera.center, (_map.camera.zoom - 1).clamp(1.0, 25.5).toDouble()); },
+                      icon: const Icon(Icons.remove, color: Colors.white, size: 25),
+                    ),
+                    IconButton(
+                      tooltip: 'Zoom to Fit / Center on Rover',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        if (!_ready) return;
+                        if (widget.savedPoints.length > 1) {
+                          try { _map.fitCamera(CameraFit.bounds(
+                            bounds: LatLngBounds.fromPoints(widget.savedPoints),
+                            padding: const EdgeInsets.all(48), maxZoom: 22)); }
+                          catch (_) { if (_here != null) _map.move(_here!, 18); }
+                        } else if (_here != null) { _follow = true; _map.move(_here!, 18); }
+                      },
+                      icon: const Icon(Icons.fit_screen, color: Colors.amberAccent, size: 22),
+                    ),
+                  ]),
+                ),
+              ),
               Positioned(
                 right: 10,
                 bottom: 10,
@@ -1672,8 +1899,11 @@ class _MapPageState extends State<MapPage> {
                     ),
                     _button(
                       Icons.layers,
-                      () => showImportSheet(context, widget.layers),
-                      color: Colors.deepPurple,
+                      () {
+                        if (widget.projectLocked) { _lockedAlert(); return; }
+                        showImportSheet(context, widget.layers);
+                      },
+                      color: widget.projectLocked ? Colors.grey : Colors.deepPurple,
                       tip: 'Import Layer',
                     ),
                     _button(

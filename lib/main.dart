@@ -183,6 +183,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _trackRecord = false;
   String _companyName = 'M.F PLUS';
   String _projectName = 'Bihar_Survey_Project';
+  bool _projectLocked = false;
 
   String _connMode = 'USB';
   int _baudRate = 460800;
@@ -293,6 +294,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     setState(() {
       _companyName = prefs.getString('company_name') ?? 'M.F PLUS';
       _projectName = prefs.getString('project_name') ?? 'Bihar_Survey_Project';
+      _projectLocked = prefs.getBool('locked_$_projectName') ?? false;
       _gridLayout = prefs.getBool('grid_layout') ?? true;
       _speechEnabled = prefs.getBool('speech_enabled') ?? true;
       _connMode = prefs.getString('conn_mode') ?? 'USB';
@@ -931,8 +933,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       list = jsonDecode(prefs.getString('pts_$name') ?? '[]') as List;
     } catch (_) {}
     if (!mounted) return;
+    final isLocked = prefs.getBool('locked_$name') ?? false;
     setState(() {
       _projectName = name;
+      _projectLocked = isLocked;
       _stakeIndex = null;
       _cogoStakeTarget = null;
       _track.clear();
@@ -953,9 +957,98 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     await _saveSettings();
   }
 
+  Future<bool> _projectIsLocked(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('locked_$name') ?? false;
+  }
+
+  Future<void> _toggleProjectLock(
+    String name,
+    void Function(void Function()) setModal,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final locked = prefs.getBool('locked_$name') ?? false;
+    final pinCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(locked ? 'Unlock Project' : 'Lock Project'),
+        content: TextField(
+          controller: pinCtrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          maxLength: 4,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: '4-digit Project PIN',
+            hintText: 'Enter 4 digits',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: Text(locked ? 'Unlock' : 'Lock'),
+          ),
+        ],
+      ),
+    );
+    final pin = pinCtrl.text.trim();
+    pinCtrl.dispose();
+    if (ok != true) return;
+    if (!RegExp(r'^\d{4}$').hasMatch(pin)) {
+      _toast('Enter a valid 4-digit PIN.');
+      return;
+    }
+    if (locked) {
+      final savedPin = prefs.getString('pin_$name') ?? '';
+      if (pin != savedPin) {
+        _toast('Incorrect PIN. Project remains locked.');
+        return;
+      }
+      await prefs.setBool('locked_$name', false);
+      if (name == _projectName && mounted) {
+        setState(() => _projectLocked = false);
+      }
+      _toast('Project unlocked: $name');
+    } else {
+      await prefs.setString('pin_$name', pin);
+      await prefs.setBool('locked_$name', true);
+      if (name == _projectName && mounted) {
+        setState(() => _projectLocked = true);
+      }
+      _toast('Project locked: $name');
+    }
+    setModal(() {});
+  }
+
+  void _showProjectLockedAlert() {
+    _toast(
+      'Project locked by Project Manager. Geometry editing and deletion are restricted.',
+      seconds: 4,
+    );
+  }
+
+  Future<void> _requestBatteryOptimizationExemption() async {
+    try {
+      await _bgChannel.invokeMethod<bool>('requestIgnoreBatteryOptimizations');
+      _toast('Battery optimization settings opened.');
+    } on PlatformException catch (e) {
+      _toast('Unable to open battery settings: ${e.message ?? e.code}');
+    } catch (e) {
+      _toast('Unable to open battery settings: $e');
+    }
+  }
+
   Future<void> _deleteSurvey(String name) async {
+    if (await _projectIsLocked(name)) { _showProjectLockedAlert(); return; }
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('pts_$name');
+    await prefs.remove('locked_$name');
+    await prefs.remove('pin_$name');
     if (name == _projectName) {
       await prefs.remove('saved_points_json');
       if (!mounted) return;
@@ -1034,6 +1127,20 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            FutureBuilder<bool>(
+                              future: _projectIsLocked(sv.key),
+                              builder: (context, snap) {
+                                final isLocked = snap.data ?? false;
+                                return IconButton(
+                                  tooltip: isLocked ? 'Unlock project' : 'Lock project',
+                                  icon: Icon(
+                                    isLocked ? Icons.lock : Icons.lock_open,
+                                    color: isLocked ? Colors.redAccent : Colors.greenAccent,
+                                  ),
+                                  onPressed: () => _toggleProjectLock(sv.key, setModal),
+                                );
+                              },
+                            ),
                             TextButton(
                               onPressed: () async {
                                 Navigator.pop(ctx);
@@ -1046,6 +1153,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                               icon: const Icon(Icons.delete, color: Colors.red),
                               tooltip: 'Delete survey',
                               onPressed: () async {
+                                if (await _projectIsLocked(sv.key)) {
+                                  _showProjectLockedAlert();
+                                  return;
+                                }
                                 final ok = await showDialog<bool>(
                                   context: ctx,
                                   builder: (d) => AlertDialog(
@@ -1099,6 +1210,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _recordCurrentPoint() async {
+    if (_projectLocked) { _showProjectLockedAlert(); return; }
     if (_fix.lat == null || _fix.lon == null) {
       _toast('No GPS position available');
       return;
@@ -1138,6 +1250,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _addManualPoint(String name, double lat, double lon) {
+    if (_projectLocked) { _showProjectLockedAlert(); return; }
     setState(() {
       _savedPoints.add(LatLng(lat, lon));
       _savedNames.add(name);
@@ -1149,6 +1262,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _movePoint(int idx, double lat, double lon) {
+    if (_projectLocked) { _showProjectLockedAlert(); return; }
     if (idx < 0 || idx >= _savedPoints.length) return;
     setState(() {
       _savedPoints[idx] = LatLng(lat, lon);
@@ -1157,6 +1271,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _deletePoint(int idx) {
+    if (_projectLocked) { _showProjectLockedAlert(); return; }
     if (idx < 0 || idx >= _savedPoints.length) return;
     setState(() {
       _savedPoints.removeAt(idx);
@@ -1256,6 +1371,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _renamePoint(int i, void Function() refresh) async {
+    if (_projectLocked) { _showProjectLockedAlert(); return; }
     final ctrl = TextEditingController(text: _savedNames[i]);
     final name = await showDialog<String>(
       context: context,
@@ -1368,7 +1484,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                                     _startStakeout(i);
                                   },
                                 ),
-                                if (!pickForStakeout)
+                                if (!pickForStakeout && !_projectLocked)
                                   IconButton(
                                     icon: const Icon(
                                       Icons.delete,
@@ -1592,6 +1708,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   );
 
   void _openImportSheet() {
+    if (_projectLocked) { _showProjectLockedAlert(); return; }
     showImportSheet(
       context,
       _layers,
@@ -1900,6 +2017,32 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          color: const Color(0xFF263238),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFFC107),
+                  foregroundColor: Colors.black,
+                  minimumSize: const Size.fromHeight(58),
+                  side: const BorderSide(color: Colors.white, width: 2),
+                  elevation: 7,
+                  textStyle: const TextStyle(fontWeight: FontWeight.w900),
+                ),
+                onPressed: _requestBatteryOptimizationExemption,
+                icon: const Icon(Icons.battery_charging_full, size: 26),
+                label: const Text(
+                  'Allow Background Run (Disable Battery Saver)',
+                  textAlign: TextAlign.center,
+                ),
+              ),
             ),
           ),
         ),
@@ -2213,6 +2356,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           _buildDeviceTab(),
           MapPage(
             fix: _fix,
+            projectLocked: _projectLocked,
             savedPoints: _savedPoints,
             savedNames: _savedNames,
             trackPoints: _track,
