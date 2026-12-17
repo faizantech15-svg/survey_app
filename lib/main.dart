@@ -338,7 +338,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             alt: pos.altitude,
             fixQuality: 1,
             sats: 12,
-            hdop: pos.accuracy,
+            hdop: 1.0,
+            hAcc: pos.accuracy,
+            vAcc: pos.altitudeAccuracy > 0
+                ? pos.altitudeAccuracy
+                : pos.accuracy * 1.5,
           );
         });
       }
@@ -582,6 +586,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       default:
         return Colors.redAccent;
     }
+  }
+
+  String _fmtAcc(double acc) {
+    if (acc >= 90.0) return '--';
+    if (acc < 1.0) return '${acc.toStringAsFixed(3)}m';
+    return '${acc.toStringAsFixed(2)}m';
   }
 
   void _recordCurrentPoint() {
@@ -1274,38 +1284,63 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: qColor.withOpacity(0.18),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: qColor, width: 1.2),
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: qColor, width: 1.1),
               ),
               child: Text(
                 qText,
                 style: TextStyle(
-                    color: qColor, fontWeight: FontWeight.bold, fontSize: 12),
+                    color: qColor, fontWeight: FontWeight.bold, fontSize: 10.5),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 5),
             Text(
-              'Sats: ${_fix.sats}',
-              style: const TextStyle(fontSize: 12, color: Colors.white70),
+              'Sat:${_fix.sats}',
+              style: const TextStyle(fontSize: 10.5, color: Colors.white70),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black26,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  'H:${_fmtAcc(_fix.hAcc)} V:${_fmtAcc(_fix.vAcc)}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.cyanAccent,
+                  ),
+                ),
+              ),
             ),
           ],
         ),
         actions: [
           IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: _roverConnected ? 'Disconnect Rover' : 'Connect Rover',
             icon: Icon(
               _connMode == 'USB' ? Icons.usb : Icons.bluetooth,
+              size: 18,
               color: _roverConnected ? Colors.greenAccent : Colors.redAccent,
             ),
             onPressed: _toggleRoverConnection,
           ),
           IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             tooltip: _ntripConnected ? 'Disconnect CORS' : 'Connect CORS',
             icon: Icon(
               _ntripConnected ? Icons.cloud_done : Icons.cloud_off,
+              size: 18,
               color: _ntripConnected ? Colors.greenAccent : Colors.orangeAccent,
             ),
             onPressed: _toggleNtrip,
