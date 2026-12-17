@@ -36,10 +36,30 @@ jobs:
       - name: Restore and check release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::KEYSTORE_BASE64 secret khali hai"; exit 1; fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/mfplus-release.jks
-          keytool -list -keystore android/app/mfplus-release.jks -storepass mfplus_survey_2026 -alias mfplus
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::KEYSTORE_BASE64 secret is empty"; exit 1; fi
+          KS=android/app/mfplus-release.jks
+          echo "$KEYSTORE_BASE64" | base64 --decode -i > $KS
+          PASSES=("$KEYSTORE_PASSWORD" mfplus123 mfplus_survey_2026 android 123456)
+          STORE=""
+          for p in "${PASSES[@]}"; do
+            [ -z "$p" ] && continue
+            if keytool -list -v -keystore $KS -storepass "$p" > ks.txt 2>&1; then STORE="$p"; break; fi
+          done
+          if [ -z "$STORE" ]; then tail -3 ks.txt; echo "::error::No known password opens this keystore"; exit 1; fi
+          ALIASES=$(sed -n 's/^Alias name: //p' ks.txt)
+          ALIAS=""; KEY=""
+          for a in mfplus $ALIASES; do
+            for p in "$STORE" "${PASSES[@]}"; do
+              [ -z "$p" ] && continue
+              if keytool -certreq -keystore $KS -storepass "$STORE" -alias "$a" -keypass "$p" > /dev/null 2>&1; then ALIAS="$a"; KEY="$p"; break 2; fi
+            done
+          done
+          rm -f ks.txt
+          if [ -z "$ALIAS" ]; then echo "::error::No usable private key / key password"; exit 1; fi
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=mfplus-release.jks\n' "$STORE" "$KEY" "$ALIAS" > android/key.properties
+          echo "Keystore OK, alias: $ALIAS"
 
       - name: Patch permissions, version, signing and old plugins
         run: |
@@ -73,17 +93,23 @@ jobs:
                              f"signingConfig = {rel}", s)
               assert a and b and c, f"Patch fail: {gf} code={a} name={b} signing={c}"
               head = 'create("release")' if kts else "release"
-              block = f'''signingConfigs {{
+              load = ('val kp = Properties().apply { rootProject.file("key.properties").inputStream().use { load(it) } }' if kts
+                      else 'def kp = new Properties()\n  rootProject.file("key.properties").withInputStream { kp.load(it) }')
+              get = (lambda k: f'kp.getProperty("{k}")')
+              block = f'''{load}
+              signingConfigs {{
                   {head} {{
-                      storeFile = file("mfplus-release.jks")
-                      storePassword = "mfplus_survey_2026"
-                      keyAlias = "mfplus"
-                      keyPassword = "mfplus_survey_2026"
+                      storeFile = file({get("storeFile")})
+                      storePassword = {get("storePassword")}
+                      keyAlias = {get("keyAlias")}
+                      keyPassword = {get("keyPassword")}
                   }}
               }}
 
               buildTypes {{'''
-              write(gf, s.replace("buildTypes {", block, 1))
+              s = s.replace("buildTypes {", block, 1)
+              if kts: s = "import java.util.Properties\n" + s
+              write(gf, s)
 
           cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")
           for pg in glob.glob(os.path.join(cache, "*/android/build.gradle")):
