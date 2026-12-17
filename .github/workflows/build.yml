@@ -165,6 +165,37 @@ jobs:
           print("Launcher icons generated in", RES)
           EOF
 
+      - name: Install Background GNSS/CORS Foreground Service (native Kotlin)
+        run: |
+          python3 - << 'EOF'
+          import glob, os, re
+
+          def read(p):
+              with open(p, encoding="utf-8") as f: return f.read()
+          def write(p, s):
+              with open(p, "w", encoding="utf-8") as f: f.write(s)
+
+          acts = glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True)
+          assert len(acts) == 1, f"MainActivity.kt not found or not unique: {acts}"
+          kdir = os.path.dirname(acts[0])
+          pkg = re.search(r"^package\s+([\w.]+)", read(acts[0]), re.M).group(1)
+
+          for name in ("MainActivity.kt", "SurveyForegroundService.kt"):
+              src = read(os.path.join("android_patch", name))
+              assert "__PACKAGE__" in src, name
+              write(os.path.join(kdir, name), src.replace("__PACKAGE__", pkg))
+
+          mp = "android/app/src/main/AndroidManifest.xml"
+          m = read(mp)
+          assert "SurveyForegroundService" not in m
+          assert "</application>" in m
+          service = ('<service android:name="' + pkg + '.SurveyForegroundService" '
+                     'android:exported="false" android:stopWithTask="false" '
+                     'android:foregroundServiceType="location|connectedDevice"/>\n    ')
+          write(mp, m.replace("</application>", service + "</application>", 1))
+          print("Foreground service installed, package =", pkg)
+          EOF
+
       - name: Patch permissions, version, signing and old plugins
         run: |
           python3 - << 'EOF'
@@ -178,7 +209,10 @@ jobs:
           path = "android/app/src/main/AndroidManifest.xml"
           m = read(path)
           names = ["INTERNET", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION",
-                   "BLUETOOTH", "BLUETOOTH_ADMIN", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN"]
+                   "BLUETOOTH", "BLUETOOTH_ADMIN", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN",
+                   "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_LOCATION",
+                   "FOREGROUND_SERVICE_CONNECTED_DEVICE", "WAKE_LOCK",
+                   "POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"]
           perms = "".join(f'<uses-permission android:name="android.permission.{n}"/>\n    ' for n in names)
           perms += '<uses-feature android:name="android.hardware.usb.host" android:required="false"/>\n    '
           m = m.replace("<application", perms + "<application", 1)
