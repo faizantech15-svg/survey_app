@@ -7,7 +7,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_classic/flutter_blue_classic.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
@@ -173,18 +172,16 @@ class SurveyHomePage extends StatefulWidget {
 
 class _SurveyHomePageState extends State<SurveyHomePage> {
   final NmeaParser _nmea = NmeaParser();
-  final FlutterTts _tts = FlutterTts();
   final FlutterBlueClassic _bluetooth = FlutterBlueClassic();
 
-  int _tabIndex = 2; // Default open Survey (Map) tab
+  int _tabIndex = 2;
   bool _gridLayout = true;
   bool _speechEnabled = true;
   bool _trackRecord = false;
   String _companyName = 'M.F PLUS';
   String _projectName = 'Bihar_Survey_Project';
 
-  // Connection states
-  String _connMode = 'USB'; // USB or BT
+  String _connMode = 'USB';
   int _baudRate = 460800;
   UsbPort? _usbPort;
   StreamSubscription<Uint8List>? _usbSub;
@@ -199,7 +196,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   Timer? _watchdogTimer;
   StreamSubscription<Position>? _phoneGpsSub;
 
-  // NTRIP / CORS states
   Socket? _ntripSocket;
   bool _ntripConnected = false;
   String _ntripStatus = 'Disconnected';
@@ -209,14 +205,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
 
-  // GNSS Fix & Saved Points
   GnssFix _fix = GnssFix();
   final List<LatLng> _savedPoints = [];
   final List<String> _savedNames = [];
   final List<double> _savedAlts = [];
   final List<String> _savedQualities = [];
 
-  // Map navigation triggers
   String _mapTool = 'rubber';
   int? _stakeIndex;
   LatLng? _cogoStakeTarget;
@@ -227,20 +221,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   @override
   void initState() {
     super.initState();
-    _initTts();
     _loadAllPrefs();
     _startInternalGpsFallback();
     _startWatchdog();
   }
 
-  Future<void> _initTts() async {
-    await _tts.setLanguage('hi-IN');
-    await _tts.setSpeechRate(0.5);
-  }
-
   void _speak(String text) {
     if (_speechEnabled) {
-      _tts.speak(text);
+      SystemSound.play(SystemSoundType.click);
     }
   }
 
@@ -319,7 +307,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final diff = DateTime.now().difference(_lastRoverPacketTime!).inSeconds;
         if (diff >= 3 && !_usingInternalGps) {
           setState(() => _usingInternalGps = true);
-          _speak('Rover signal lost, switched to phone GPS');
+          _speak('Rover signal lost');
         }
       }
     });
@@ -606,7 +594,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _savedQualities.add(_qualityText(_fix.fixQuality));
     });
     _savePointsToPrefs();
-    _speak('Point $name Saved');
+    _speak('Point Saved');
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         duration: const Duration(seconds: 1),
@@ -647,7 +635,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Future<void> _exportCsv() async {
     if (_savedPoints.isEmpty) return;
-    final sb = StringBuffer('Name,Latitude,Longitude,Northing_45N,Easting_45N,Elevation,Status\n');
+    final sb = StringBuffer(
+        'Name,Latitude,Longitude,Northing_45N,Easting_45N,Elevation,Status\n');
     for (int i = 0; i < _savedPoints.length; i++) {
       final p = _savedPoints[i];
       final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
@@ -671,8 +660,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     for (int i = 0; i < _savedPoints.length; i++) {
       final p = _savedPoints[i];
       final utm = SurveyUnits.latLonToUtm45N(p.latitude, p.longitude);
-      sb.writeln('0\nPOINT\n8\nSURVEY_POINTS\n10\n${utm[1].toStringAsFixed(4)}\n20\n${utm[0].toStringAsFixed(4)}\n30\n${_savedAlts[i].toStringAsFixed(3)}');
-      sb.writeln('0\nTEXT\n8\nPOINT_LABELS\n10\n${(utm[1] + 0.3).toStringAsFixed(4)}\n20\n${(utm[0] + 0.3).toStringAsFixed(4)}\n40\n0.5\n1\n${_savedNames[i]}');
+      sb.writeln(
+          '0\nPOINT\n8\nSURVEY_POINTS\n10\n${utm[1].toStringAsFixed(4)}\n20\n${utm[0].toStringAsFixed(4)}\n30\n${_savedAlts[i].toStringAsFixed(3)}');
+      sb.writeln(
+          '0\nTEXT\n8\nPOINT_LABELS\n10\n${(utm[1] + 0.3).toStringAsFixed(4)}\n20\n${(utm[0] + 0.3).toStringAsFixed(4)}\n40\n0.5\n1\n${_savedNames[i]}');
     }
     sb.writeln('0\nENDSEC\n0\nEOF');
     final dir = await getExternalStorageDirectory() ??
@@ -812,7 +803,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       const InputDecoration(labelText: 'Side Length (Feet)'),
                 ),
                 SwitchListTile(
-                  title: Text(turnRight ? 'Turn Right (+90°)' : 'Turn Left (-90°)'),
+                  title:
+                      Text(turnRight ? 'Turn Right (+90°)' : 'Turn Left (-90°)'),
                   value: turnRight,
                   onChanged: (v) => setDlg(() => turnRight = v),
                 ),
@@ -852,7 +844,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   _tabIndex = 2;
                 });
                 Navigator.pop(ctx);
-                _speak('COGO point ready for stakeout');
+                _speak('COGO point ready');
               },
               child: const Text('Stakeout on Map'),
             ),
@@ -935,9 +927,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ),
         );
       }),
-      _buildMenuTile(
-          Icons.folder_special, Colors.amberAccent, 'Project Manager', _projectName,
-          () {
+      _buildMenuTile(Icons.folder_special, Colors.amberAccent,
+          'Project Manager', _projectName, () {
         final ctrl = TextEditingController(text: _projectName);
         showDialog(
           context: context,
@@ -972,8 +963,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           'WGS84 / UTM Zone 45N', () {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-              content:
-                  Text('Bihar Survey: WGS84 / UTM Zone 45N (EPSG:32645) Active')),
+              content: Text(
+                  'Bihar Survey: WGS84 / UTM Zone 45N (EPSG:32645) Active')),
         );
       }),
     ];
@@ -1051,7 +1042,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         : '$_btDeviceName ($_btDeviceAddress)'),
                     trailing: ElevatedButton(
                       onPressed: () async {
-                        final bonded = await _bluetooth.bondedDevices;
+                        final bonded = await _bluetooth.bondedDevices ?? [];
                         if (!mounted) return;
                         showModalBottomSheet(
                           context: context,
@@ -1081,8 +1072,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor:
-                          _roverConnected ? Colors.red.shade700 : Colors.green.shade700,
+                      backgroundColor: _roverConnected
+                          ? Colors.red.shade700
+                          : Colors.green.shade700,
                     ),
                     onPressed: _toggleRoverConnection,
                     icon: Icon(_roverConnected ? Icons.link_off : Icons.link),
@@ -1119,7 +1111,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ),
                 TextField(
                     controller: _hostCtrl,
-                    decoration: const InputDecoration(labelText: 'CORS IP / Host')),
+                    decoration:
+                        const InputDecoration(labelText: 'CORS IP / Host')),
                 TextField(
                     controller: _portCtrl,
                     keyboardType: TextInputType.number,
@@ -1351,7 +1344,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         unselectedItemColor: Colors.white60,
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.folder), label: 'Project'),
-          BottomNavigationBarItem(icon: Icon(Icons.settings_input_antenna), label: 'Device'),
+          BottomNavigationBarItem(
+              icon: Icon(Icons.settings_input_antenna), label: 'Device'),
           BottomNavigationBarItem(icon: Icon(Icons.map), label: 'Survey'),
           BottomNavigationBarItem(icon: Icon(Icons.handyman), label: 'Tools'),
         ],
