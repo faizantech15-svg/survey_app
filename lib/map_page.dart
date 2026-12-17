@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:pdfx/pdfx.dart';
+import 'package:printing/printing.dart' show Printing, PdfRaster;
 import 'package:sqflite/sqflite.dart';
 import 'package:xml/xml.dart';
 
@@ -689,36 +689,64 @@ class _ImportSheet extends StatelessWidget {
   }
 
   Future<MapLayer?> _loadPdf(BuildContext ctx, String path, String name) async {
-    final doc = await PdfDocument.openFile(path);
-    try {
-      var pageNo = 1;
-      if (doc.pagesCount > 1) {
-        final p = await _askPage(ctx, doc.pagesCount);
-        if (p == null) return null;
-        pageNo = p;
+    final Uint8List pdfBytes = await File(path).readAsBytes();
+
+    // Pass 1: fast low-DPI scan -> page count and size of every page (PDF points).
+    const scanDpi = 18.0;
+    final pageSizes = await _busy(ctx, () async {
+      final list = <ui.Size>[];
+      await for (final r in Printing.raster(pdfBytes, dpi: scanDpi)) {
+        list.add(ui.Size(r.width * 72.0 / scanDpi, r.height * 72.0 / scanDpi));
       }
-      if (!ctx.mounted) return null;
-      final bytes = await _busy(ctx, () async {
-        final page = await doc.getPage(pageNo);
-        try {
-          final k = 4096 / math.max(page.width, page.height);
-          final img = await page.render(
-            width: page.width * k,
-            height: page.height * k,
-            format: PdfPageImageFormat.png,
-            backgroundColor: '#FFFFFF',
-          );
-          if (img == null) throw 'Unable to render PDF page.';
-          return img.bytes;
-        } finally {
-          await page.close();
-        }
-      });
-      return MapLayer(id: lm.nextId(), name: name, kind: LayerKind.image)
-        ..image = MemoryImage(bytes);
-    } finally {
-      await doc.close();
+      return list;
+    });
+    if (pageSizes.isEmpty) throw 'Unable to read PDF.';
+    if (!ctx.mounted) return null;
+
+    var pageNo = 1;
+    if (pageSizes.length > 1) {
+      final p = await _askPage(ctx, pageSizes.length);
+      if (p == null) return null;
+      pageNo = p;
     }
+    if (!ctx.mounted) return null;
+
+    final size = pageSizes[pageNo - 1];
+    final longSide = math.max(size.width, size.height);
+    if (longSide <= 0) throw 'Unable to render PDF page.';
+    final dpi = 72.0 * (4096 / longSide);
+
+    // Pass 2: render the chosen page (long side = 4096 px) on a white background.
+    final bytes = await _busy(ctx, () async {
+      PdfRaster? raster;
+      await for (final r in Printing.raster(
+        pdfBytes,
+        pages: [pageNo - 1],
+        dpi: dpi,
+      )) {
+        raster = r;
+        break;
+      }
+      if (raster == null) throw 'Unable to render PDF page.';
+      final src = await raster.toImage();
+      final w = src.width;
+      final h = src.height;
+      final rec = ui.PictureRecorder();
+      final canvas = ui.Canvas(rec);
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+        ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+      );
+      canvas.drawImage(src, ui.Offset.zero, ui.Paint());
+      final flat = await rec.endRecording().toImage(w, h);
+      src.dispose();
+      final data = await flat.toByteData(format: ui.ImageByteFormat.png);
+      flat.dispose();
+      if (data == null) throw 'Unable to render PDF page.';
+      return data.buffer.asUint8List();
+    });
+    return MapLayer(id: lm.nextId(), name: name, kind: LayerKind.image)
+      ..image = MemoryImage(bytes);
   }
 
   Widget _option(
