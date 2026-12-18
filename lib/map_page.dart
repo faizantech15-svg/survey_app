@@ -502,6 +502,9 @@ class _ImportSheet extends StatelessWidget {
   final BuildContext host;
   final VoidCallback? onLoaded;
 
+  static const _maxPdfBytes = 100 * 1024 * 1024;
+  static const _maxImageDimension = 4096;
+
   static const _types = <String, List<String>>{
     'dxf': ['dxf'],
     'raster': ['pdf', 'jpg', 'jpeg', 'png'],
@@ -608,42 +611,80 @@ class _ImportSheet extends StatelessWidget {
     String path,
     String name,
   ) async {
-    final bytes = await File(path).readAsBytes();
+    final file = File(path);
+    final length = await file.length();
+    if (length == 0) throw 'PDF file is empty.';
+    if (length > _maxPdfBytes) {
+      throw 'PDF is larger than 100 MB. Choose a smaller file.';
+    }
+    final bytes = await file.readAsBytes();
     if (!ctx.mounted) return null;
-    final rasters = await _busy<List<PdfRaster>>(
+    final pageCount = await _busy<int>(
       ctx,
-      () => Printing.raster(bytes, dpi: 150).toList(),
+      () async {
+        var count = 0;
+        await for (final _ in Printing.raster(bytes, dpi: 24)) {
+          count++;
+        }
+        return count;
+      },
     );
     if (!ctx.mounted) return null;
-    if (rasters.isEmpty) throw 'PDF has no pages.';
+    if (pageCount == 0) throw 'PDF has no pages.';
     var page = 1;
-    if (rasters.length > 1) {
-      final picked = await _askPage(ctx, rasters.length);
+    if (pageCount > 1) {
+      final picked = await _askPage(ctx, pageCount);
       if (picked == null || !ctx.mounted) return null;
       page = picked;
     }
+    final raster = await _busy<PdfRaster>(
+      ctx,
+      () => Printing.raster(bytes, pages: [page - 1], dpi: 150).first,
+    );
+    if (!ctx.mounted) return null;
     final png = await _busy<Uint8List>(
       ctx,
-      () => rasters[page - 1].toPng(),
+      raster.toPng,
     );
     return MapLayer(
       id: lm.nextId(),
-      name: rasters.length > 1 ? '$name (p.$page)' : name,
+      name: pageCount > 1 ? '$name (p.$page)' : name,
       kind: LayerKind.image,
-    )..image = ResizeImage.resizeIfNeeded(4096, null, MemoryImage(png));
+    )..image = ResizeImage.resizeIfNeeded(
+      _maxImageDimension,
+      _maxImageDimension,
+      MemoryImage(png),
+    );
   }
 
   Future<void> _import(BuildContext ctx, String type) async {
     final messenger = ScaffoldMessenger.of(host);
     final exts = _types[type]!;
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: exts,
-    );
-    final path = res?.files.single.path;
-    if (path == null || !ctx.mounted) return;
-    final ext = path.split('.').last.toLowerCase();
-    final name = path.split(RegExp(r'[\\/]')).last;
+    FilePickerResult? res;
+    try {
+      res = await FilePicker.platform.pickFiles(
+        type: type == 'dxf' ? FileType.any : FileType.custom,
+        allowedExtensions: type == 'dxf' ? null : exts,
+      );
+    } catch (e) {
+      if (ctx.mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('File selection failed: ${_errText(e)}')),
+        );
+      }
+      return;
+    }
+    if (res == null || res.files.isEmpty || !ctx.mounted) return;
+    final selectedFile = res.files.single;
+    final path = selectedFile.path;
+    if (path == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Selected file has no readable path.')),
+      );
+      return;
+    }
+    final name = selectedFile.name;
+    final ext = name.split('.').last.toLowerCase();
     if (!exts.contains(ext)) {
       messenger.showSnackBar(
         SnackBar(content: Text('Unsupported file type: .$ext')),
@@ -746,8 +787,8 @@ class _ImportSheet extends StatelessWidget {
         } else {
           layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.image)
             ..image = ResizeImage.resizeIfNeeded(
-              4096,
-              null,
+              _maxImageDimension,
+              _maxImageDimension,
               FileImage(File(path)),
             );
         }
