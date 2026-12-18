@@ -1860,26 +1860,28 @@ class MapPageState extends State<MapPage> {
                                         ),
                                     ],
                                   ),
-                                  if (l.kind == LayerKind.image &&
-                                      !widget.projectLocked)
-                                    Align(
-                                      alignment: Alignment.centerRight,
-                                      child: TextButton.icon(
-                                        onPressed: () {
-                                          Navigator.pop(ctx);
-                                          widget.layers.beginGeoref(l);
-                                          _showMsg(
-                                            'Tap Top-Left and Bottom-Right on map to place ${l.name}',
-                                          );
-                                        },
-                                        icon: const Icon(
-                                          Icons.gps_fixed,
-                                          size: 16,
-                                        ),
-                                        label: const Text('2-Point Georeference'),
+                                ),
+                                if (l.kind == LayerKind.image &&
+                                    !widget.projectLocked)
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: TextButton.icon(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        widget.layers.beginGeoref(l);
+                                        _showMsg(
+                                          'Tap Top-Left and Bottom-Right on map to place ${l.name}',
+                                        );
+                                      },
+                                      icon: const Icon(
+                                        Icons.gps_fixed,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        '2-Point Georeference',
                                       ),
                                     ),
-                                ),
+                                  ),
                                 if (l.kind == LayerKind.image ||
                                     l.kind == LayerKind.tiles)
                                   Padding(
