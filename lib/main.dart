@@ -1749,7 +1749,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ),
       ),
     );
-    );
+   
   }
 
   String _nextName(String prefix) {
@@ -2173,7 +2173,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ),
         ),
         ),
-      ),
+      
     );
     }
 
@@ -5552,9 +5552,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     items: [
                       ...availableLayers.map(
                         (layer) => DropdownMenuItem(
-                          value: layer.name,
+                          value: layer,
                           child: Text(
-                            layer.name,
+                            layer,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
