@@ -476,6 +476,8 @@ String _errText(Object e) {
   return s.startsWith('Exception: ') ? s.substring(11) : s;
 }
 
+class _ImportStepFailure implements Exception {}
+
 // ---------------------------------------------------------------------------
 // Import sheet
 // ---------------------------------------------------------------------------
@@ -502,8 +504,9 @@ class _ImportSheet extends StatelessWidget {
   final BuildContext host;
   final VoidCallback? onLoaded;
 
-  static const _maxPdfBytes = 100 * 1024 * 1024;
+  static const _maxPdfBytes = 25 * 1024 * 1024;
   static const _maxImageDimension = 4096;
+  static const _pdfRenderDpi = 96.0;
 
   static const _types = <String, List<String>>{
     'dxf': ['dxf'],
@@ -525,6 +528,28 @@ class _ImportSheet extends StatelessWidget {
       return await job();
     } finally {
       if (ctx.mounted) Navigator.of(ctx).pop();
+    }
+  }
+
+  Future<T> _guardStep<T>(
+    BuildContext ctx,
+    ScaffoldMessengerState messenger,
+    String step,
+    Future<T> Function() action,
+  ) async {
+    try {
+      return await action();
+    } catch (error, stackTrace) {
+      debugPrint('Map import [$step] failed: $error\n$stackTrace');
+      if (ctx.mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('$step failed: ${_errText(error)}'),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+      throw _ImportStepFailure();
     }
   }
 
@@ -610,24 +635,40 @@ class _ImportSheet extends StatelessWidget {
     BuildContext ctx,
     String path,
     String name,
+    ScaffoldMessengerState messenger,
   ) async {
     final file = File(path);
-    final length = await file.length();
+    final length = await _guardStep(
+      ctx,
+      messenger,
+      'PDF file access',
+      file.length,
+    );
     if (length == 0) throw 'PDF file is empty.';
     if (length > _maxPdfBytes) {
-      throw 'PDF is larger than 100 MB. Choose a smaller file.';
+      throw 'PDF is larger than 25 MB. Choose a smaller file.';
     }
-    final bytes = await file.readAsBytes();
-    if (!ctx.mounted) return null;
-    final pageCount = await _busy<int>(
+    final bytes = await _guardStep(
       ctx,
-      () async {
-        var count = 0;
-        await for (final _ in Printing.raster(bytes, dpi: 24)) {
-          count++;
-        }
-        return count;
-      },
+      messenger,
+      'PDF file read',
+      file.readAsBytes,
+    );
+    if (!ctx.mounted) return null;
+    final pageCount = await _guardStep(
+      ctx,
+      messenger,
+      'PDF page scan',
+      () => _busy<int>(
+        ctx,
+        () async {
+          var count = 0;
+          await for (final _ in Printing.raster(bytes, dpi: 24)) {
+            count++;
+          }
+          return count;
+        },
+      ),
     );
     if (!ctx.mounted) return null;
     if (pageCount == 0) throw 'PDF has no pages.';
@@ -637,14 +678,25 @@ class _ImportSheet extends StatelessWidget {
       if (picked == null || !ctx.mounted) return null;
       page = picked;
     }
-    final raster = await _busy<PdfRaster>(
+    final raster = await _guardStep(
       ctx,
-      () => Printing.raster(bytes, pages: [page - 1], dpi: 150).first,
+      messenger,
+      'PDF page render',
+      () => _busy<PdfRaster>(
+        ctx,
+        () => Printing.raster(
+          bytes,
+          pages: [page - 1],
+          dpi: _pdfRenderDpi,
+        ).first,
+      ),
     );
     if (!ctx.mounted) return null;
-    final png = await _busy<Uint8List>(
+    final png = await _guardStep(
       ctx,
-      raster.toPng,
+      messenger,
+      'PDF image conversion',
+      () => _busy<Uint8List>(ctx, raster.toPng),
     );
     return MapLayer(
       id: lm.nextId(),
@@ -663,13 +715,20 @@ class _ImportSheet extends StatelessWidget {
     FilePickerResult? res;
     try {
       res = await FilePicker.platform.pickFiles(
-        type: type == 'dxf' ? FileType.any : FileType.custom,
-        allowedExtensions: type == 'dxf' ? null : exts,
+        type: type == 'dxf' || type == 'raster'
+            ? FileType.any
+            : FileType.custom,
+        allowedExtensions: type == 'dxf' || type == 'raster' ? null : exts,
+        withData: false,
       );
     } catch (e) {
+      debugPrint('Map import [file picker] failed: $e');
       if (ctx.mounted) {
         messenger.showSnackBar(
-          SnackBar(content: Text('File selection failed: ${_errText(e)}')),
+          SnackBar(
+            content: Text('File picker failed: ${_errText(e)}'),
+            duration: const Duration(seconds: 6),
+          ),
         );
       }
       return;
@@ -782,7 +841,7 @@ class _ImportSheet extends StatelessWidget {
         });
       } else {
         if (ext == 'pdf') {
-          layer = await _loadPdf(ctx, path, name);
+          layer = await _loadPdf(ctx, path, name, messenger);
           if (layer == null) return;
         } else {
           layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.image)
@@ -795,6 +854,8 @@ class _ImportSheet extends StatelessWidget {
         georef = true;
       }
     } catch (e) {
+      if (e is _ImportStepFailure) return;
+      debugPrint('Map import failed: $e');
       if (ctx.mounted) {
         messenger.showSnackBar(
           SnackBar(content: Text('Import failed: ${_errText(e)}')),
