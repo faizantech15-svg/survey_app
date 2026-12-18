@@ -1,14 +1,20 @@
 package __PACKAGE__
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.GnssStatus
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import java.io.ByteArrayOutputStream
@@ -23,12 +29,15 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         const val CHANNEL = "mfplus/background_service"
         const val CAMERA_CHANNEL = "mfplus/camera"
         const val COMPASS_CHANNEL = "mfplus/compass"
+        const val GNSS_STATUS_CHANNEL = "mfplus/gnss_status"
         private const val CAMERA_REQUEST_CODE = 4102
     }
 
     private var pendingCameraResult: MethodChannel.Result? = null
     private var compassEvents: EventChannel.EventSink? = null
     private var sensorManager: SensorManager? = null
+    private var locationManager: LocationManager? = null
+    private var gnssStatusCallback: GnssStatus.Callback? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -183,6 +192,76 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     compassEvents = null
                 }
             })
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, GNSS_STATUS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                        events?.error(
+                            "GNSS_STATUS_UNAVAILABLE",
+                            "Android satellite status requires Android 7.0 or later",
+                            null
+                        )
+                        return
+                    }
+                    if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        events?.error(
+                            "LOCATION_PERMISSION_REQUIRED",
+                            "Precise location permission is required for GNSS satellite status",
+                            null
+                        )
+                        return
+                    }
+                    try {
+                        locationManager =
+                            getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                        val callback = object : GnssStatus.Callback() {
+                            override fun onSatelliteStatusChanged(status: GnssStatus) {
+                                val satellites = (0 until status.satelliteCount).map { index ->
+                                    mapOf(
+                                        "svid" to status.getSvid(index),
+                                        "constellation" to status.getConstellationType(index),
+                                        "cn0DbHz" to status.getCn0DbHz(index).toDouble(),
+                                        "elevationDegrees" to
+                                            status.getElevationDegrees(index).toDouble(),
+                                        "azimuthDegrees" to
+                                            status.getAzimuthDegrees(index).toDouble(),
+                                        "usedInFix" to status.usedInFix(index)
+                                    )
+                                }
+                                events?.success(satellites)
+                            }
+                        }
+                        gnssStatusCallback = callback
+                        val registered = locationManager?.registerGnssStatusCallback(
+                            callback,
+                            Handler(Looper.getMainLooper())
+                        ) == true
+                        if (!registered) {
+                            gnssStatusCallback = null
+                            events?.error(
+                                "GNSS_STATUS_REGISTRATION_FAILED",
+                                "Android did not register the GNSS status callback",
+                                null
+                            )
+                        }
+                    } catch (e: Exception) {
+                        gnssStatusCallback = null
+                        locationManager = null
+                        events?.error("GNSS_STATUS_FAILED", e.message, null)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        gnssStatusCallback?.let { locationManager?.unregisterGnssStatusCallback(it) }
+                    }
+                    gnssStatusCallback = null
+                    locationManager = null
+                }
+            })
     }
 
     @Suppress("DEPRECATION")
@@ -225,6 +304,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
         compassEvents = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            gnssStatusCallback?.let { locationManager?.unregisterGnssStatusCallback(it) }
+        }
+        gnssStatusCallback = null
+        locationManager = null
         pendingCameraResult?.error("CAMERA_CANCELLED", "Activity was destroyed", null)
         pendingCameraResult = null
         super.onDestroy()
