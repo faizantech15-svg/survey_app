@@ -2115,6 +2115,7 @@ class MapPage extends StatefulWidget {
     required this.customStakeoutTarget,
     required this.customStakeoutLabel,
     required this.onRecordPoint,
+    required this.onOpenBhuMeter,
     required this.onOpenPointsTab,
     required this.onAddManualPoint,
     required this.onMovePoint,
@@ -2136,6 +2137,7 @@ class MapPage extends StatefulWidget {
   final LatLng? customStakeoutTarget;
   final String? customStakeoutLabel;
   final VoidCallback onRecordPoint;
+  final VoidCallback onOpenBhuMeter;
   final VoidCallback onOpenPointsTab;
   final void Function(String name, double lat, double lon) onAddManualPoint;
   final void Function(int idx, double lat, double lon) onMovePoint;
@@ -4248,6 +4250,12 @@ class MapPageState extends State<MapPage> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_menuExpanded) ...[
+          _speedDialAction(
+            Icons.square_foot,
+            'Open Bhu Meter',
+            widget.onOpenBhuMeter,
+            color: Colors.cyanAccent,
+          ),
           _speedDialAction(
             Icons.ads_click,
             'Snap ${_snapEnabled ? 'On' : 'Off'}',

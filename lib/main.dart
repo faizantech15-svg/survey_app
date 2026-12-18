@@ -21,6 +21,7 @@ import 'package:usb_serial/usb_serial.dart';
 import 'bhu_meter.dart';
 import 'map_page.dart';
 import 'nmea.dart';
+import 'ntrip.dart';
 import 'units.dart';
 
 void main() {
@@ -277,6 +278,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _ntripHeaderDone = false;
   bool _ntripWanted = false;
   Timer? _ntripRetry;
+  final RtcmBaseStationParser _rtcmBaseStationParser =
+      RtcmBaseStationParser();
+  ({double latitude, double longitude})? _corsBasePosition;
 
   // Background service (Foreground Service + WakeLock, native Kotlin)
   static const MethodChannel _bgChannel = MethodChannel(
@@ -547,6 +551,36 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     return receiverAge + DateTime.now().difference(lastGga).inMilliseconds / 1000;
   }
 
+  double? get _corsBaseDistanceKm {
+    final base = _corsBasePosition;
+    final latitude = _fix.lat;
+    final longitude = _fix.lon;
+    if (!_ntripConnected ||
+        base == null ||
+        latitude == null ||
+        longitude == null ||
+        !latitude.isFinite ||
+        !longitude.isFinite ||
+        latitude.abs() > 90 ||
+        longitude.abs() > 180) {
+      return null;
+    }
+    return SurveyUnits.haversineMeters(
+          base.latitude,
+          base.longitude,
+          latitude,
+          longitude,
+        ) /
+        1000;
+  }
+
+  String get _corsDistanceLabel {
+    final distanceKm = _corsBaseDistanceKm;
+    return distanceKm == null
+        ? 'CORS'
+        : 'CORS (${distanceKm.toStringAsFixed(1)} km)';
+  }
+
   bool get _isRtkFixed =>
       _gnssQualityEngine.status == GnssQualityStatus.fixed;
 
@@ -593,6 +627,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _updateFix(GnssFix next, {bool newGgaEpoch = false}) {
     setState(() => _fix = next);
+    _skyplotDialogSetState?.call(() {});
     _refreshGnssQuality(newGgaEpoch: newGgaEpoch);
     _handleFixQualityTransition();
   }
@@ -1367,6 +1402,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     setState(() => _ntripStatus = 'Connecting...');
     _ntripHeader.clear();
     _ntripHeaderDone = false;
+    _rtcmBaseStationParser.clear();
+    _corsBasePosition = null;
     _lastGgaSent = DateTime.fromMillisecondsSinceEpoch(0);
     try {
       final socket = await Socket.connect(
@@ -1443,6 +1480,23 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     if (payload.isNotEmpty) {
       _lastCorrectionPacketTime = DateTime.now();
+      final basePosition = _rtcmBaseStationParser.addBytes(payload);
+      if (basePosition != null) {
+        final previous = _corsBasePosition;
+        final moved = previous == null ||
+            SurveyUnits.haversineMeters(
+                  previous.latitude,
+                  previous.longitude,
+                  basePosition.latitude,
+                  basePosition.longitude,
+                ) >
+                0.01;
+        _corsBasePosition = basePosition;
+        if (moved && mounted) {
+          setState(() {});
+          _skyplotDialogSetState?.call(() {});
+        }
+      }
       _writeToRover(payload);
       _refreshGnssQuality();
     }
@@ -1487,6 +1541,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final wasWanted = _ntripWanted;
     _ntripWanted = false;
     _lastCorrectionPacketTime = null;
+    _corsBasePosition = null;
+    _rtcmBaseStationParser.clear();
     _ntripRetry?.cancel();
     _ntripSocket?.destroy();
     _ntripSocket = null;
@@ -5578,6 +5634,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   'Age of Differential',
                   age == null ? '—' : '${age.toStringAsFixed(1)} s',
                 ),
+                _statusLine(
+                  'Base Distance',
+                  _corsBaseDistanceKm == null
+                      ? '—'
+                      : '${_corsBaseDistanceKm!.toStringAsFixed(1)} km',
+                ),
                 const SizedBox(height: 8),
                 SizedBox(
                   width: 188,
@@ -7120,7 +7182,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         Icons.cloud,
                         corsColor,
                         _showCorsDialog,
-                        'CORS',
+                        _corsDistanceLabel,
                       ),
                       Expanded(
                         child: InkWell(
@@ -7189,6 +7251,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   customStakeoutTarget: _cogoStakeTarget,
                   customStakeoutLabel: _cogoStakeLabel,
                   onRecordPoint: _recordCurrentPoint,
+                  onOpenBhuMeter: () => setState(() => _bhuMeterActive = true),
                   onOpenPointsTab: _openPointsDatabase,
                   onAddManualPoint: _addManualPoint,
                   onMovePoint: _movePoint,
@@ -7202,18 +7265,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       bottomNavigationBar: SafeArea(
         child: Row(
           children: [
-            IconButton(
-              tooltip: _bhuMeterActive
-                  ? 'Switch to M.F PLUS Survey'
-                  : 'Open Bhu Meter',
-              onPressed: () => setState(
-                () => _bhuMeterActive = !_bhuMeterActive,
+            if (_bhuMeterActive)
+              IconButton(
+                tooltip: 'Switch to M.F PLUS Survey',
+                onPressed: () => setState(() => _bhuMeterActive = false),
+                icon: const Icon(Icons.swap_horiz, color: Colors.cyanAccent),
               ),
-              icon: Icon(
-                _bhuMeterActive ? Icons.swap_horiz : Icons.square_foot,
-                color: Colors.cyanAccent,
-              ),
-            ),
             if (!_bhuMeterActive && _tabIndex != 2)
               Expanded(
                 child: BottomNavigationBar(
