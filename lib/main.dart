@@ -220,6 +220,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   DateTime? _lastGgaPacketTime;
   DateTime? _lastGsaPacketTime;
   DateTime? _lastGstPacketTime;
+  DateTime? _lastCorrectionPacketTime;
+  final GnssQualityEngine _gnssQualityEngine = GnssQualityEngine();
   Timer? _watchdogTimer;
   StreamSubscription<Position>? _phoneGpsSub;
   final StreamController<List<String>> _nmeaLineStream =
@@ -492,27 +494,38 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   bool get _isRtkFixed =>
-      _roverConnected &&
-      !_usingInternalGps &&
-      _fix.fixQuality == 4 &&
-      _fix.sats >= 12 &&
-      _fix.pdop.isFinite &&
-      _fix.pdop <= 2.0 &&
-      _fix.hdop.isFinite &&
-      _fix.hdop <= 1.5 &&
-      _fix.hasMeasuredAccuracy &&
-      _isRecentReceiverValue(_lastGsaPacketTime) &&
-      _isRecentReceiverValue(_lastGstPacketTime) &&
-      _fix.hAcc.isFinite &&
-      _fix.hAcc <= 0.05 &&
-      _fix.vAcc.isFinite &&
-      _fix.vAcc <= 0.08 &&
-      (_currentDiffAgeSeconds?.isFinite ?? false) &&
-      _currentDiffAgeSeconds! <= 5.0;
+      _gnssQualityEngine.status == GnssQualityStatus.fixed;
 
-  bool _isRecentReceiverValue(DateTime? time) =>
-      time != null &&
-      DateTime.now().difference(time) <= const Duration(seconds: 5);
+  bool _isRecentReceiverValue(DateTime? time) {
+    if (time == null) return false;
+    final age = DateTime.now().difference(time);
+    return !age.isNegative && age <= const Duration(seconds: 5);
+  }
+
+  void _refreshGnssQuality({bool newGgaEpoch = false}) {
+    final now = DateTime.now();
+    final lastGga = _lastGgaPacketTime;
+    final ggaFresh = lastGga != null &&
+        !now.difference(lastGga).isNegative &&
+        now.difference(lastGga) <= const Duration(seconds: 2);
+    final lastCorrection = _lastCorrectionPacketTime;
+    final correctionsFresh = _ntripConnected &&
+        lastCorrection != null &&
+        !now.difference(lastCorrection).isNegative &&
+        now.difference(lastCorrection) <= const Duration(seconds: 5);
+    _gnssQualityEngine.evaluate(
+      fix: _fix,
+      now: now,
+      externalReceiverConnected: _roverConnected,
+      phoneGps: _usingInternalGps,
+      ggaFresh: ggaFresh,
+      gsaFresh: _isRecentReceiverValue(_lastGsaPacketTime),
+      gstFresh: _isRecentReceiverValue(_lastGstPacketTime),
+      corsFresh: correctionsFresh,
+      differentialAgeSeconds: _currentDiffAgeSeconds,
+      newGgaEpoch: newGgaEpoch,
+    );
+  }
 
   void _handleFixQualityTransition() {
     final isFixed = _isRtkFixed;
@@ -524,10 +537,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _lastRtkFixed = isFixed;
   }
 
-  void _updateFix(GnssFix next) {
-    final wasFixed = _isRtkFixed;
+  void _updateFix(GnssFix next, {bool newGgaEpoch = false}) {
     setState(() => _fix = next);
-    if (wasFixed != _isRtkFixed) setState(() {});
+    _refreshGnssQuality(newGgaEpoch: newGgaEpoch);
     _handleFixQualityTransition();
   }
 
@@ -590,6 +602,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         prefs.getInt('track_color') ?? Colors.greenAccent.value,
       );
       _layers.trackColor = _trackColor;
+      _trackName =
+          prefs.getString('track_name_$_projectName') ??
+          prefs.getString('track_name') ??
+          'Track 1';
+      _trackRemarks =
+          prefs.getString('track_remarks_$_projectName') ??
+          prefs.getString('track_remarks') ??
+          '';
+      _trackMinDistance = prefs.getDouble('track_min_distance') ?? 1.0;
+      _trackMinSeconds = prefs.getInt('track_min_seconds') ?? 1;
+      _trackMinAccuracy = prefs.getDouble('track_min_accuracy') ?? 10.0;
       _instrumentHeightCtrl.text =
           prefs.getString('instrument_height') ?? '0.000';
       _btDeviceName = prefs.getString('bt_name') ?? '';
@@ -644,7 +667,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           prefs.getString('pts_$_projectName') ??
           prefs.getString('saved_points_json');
       _loadPointListIntoState(ptsJson);
+      _loadTrackFromPrefs(prefs.getString('track_$_projectName'));
     });
+    await _restorePhotoLayers(_projectName);
+    await _restoreRecordedGeometryLayers(_projectName);
   }
 
   Future<void> _saveSettings() async {
@@ -656,6 +682,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     await prefs.setString('conn_mode', _connMode);
     await prefs.setInt('baud_rate', _baudRate);
     await prefs.setInt('track_color', _trackColor.value);
+    await prefs.setString('track_name', _trackName);
+    await prefs.setString('track_remarks', _trackRemarks);
+    await prefs.setString('track_name_$_projectName', _trackName);
+    await prefs.setString('track_remarks_$_projectName', _trackRemarks);
+    await prefs.setDouble('track_min_distance', _trackMinDistance);
+    await prefs.setInt('track_min_seconds', _trackMinSeconds);
+    await prefs.setDouble('track_min_accuracy', _trackMinAccuracy);
     await prefs.setString('instrument_height', _instrumentHeightCtrl.text);
     await prefs.setString('bt_name', _btDeviceName);
     await prefs.setString('bt_addr', _btDeviceAddress);
@@ -698,6 +731,39 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       };
     });
     await prefs.setString('pts_$_projectName', jsonEncode(data));
+    await prefs.setString(
+      'track_$_projectName',
+      jsonEncode(
+        _track
+            .map((point) => [point.latitude, point.longitude])
+            .toList(),
+      ),
+    );
+  }
+
+  void _loadTrackFromPrefs(String? trackJson) {
+    _track.clear();
+    if (trackJson == null || trackJson.isEmpty) return;
+    try {
+      final decoded = jsonDecode(trackJson);
+      if (decoded is! List) return;
+      for (final value in decoded) {
+        if (value is! List || value.length < 2) continue;
+        final latitude = (value[0] as num?)?.toDouble();
+        final longitude = (value[1] as num?)?.toDouble();
+        if (latitude == null ||
+            longitude == null ||
+            !latitude.isFinite ||
+            !longitude.isFinite ||
+            latitude.abs() > 90 ||
+            longitude.abs() > 180) {
+          continue;
+        }
+        _track.add(LatLng(latitude, longitude));
+      }
+    } on FormatException {
+      _track.clear();
+    }
   }
 
   // ---- GNSS / Watchdog / Serial -------------------------------------------
@@ -711,8 +777,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           _handleFixQualityTransition();
         }
       }
-      final currentlyFixed = _isRtkFixed;
-      if (currentlyFixed != _lastRtkFixed) {
+      final wasFixed = _isRtkFixed;
+      _refreshGnssQuality();
+      if (wasFixed != _isRtkFixed) {
         if (mounted) setState(() {});
         _handleFixQualityTransition();
       }
@@ -739,21 +806,21 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           if (!_roverConnected || _usingInternalGps) {
             if (!mounted) return;
             setState(() => _usingInternalGps = true);
-            _updateFix(
-              GnssFix(
-                  lat: pos.latitude,
-                  lon: pos.longitude,
-                  alt: pos.altitude,
-                  fixQuality: 1,
-                  sats: 12,
-                  hdop: 1.0,
-                  pdop: 1.0,
-                  hAcc: pos.accuracy,
-                  vAcc: pos.altitudeAccuracy > 0
-                      ? pos.altitudeAccuracy
-                      : pos.accuracy * 1.5,
-                ),
+            final fix = GnssFix(
+              lat: pos.latitude,
+              lon: pos.longitude,
+              alt: pos.altitude,
+              fixQuality: 1,
+              sats: 12,
+              hdop: 1.0,
+              pdop: 1.0,
+              hAcc: pos.accuracy,
+              vAcc: pos.altitudeAccuracy > 0
+                  ? pos.altitudeAccuracy
+                  : pos.accuracy * 1.5,
             );
+            _recordTrack(fix);
+            _updateFix(fix);
           }
         }, onError: (_) {});
   }
@@ -795,6 +862,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     _track.add(p);
     _lastTrackPointAt = now;
+    unawaited(_savePointsToPrefs());
   }
 
   void _forwardGga(String line) {
@@ -833,7 +901,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _lastGstPacketTime = updated.hasMeasuredAccuracy ? receivedAt : null;
       }
       _recordTrack(updated);
-      _updateFix(updated);
+      _updateFix(updated, newGgaEpoch: line.contains('GGA'));
       if (line.contains('GGA')) _forwardGga(line);
     }
   }
@@ -925,6 +993,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _lastGsaPacketTime = null;
         _lastGstPacketTime = null;
       });
+      _refreshGnssQuality();
+      _handleFixQualityTransition();
       unawaited(_syncBackgroundService());
       _speak('Rover connected.');
       _toast('Rover connected (USB)', seconds: 2);
@@ -978,6 +1048,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _lastGsaPacketTime = null;
         _lastGstPacketTime = null;
       });
+      _refreshGnssQuality();
+      _handleFixQualityTransition();
       unawaited(_syncBackgroundService());
       _speak('Rover connected.');
       _toast('Rover connected (Bluetooth)', seconds: 2);
@@ -1005,6 +1077,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _roverConnected = false;
       _usingInternalGps = true;
     });
+    _refreshGnssQuality();
     _handleFixQualityTransition();
     unawaited(_syncBackgroundService());
     if (wasConnected) {
@@ -1023,7 +1096,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         : _ntripWanted
         ? 'CORS: connecting...'
         : 'CORS: off';
-    return '$rover  |  $cors';
+    final track = _trackRecord ? 'Track: recording' : 'Track: off';
+    return '$rover  |  $cors  |  $track';
   }
 
   /// Call after any change of rover / NTRIP state. Runs one update at a time.
@@ -1044,7 +1118,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _applyBackgroundService() async {
-    final want = _roverConnected || _ntripWanted;
+    final want = _roverConnected || _ntripWanted || _trackRecord;
     if (!want) {
       if (_bgServiceOn) {
         _bgServiceOn = false;
@@ -1115,6 +1189,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Future<void> _startNtrip() async {
     if (!_ntripWanted || !mounted) return;
+    _lastCorrectionPacketTime = null;
     final host = _hostCtrl.text.trim();
     final port = int.tryParse(_portCtrl.text.trim()) ?? 2101;
     final mount = _mountCtrl.text.trim();
@@ -1199,7 +1274,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _speak('CORS correction connected.');
       }
     }
-    if (payload.isNotEmpty) _writeToRover(payload);
+    if (payload.isNotEmpty) {
+      _lastCorrectionPacketTime = DateTime.now();
+      _writeToRover(payload);
+      _refreshGnssQuality();
+    }
   }
 
   void _writeToRover(Uint8List d) {
@@ -1226,6 +1305,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _ntripConnected = false;
       _ntripStatus = '$why. Retrying...';
     });
+    _refreshGnssQuality();
+    _handleFixQualityTransition();
     unawaited(_syncBackgroundService());
     if (wasConnected) {
       _speak('CORS disconnected.');
@@ -1238,6 +1319,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final wasConnected = _ntripConnected;
     final wasWanted = _ntripWanted;
     _ntripWanted = false;
+    _lastCorrectionPacketTime = null;
     _ntripRetry?.cancel();
     _ntripSocket?.destroy();
     _ntripSocket = null;
@@ -1247,6 +1329,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _ntripConnected = false;
       _ntripStatus = status;
     });
+    _refreshGnssQuality();
+    _handleFixQualityTransition();
     if (announce && (wasConnected || wasWanted)) {
       _speak('CORS disconnected.');
     }
@@ -1365,9 +1449,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   // Each survey keeps its own points.
   Future<void> _openSurvey(String name) async {
-    if (name != _projectName) await _savePointsToPrefs();
+    if (name != _projectName) {
+      await _savePointsToPrefs();
+      await _saveRecordedGeometryLayers();
+    }
     final prefs = await SharedPreferences.getInstance();
     final ptsRaw = prefs.getString('pts_$name');
+    final trackRaw = prefs.getString('track_$name');
+    final trackName =
+        prefs.getString('track_name_$name') ?? prefs.getString('track_name');
+    final trackRemarks = prefs.getString('track_remarks_$name') ??
+        prefs.getString('track_remarks');
     if (!mounted) return;
     final isLocked = prefs.getBool('locked_$name') ?? false;
     setState(() {
@@ -1375,11 +1467,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _projectLocked = isLocked;
       _stakeIndex = null;
       _cogoStakeTarget = null;
-      _track.clear();
+      _lastTrackPointAt = null;
+      if (trackName != null) _trackName = trackName;
+      if (trackRemarks != null) _trackRemarks = trackRemarks;
+      _loadTrackFromPrefs(trackRaw);
       _loadPointListIntoState(ptsRaw);
     });
     await _savePointsToPrefs();
     await _saveSettings();
+    await _restorePhotoLayers(name);
+    await _restoreRecordedGeometryLayers(name);
   }
 
   Future<bool> _projectIsLocked(String name) async {
@@ -1488,21 +1585,30 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('pts_$name');
+    await prefs.remove('track_$name');
+    await prefs.remove('track_name_$name');
+    await prefs.remove('track_remarks_$name');
+    await prefs.remove('photo_records_$name');
+    await prefs.remove('recorded_features_$name');
     await prefs.remove('locked_$name');
     await prefs.remove('pin_$name');
     if (name == _projectName) {
       await prefs.remove('saved_points_json');
       final defaultLocked = prefs.getBool('locked_Default_Survey') ?? false;
       final defaultPtsRaw = prefs.getString('pts_Default_Survey');
+      final defaultTrackRaw = prefs.getString('track_Default_Survey');
       if (!mounted) return;
       setState(() {
         _projectName = 'Default_Survey';
         _projectLocked = defaultLocked;
         _stakeIndex = null;
         _cogoStakeTarget = null;
-        _track.clear();
+        _lastTrackPointAt = null;
+        _loadTrackFromPrefs(defaultTrackRaw);
         _loadPointListIntoState(defaultPtsRaw);
       });
+      await _restorePhotoLayers('Default_Survey');
+      await _restoreRecordedGeometryLayers('Default_Survey');
       await _saveSettings();
     }
   }
@@ -1642,6 +1748,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ),
         ),
       ),
+    );
     );
   }
 
@@ -2065,7 +2172,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             ],
           ),
         ),
-      );
+        ),
+      ),
+    );
     }
 
     List<String> _parseCsvRow(String row) {
@@ -2788,6 +2897,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   ),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.height),
+                    title: const Text('Antenna height'),
+                    subtitle: Text('${_instrumentHeightCtrl.text} m'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showAntennaHeightDialog();
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.battery_charging_full),
                     title: const Text('Battery optimization'),
                     subtitle: const Text('Allow GNSS background service'),
@@ -3481,6 +3600,65 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (bytes == null || bytes.isEmpty || !mounted) return;
       final stamp = DateTime.now().toIso8601String().replaceAll(':', '-');
       final name = 'Photo_${_savedPoints.length + 1}_$stamp';
+      final photoDirectory = Directory(
+        '${(await getApplicationDocumentsDirectory()).path}/survey_photos',
+      );
+      await photoDirectory.create(recursive: true);
+      final photoFile = File('${photoDirectory.path}/$name.jpg');
+      await photoFile.writeAsBytes(bytes, flush: true);
+      var exifTagged = false;
+      try {
+        exifTagged =
+            await _cameraChannel.invokeMethod<bool>('tagExif', {
+              'path': photoFile.path,
+              'latitude': latitude,
+              'longitude': longitude,
+            }) ??
+            false;
+      } on MissingPluginException {
+        exifTagged = false;
+      } on PlatformException {
+        exifTagged = false;
+      }
+      final metadata = {
+        'latitude': latitude,
+        'longitude': longitude,
+        'altitude': _fix.alt,
+        'horizontalAccuracyM': _fix.hAcc,
+        'verticalAccuracyM': _fix.vAcc,
+        'quality': _qualityText(_fix.fixQuality),
+        'capturedAt': DateTime.now().toIso8601String(),
+        'coordinateSystem': 'WGS84 / UTM Zone 45N',
+      };
+      await File('${photoFile.path}.json').writeAsString(jsonEncode(metadata));
+      final prefs = await SharedPreferences.getInstance();
+      final savedPhotos = <Map<String, dynamic>>[];
+      final existing = prefs.getString('photo_records_$_projectName');
+      if (existing != null) {
+        try {
+          final decoded = jsonDecode(existing);
+          if (decoded is List) {
+            savedPhotos.addAll(
+              decoded.whereType<Map>().map(
+                (entry) => entry.map(
+                  (key, value) => MapEntry(key.toString(), value),
+                ),
+              ),
+            );
+          }
+        } on FormatException {
+          savedPhotos.clear();
+        }
+      }
+      savedPhotos.add({
+        'name': '$name (${latitude.toStringAsFixed(7)}, ${longitude.toStringAsFixed(7)})',
+        'path': photoFile.path,
+        ...metadata,
+      });
+      await prefs.setString(
+        'photo_records_$_projectName',
+        jsonEncode(savedPhotos),
+      );
       const halfMeters = 4.0;
       final latOffset = halfMeters / 111132.0;
       final cosLat = cos(latitude * pi / 180).abs().clamp(0.1, 1.0);
@@ -3495,16 +3673,189 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             '$name (${latitude.toStringAsFixed(7)}, ${longitude.toStringAsFixed(7)})',
         kind: LayerKind.image,
       )
-        ..image = MemoryImage(bytes)
+        ..image = FileImage(photoFile)
         ..imageBounds = bounds
         ..extent = bounds;
       _layers.add(photoLayer, zoom: false);
       setState(() => _tabIndex = 2);
-      _toast('Geotagged photo added as a map layer');
+      _toast(
+        exifTagged
+            ? 'Photo saved with GPS EXIF and added to the map'
+            : 'Photo and GPS sidecar metadata saved to the map',
+      );
     } on PlatformException catch (error) {
       _toast('Camera error: ${error.message ?? error.code}');
     } on MissingPluginException {
       _toast('Camera is unavailable in this Android build');
+    }
+  }
+
+  Future<void> _restorePhotoLayers(String projectName) async {
+    final oldPhotoLayers = _layers.layers
+        .where(
+          (layer) =>
+              layer.kind == LayerKind.image &&
+              layer.name.startsWith('Photo_'),
+        )
+        .toList();
+    for (final layer in oldPhotoLayers) {
+      _layers.remove(layer);
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('photo_records_$projectName');
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        throw const FormatException('Photo index is not a list.');
+      }
+      for (final item in decoded.whereType<Map>()) {
+        final path = item['path']?.toString();
+        final latitude = (item['latitude'] as num?)?.toDouble();
+        final longitude = (item['longitude'] as num?)?.toDouble();
+        if (path == null ||
+            latitude == null ||
+            longitude == null ||
+            !latitude.isFinite ||
+            !longitude.isFinite ||
+            latitude.abs() > 90 ||
+            longitude.abs() > 180) {
+          continue;
+        }
+        final file = File(path);
+        if (!await file.exists()) continue;
+        const halfMeters = 4.0;
+        final latOffset = halfMeters / 111132.0;
+        final cosLat = cos(latitude * pi / 180).abs().clamp(0.1, 1.0);
+        final lonOffset = halfMeters / (111320.0 * cosLat);
+        final bounds = LatLngBounds(
+          LatLng(latitude + latOffset, longitude - lonOffset),
+          LatLng(latitude - latOffset, longitude + lonOffset),
+        );
+        final layer = MapLayer(
+          id: _layers.nextId(),
+          name: item['name']?.toString() ?? 'Photo_',
+          kind: LayerKind.image,
+        )
+          ..image = FileImage(file)
+          ..imageBounds = bounds
+          ..extent = bounds;
+        _layers.add(layer, zoom: false);
+      }
+    } on FormatException catch (error) {
+      _toast('Saved photo index is invalid: ${error.message}');
+    }
+  }
+
+  Future<void> _saveRecordedGeometryLayers() async {
+    final prefs = await SharedPreferences.getInstance();
+    final features = <Map<String, dynamic>>[];
+    for (final layer in _layers.layers.where((item) => item.isRecordedFeature)) {
+      if (layer.polygons.isNotEmpty) {
+        features.add({
+          'name': layer.name,
+          'remarks': layer.remarks,
+          'type': 'polygon',
+          'points': [
+            for (final point in layer.polygons.first.points)
+              [point.latitude, point.longitude],
+          ],
+        });
+      } else if (layer.lines.isNotEmpty) {
+        features.add({
+          'name': layer.name,
+          'remarks': layer.remarks,
+          'type': 'line',
+          'points': [
+            for (final point in layer.lines.first.points)
+              [point.latitude, point.longitude],
+          ],
+        });
+      }
+    }
+    await prefs.setString(
+      'recorded_features_$_projectName',
+      jsonEncode(features),
+    );
+  }
+
+  void _persistRecordedGeometryLayers() {
+    unawaited(
+      _saveRecordedGeometryLayers().catchError((Object error) {
+        _toast('Unable to save survey features: $error');
+      }),
+    );
+  }
+
+  Future<void> _restoreRecordedGeometryLayers(String projectName) async {
+    for (final layer in _layers.layers
+        .where((item) => item.isRecordedFeature)
+        .toList()) {
+      _layers.remove(layer);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('recorded_features_$projectName');
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        throw const FormatException('Recorded features are not a list.');
+      }
+      for (final item in decoded.whereType<Map>()) {
+        final rawPoints = item['points'];
+        if (rawPoints is! List) continue;
+        final points = <LatLng>[];
+        for (final value in rawPoints) {
+          if (value is! List || value.length < 2) continue;
+          final latitude = (value[0] as num?)?.toDouble();
+          final longitude = (value[1] as num?)?.toDouble();
+          if (latitude == null ||
+              longitude == null ||
+              !latitude.isFinite ||
+              !longitude.isFinite ||
+              latitude.abs() > 90 ||
+              longitude.abs() > 180) {
+            continue;
+          }
+          points.add(LatLng(latitude, longitude));
+        }
+        final type = item['type']?.toString();
+        if ((type == 'polygon' && points.length < 3) ||
+            (type == 'line' && points.length < 2)) {
+          continue;
+        }
+        if (type != 'polygon' && type != 'line') continue;
+        final layer = MapLayer(
+          id: _layers.nextId(),
+          name: item['name']?.toString() ?? 'Survey Feature',
+          kind: LayerKind.vector,
+        )
+          ..isRecordedFeature = true
+          ..remarks = item['remarks']?.toString() ?? ''
+          ..extent = LatLngBounds.fromPoints(points);
+        if (type == 'polygon') {
+          layer.polygons = [
+            Polygon(
+              points: points,
+              color: Colors.greenAccent.withOpacity(0.2),
+              borderColor: Colors.greenAccent,
+              borderStrokeWidth: 2,
+            ),
+          ];
+        } else {
+          layer.lines = [
+            Polyline(
+              points: points,
+              color: Colors.lightBlueAccent,
+              strokeWidth: 3,
+            ),
+          ];
+        }
+        _layers.add(layer, zoom: false);
+      }
+    } on FormatException catch (error) {
+      _toast('Saved feature data is invalid: ${error.message}');
     }
   }
 
@@ -3684,6 +4035,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         value: 'Divide Line',
                         child: Text('Divide line'),
                       ),
+                      DropdownMenuItem(
+                        value: 'Positive',
+                        child: Text('Positive (Bearing / Distance)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Inverse',
+                        child: Text('Inverse (Between points)'),
+                      ),
                     ],
                     onChanged: (value) {
                       if (value != null) update(() => mode = value);
@@ -3716,29 +4075,36 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     ),
                   TextField(
                     controller: distACtrl,
+                    enabled: mode != 'Inverse',
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                       signed: true,
                     ),
                     decoration: InputDecoration(
-                      labelText: mode == 'Intersection 2 Dist'
-                          ? 'Distance from A (m)'
-                          : mode == 'Offset'
-                              ? 'Offset (m)'
-                              : 'Division ratio (0–1)',
+                      labelText: switch (mode) {
+                        'Intersection 2 Dist' => 'Distance from A (m)',
+                        'Offset' => 'Offset (m)',
+                        'Divide Line' => 'Division ratio (0–1)',
+                        'Positive' => 'Bearing clockwise from North (°)',
+                        _ => 'Not required',
+                      },
                     ),
                   ),
-                  if (mode == 'Intersection 2 Dist')
+                  if (mode == 'Intersection 2 Dist' || mode == 'Positive')
                     TextField(
                       controller: distBCtrl,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(
-                        labelText: 'Distance from B (m)',
+                      decoration: InputDecoration(
+                        labelText: mode == 'Positive'
+                            ? 'Distance from A (m)'
+                            : 'Distance from B (m)',
                       ),
                     ),
-                  if (mode != 'Divide Line')
+                  if (mode != 'Divide Line' &&
+                      mode != 'Inverse' &&
+                      mode != 'Positive')
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(turnRight ? 'Right side' : 'Left side'),
@@ -3756,12 +4122,34 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             ),
             FilledButton(
               onPressed: () {
-                if (pointA == pointB) {
+                if (mode != 'Positive' && pointA == pointB) {
                   _toast('Select two different base points');
                   return;
                 }
                 final start = _savedPoints[pointA];
-                final end = _savedPoints[pointB];
+                if (mode == 'Inverse') {
+                  final end = _savedPoints[pointB];
+                  final inverseDistance = SurveyUnits.haversineMeters(
+                    start.latitude,
+                    start.longitude,
+                    end.latitude,
+                    end.longitude,
+                  );
+                  final bearing = SurveyUnits.bearingDeg(
+                    start.latitude,
+                    start.longitude,
+                    end.latitude,
+                    end.longitude,
+                  );
+                  _toast(
+                    'Inverse: ${inverseDistance.toStringAsFixed(3)} m '
+                    '(${(inverseDistance * 3.280839895).toStringAsFixed(2)} ft), '
+                    'bearing ${bearing.toStringAsFixed(3)}°',
+                    seconds: 6,
+                  );
+                  return;
+                }
+                final end = mode == 'Positive' ? start : _savedPoints[pointB];
                 final startUtm = SurveyUnits.latLonToUtm45N(
                   start.latitude,
                   start.longitude,
@@ -3773,7 +4161,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 final dx = endUtm[1] - startUtm[1];
                 final dy = endUtm[0] - startUtm[0];
                 final length = sqrt(dx * dx + dy * dy);
-                if (length <= 0.001) {
+                if (mode != 'Positive' && length <= 0.001) {
                   _toast('Base points are too close');
                   return;
                 }
@@ -3784,7 +4172,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 }
                 var targetEasting = endUtm[1];
                 var targetNorthing = endUtm[0];
-                if (mode == 'Intersection 2 Dist') {
+                if (mode == 'Positive') {
+                  final distance = double.tryParse(distBCtrl.text.trim());
+                  if (input < 0 ||
+                      input >= 360 ||
+                      distance == null ||
+                      !distance.isFinite ||
+                      distance <= 0) {
+                    _toast(
+                      'Enter a bearing from 0° to <360° and a positive distance',
+                    );
+                    return;
+                  }
+                  final bearing = input * pi / 180;
+                  targetEasting = startUtm[1] + distance * sin(bearing);
+                  targetNorthing = startUtm[0] + distance * cos(bearing);
+                } else if (mode == 'Intersection 2 Dist') {
                   final distanceB = double.tryParse(distBCtrl.text.trim());
                   if (input <= 0 ||
                       distanceB == null ||
@@ -3833,7 +4236,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 _startStakeout(_savedPoints.length - 1);
                 _toast('$mode result saved as $name');
               },
-              child: const Text('Calculate & Stakeout'),
+              child: Text(
+                mode == 'Inverse'
+                    ? 'Calculate Inverse'
+                    : 'Calculate & Stakeout',
+              ),
             ),
           ],
         ),
@@ -3844,6 +4251,122 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
   }
 
+  Future<void> _showCoordinateConverter() async {
+    final first = TextEditingController();
+    final second = TextEditingController();
+    var mode = 'Lat/Lon → UTM 45N';
+    String? output;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('Coordinates Converter'),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: mode,
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'Lat/Lon → UTM 45N',
+                      child: Text('Lat/Lon → UTM 45N'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'UTM 45N → Lat/Lon',
+                      child: Text('UTM 45N → Lat/Lon'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    update(() {
+                      mode = value;
+                      output = null;
+                    });
+                  },
+                ),
+                TextField(
+                  controller: first,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: mode == 'Lat/Lon → UTM 45N'
+                        ? 'Latitude'
+                        : 'Northing (m)',
+                  ),
+                ),
+                TextField(
+                  controller: second,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: mode == 'Lat/Lon → UTM 45N'
+                        ? 'Longitude'
+                        : 'Easting (m)',
+                  ),
+                ),
+                if (output != null) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(output!, textAlign: TextAlign.center),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final a = double.tryParse(first.text.trim());
+                final b = double.tryParse(second.text.trim());
+                if (a == null || b == null || !a.isFinite || !b.isFinite) {
+                  _toast('Enter valid coordinates');
+                  return;
+                }
+                if (mode == 'Lat/Lon → UTM 45N') {
+                  if (a.abs() > 90 || b.abs() > 180) {
+                    _toast('Latitude/longitude is out of range');
+                    return;
+                  }
+                  final utm = SurveyUnits.latLonToUtm45N(a, b);
+                  update(() {
+                    output =
+                        'Northing: ${utm[0].toStringAsFixed(3)} m\n'
+                        'Easting: ${utm[1].toStringAsFixed(3)} m';
+                  });
+                } else {
+                  final latLon = SurveyUnits.utm45NToLatLon(a, b);
+                  if (!latLon[0].isFinite ||
+                      !latLon[1].isFinite ||
+                      latLon[0].abs() > 90 ||
+                      latLon[1].abs() > 180) {
+                    _toast('UTM coordinates are out of range');
+                    return;
+                  }
+                  update(() {
+                    output =
+                        'Latitude: ${latLon[0].toStringAsFixed(8)}\n'
+                        'Longitude: ${latLon[1].toStringAsFixed(8)}';
+                  });
+                }
+              },
+              child: const Text('Convert'),
+            ),
+          ],
+        ),
+      ),
+    );
+    first.dispose();
+    second.dispose();
+  }
+
   Widget _buildCompactDeviceTab() {
     return _gridOrList([
       _buildMenuTile(
@@ -3852,6 +4375,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         'COGO Calculation',
         'Intersection · Offset · Divide',
         _openCogoCalculator,
+      ),
+      _buildMenuTile(
+        Icons.swap_horiz,
+        Colors.lightBlueAccent,
+        'Coordinates Converter',
+        'Lat/Lon ↔ UTM 45N',
+        _showCoordinateConverter,
       ),
       _buildMenuTile(
         Icons.flag,
@@ -4989,9 +5519,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Future<void> _showFeatureDialog() async {
     final remarks = TextEditingController();
+    final featureName = TextEditingController(text: _nextName('Feature_'));
     final attributeControllers = {
       for (final name in _projectAttributeNames) name: TextEditingController(),
     };
+    final availableLayers = <String>{
+      'Survey Features',
+      ..._layers.layers
+          .where((layer) => layer.kind == LayerKind.vector)
+          .map((layer) => layer.name),
+    }.toList();
+    var selectedLayer = availableLayers.first;
     var featureType = 'Point';
     var averageSeconds = 1;
     await showDialog<void>(
@@ -5006,19 +5544,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   DropdownButtonFormField<String>(
-                    value: _layers.layers.isEmpty
-                        ? 'Survey Points'
-                        : _layers.layers.last.name,
+                    value: selectedLayer,
                     decoration: const InputDecoration(
                       labelText: 'Layer',
                       isDense: true,
                     ),
                     items: [
-                      const DropdownMenuItem(
-                        value: 'Survey Points',
-                        child: Text('Survey Points'),
-                      ),
-                      ..._layers.layers.map(
+                      ...availableLayers.map(
                         (layer) => DropdownMenuItem(
                           value: layer.name,
                           child: Text(
@@ -5029,7 +5561,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         ),
                       ),
                     ],
-                    onChanged: (_) {},
+                    onChanged: (value) {
+                      if (value != null) {
+                        updateDialog(() => selectedLayer = value);
+                      }
+                    },
                   ),
                   DropdownButtonFormField<String>(
                     value: featureType,
@@ -5050,6 +5586,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     },
                   ),
                   _statusLine('Next Point ID', _nextName('P')),
+                  if (featureType != 'Point')
+                    TextField(
+                      controller: featureName,
+                      decoration: const InputDecoration(
+                        labelText: 'Feature name',
+                        isDense: true,
+                      ),
+                    ),
                   _statusLine(
                     'UTM 45N',
                     _fix.lat == null || _fix.lon == null
@@ -5117,12 +5661,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       );
                     }
                   : () {
+                      final drawingName = featureName.text.trim();
+                      if (drawingName.isEmpty) {
+                        _toast('Feature name cannot be empty');
+                        return;
+                      }
+                      final drawingLayer = selectedLayer.trim();
+                      final drawingRemarks = remarks.text.trim();
                       Navigator.pop(ctx);
-                      _drawingMode = true;
-                      _activateTool(featureType == 'Line' ? 'dist' : 'area');
-                      _toast(
-                        '$featureType drawing mode is active; use the map to add vertices',
-                      );
+                      setState(() {
+                        _drawingMode = true;
+                        _tabIndex = 2;
+                      });
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _mapKey.currentState?.beginFeatureDrawing(
+                          name: '$drawingLayer / $drawingName',
+                          remarks: drawingRemarks,
+                          polygon: featureType == 'Polygon',
+                        );
+                      });
+                      _toast('Tap map vertices, then save the feature');
                     },
               icon: const Icon(Icons.save, size: 18),
               label: const Text('Save +'),
@@ -5132,6 +5690,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       ),
     );
     remarks.dispose();
+    featureName.dispose();
     for (final controller in attributeControllers.values) {
       controller.dispose();
     }
@@ -5264,6 +5823,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   _trackRecord = !_trackRecord;
                   _lastTrackPointAt = null;
                 });
+                unawaited(_saveSettings());
+                unawaited(_syncBackgroundService());
                 Navigator.pop(ctx);
                 _toast(
                   _trackRecord ? 'Track recording started' : 'Track stopped',
@@ -5413,6 +5974,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           };
         }),
       ));
+      await prefs.setString(
+        'track_${result.project}',
+        jsonEncode(
+          _track
+              .map((point) => [point.latitude, point.longitude])
+              .toList(),
+        ),
+      );
       final wasLocked = prefs.getBool('locked_$oldName') ?? false;
       if (wasLocked) {
         await prefs.setBool('locked_${result.project}', true);
@@ -5436,6 +6005,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       });
       await prefs.setString('project_name', result.project);
       await prefs.remove('pts_$oldName');
+      await prefs.remove('track_$oldName');
+      await prefs.setString(
+        'track_name_${result.project}',
+        prefs.getString('track_name_$oldName') ?? _trackName,
+      );
+      await prefs.setString(
+        'track_remarks_${result.project}',
+        prefs.getString('track_remarks_$oldName') ?? _trackRemarks,
+      );
+      await prefs.remove('track_name_$oldName');
+      await prefs.remove('track_remarks_$oldName');
+      final photoRecords = prefs.getString('photo_records_$oldName');
+      if (photoRecords != null) {
+        await prefs.setString('photo_records_${result.project}', photoRecords);
+        await prefs.remove('photo_records_$oldName');
+      }
       await prefs.remove('locked_$oldName');
       await prefs.remove('pin_$oldName');
       await prefs.remove('project_attributes_$oldName');
@@ -5534,8 +6119,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             controller: query,
             autofocus: true,
             decoration: const InputDecoration(
-              labelText: 'Point ID, lat,lon or UTM:E,N',
-              hintText: 'P12 or 25.99,86.46 or UTM:500000,2870000',
+              labelText: 'Point ID, remark, lat/lon or UTM:E,N',
+              hintText: 'P12, boundary, 25.99,86.46 or UTM:500000,2870000',
             ),
             onSubmitted: (_) => _searchMap(query.text, ctx),
           ),
@@ -5559,10 +6144,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final value = raw.trim();
     if (value.isEmpty) return;
     final pointIndex = _savedNames.indexWhere(
-      (name) => name.toLowerCase() == value.toLowerCase(),
+      (name) => name.toLowerCase().contains(value.toLowerCase()),
     );
-    if (pointIndex >= 0) {
-      final point = _savedPoints[pointIndex];
+    final remarksIndex = _savedRemarks.indexWhere(
+      (remarks) => remarks.toLowerCase().contains(value.toLowerCase()),
+    );
+    final matchedIndex = pointIndex >= 0 ? pointIndex : remarksIndex;
+    if (matchedIndex >= 0) {
+      final point = _savedPoints[matchedIndex];
       Navigator.pop(dialogContext);
       setState(() => _tabIndex = 2);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -5631,6 +6220,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       } else if (action == 'stakeout') {
                         Navigator.pop(ctx);
                         _startStakeout(i);
+                      } else if (action == 'move') {
+                        Navigator.pop(ctx);
+                        setState(() => _tabIndex = 2);
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _mapKey.currentState?.beginMovingPoint(i);
+                        });
                       } else if (action == 'zoom') {
                         Navigator.pop(ctx);
                         setState(() => _tabIndex = 2);
@@ -5643,6 +6238,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     },
                     itemBuilder: (context) => const [
                       PopupMenuItem(value: 'edit', child: Text('Edit name')),
+                      PopupMenuItem(value: 'move', child: Text('Move point')),
                       PopupMenuItem(value: 'zoom', child: Text('Zoom to')),
                       PopupMenuItem(value: 'stakeout', child: Text('Stakeout')),
                       PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -5650,33 +6246,271 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   ),
                   onTap: () => _showPointDetail(i),
                 ),
+              if (_track.isNotEmpty)
+                Builder(
+                  builder: (context) {
+                    var length = 0.0;
+                    for (var i = 1; i < _track.length; i++) {
+                      length += SurveyUnits.haversineMeters(
+                        _track[i - 1].latitude,
+                        _track[i - 1].longitude,
+                        _track[i].latitude,
+                        _track[i].longitude,
+                      );
+                    }
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        Icons.route,
+                        color: _trackRecord
+                            ? Colors.greenAccent
+                            : Colors.white70,
+                      ),
+                      title: Text(_trackName),
+                      subtitle: Text(
+                        '${_track.length} vertices · ${length.toStringAsFixed(2)} m'
+                        '${_trackRemarks.isEmpty ? '' : ' · $_trackRemarks'}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        setState(() => _tabIndex = 2);
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _mapKey.currentState?.zoomToPoints(_track);
+                        });
+                      },
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (action) async {
+                          if (action == 'stakeout') {
+                            if (_projectLocked) {
+                              _showProjectLockedAlert();
+                              return;
+                            }
+                            final endpoint = _track.last;
+                            _addManualPoint(
+                              '${_trackName}_End',
+                              endpoint.latitude,
+                              endpoint.longitude,
+                            );
+                            Navigator.pop(ctx);
+                            _startStakeout(_savedPoints.length - 1);
+                          } else if (action == 'clear') {
+                            if (_projectLocked) {
+                              _showProjectLockedAlert();
+                              return;
+                            }
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (dialog) => AlertDialog(
+                                title: const Text('Delete track?'),
+                                content: Text('Delete $_trackName?'),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dialog, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dialog, true),
+                                    child: const Text('Delete'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm != true) return;
+                            setState(() {
+                              _track.clear();
+                              _trackRecord = false;
+                            });
+                            unawaited(_savePointsToPrefs());
+                            unawaited(_saveSettings());
+                            unawaited(_syncBackgroundService());
+                          }
+                        },
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(
+                            value: 'stakeout',
+                            child: Text('Stakeout endpoint'),
+                          ),
+                          PopupMenuItem(
+                            value: 'clear',
+                            child: Text('Delete track'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               for (final layer in _layers.layers)
                 for (var i = 0; i < layer.polygons.length; i++)
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(
-                      Icons.pentagon_outlined,
-                      color: Colors.orangeAccent,
-                    ),
-                    title: Text('${layer.name} · Polygon ${i + 1}'),
-                    subtitle: Text(
-                      SurveyUnits.formatArea(
-                        _polygonAreaSqM(layer.polygons[i].points),
-                      ),
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final polygon = layer.polygons[i];
+                      return ListTile(
+                        dense: true,
+                        leading: const Icon(
+                          Icons.pentagon_outlined,
+                          color: Colors.orangeAccent,
+                        ),
+                        title: Text(
+                          layer.isRecordedFeature
+                              ? layer.name
+                              : '${layer.name} · Polygon ${i + 1}',
+                        ),
+                        subtitle: Text(
+                          '${SurveyUnits.formatArea(_polygonAreaSqM(polygon.points))}'
+                          '${layer.remarks.isEmpty ? '' : ' · ${layer.remarks}'}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() => _tabIndex = 2);
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _mapKey.currentState?.zoomToPoints(polygon.points);
+                          });
+                        },
+                        trailing: PopupMenuButton<String>(
+                          onSelected: (action) async {
+                            if (action == 'stakeout' &&
+                                polygon.points.isNotEmpty) {
+                              if (_projectLocked) {
+                                _showProjectLockedAlert();
+                                return;
+                              }
+                              final vertex = polygon.points.first;
+                              _addManualPoint(
+                                '${layer.name}_Stake',
+                                vertex.latitude,
+                                vertex.longitude,
+                              );
+                              Navigator.pop(ctx);
+                              _startStakeout(_savedPoints.length - 1);
+                            } else if (action == 'delete') {
+                              _removeLayerFeature(
+                                layer,
+                                polygonIndex: i,
+                              );
+                              if (layer.isRecordedFeature) {
+                                Navigator.pop(ctx);
+                                await _showFeatureList();
+                              }
+                            } else if (action == 'edit' &&
+                                layer.isRecordedFeature) {
+                              await _editRecordedGeometry(layer);
+                              if (mounted) {
+                                Navigator.pop(ctx);
+                                await _showFeatureList();
+                              }
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            if (layer.isRecordedFeature)
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit name / remarks'),
+                              ),
+                            PopupMenuItem(
+                              value: 'stakeout',
+                              child: Text('Stakeout first vertex'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Delete polygon'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
               for (final layer in _layers.layers)
                 for (var i = 0; i < layer.lines.length; i++)
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(
-                      Icons.timeline,
-                      color: Colors.lightBlueAccent,
-                    ),
-                    title: Text('${layer.name} · Line ${i + 1}'),
-                    subtitle: Text(
-                      '${layer.lines[i].points.length} vertices',
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final line = layer.lines[i];
+                      var length = 0.0;
+                      for (var j = 1; j < line.points.length; j++) {
+                        length += SurveyUnits.haversineMeters(
+                          line.points[j - 1].latitude,
+                          line.points[j - 1].longitude,
+                          line.points[j].latitude,
+                          line.points[j].longitude,
+                        );
+                      }
+                      return ListTile(
+                        dense: true,
+                        leading: const Icon(
+                          Icons.timeline,
+                          color: Colors.lightBlueAccent,
+                        ),
+                        title: Text(
+                          layer.isRecordedFeature
+                              ? layer.name
+                              : '${layer.name} · Line ${i + 1}',
+                        ),
+                        subtitle: Text(
+                          '${line.points.length} vertices · ${length.toStringAsFixed(2)} m'
+                          '${layer.remarks.isEmpty ? '' : ' · ${layer.remarks}'}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() => _tabIndex = 2);
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _mapKey.currentState?.zoomToPoints(line.points);
+                          });
+                        },
+                        trailing: PopupMenuButton<String>(
+                          onSelected: (action) async {
+                            if (action == 'stakeout' && line.points.isNotEmpty) {
+                              if (_projectLocked) {
+                                _showProjectLockedAlert();
+                                return;
+                              }
+                              final vertex = line.points.first;
+                              _addManualPoint(
+                                '${layer.name}_Stake',
+                                vertex.latitude,
+                                vertex.longitude,
+                              );
+                              Navigator.pop(ctx);
+                              _startStakeout(_savedPoints.length - 1);
+                            } else if (action == 'delete') {
+                              _removeLayerFeature(layer, lineIndex: i);
+                              if (layer.isRecordedFeature) {
+                                Navigator.pop(ctx);
+                                await _showFeatureList();
+                              }
+                            } else if (action == 'edit' &&
+                                layer.isRecordedFeature) {
+                              await _editRecordedGeometry(layer);
+                              if (mounted) {
+                                Navigator.pop(ctx);
+                                await _showFeatureList();
+                              }
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            if (layer.isRecordedFeature)
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit name / remarks'),
+                              ),
+                            PopupMenuItem(
+                              value: 'stakeout',
+                              child: Text('Stakeout first vertex'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Delete line'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
             ],
           ),
@@ -5689,6 +6523,94 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ],
       ),
     );
+  }
+
+  void _removeLayerFeature(
+    MapLayer layer, {
+    int? lineIndex,
+    int? polygonIndex,
+  }) {
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
+    if (lineIndex != null &&
+        lineIndex >= 0 &&
+        lineIndex < layer.lines.length) {
+      layer.lines = List.of(layer.lines)..removeAt(lineIndex);
+    }
+    if (polygonIndex != null &&
+        polygonIndex >= 0 &&
+        polygonIndex < layer.polygons.length) {
+      layer.polygons = List.of(layer.polygons)..removeAt(polygonIndex);
+    }
+    if (layer.isRecordedFeature &&
+        layer.lines.isEmpty &&
+        layer.polygons.isEmpty) {
+      _layers.remove(layer);
+    }
+    _layers.changed();
+    if (layer.isRecordedFeature) _persistRecordedGeometryLayers();
+    _toast('Feature deleted from ${layer.name}');
+  }
+
+  Future<void> _editRecordedGeometry(MapLayer layer) async {
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
+    final name = TextEditingController(text: layer.name);
+    final remarks = TextEditingController(text: layer.remarks);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edit Feature'),
+        content: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(
+                  labelText: 'Feature name',
+                  isDense: true,
+                ),
+              ),
+              TextField(
+                controller: remarks,
+                decoration: const InputDecoration(
+                  labelText: 'Remarks',
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && name.text.trim().isNotEmpty) {
+      layer
+        ..name = name.text.trim()
+        ..remarks = remarks.text.trim();
+      _layers.changed();
+      await _saveRecordedGeometryLayers();
+      _toast('Feature updated');
+    } else if (saved == true) {
+      _toast('Feature name cannot be empty');
+    }
+    name.dispose();
+    remarks.dispose();
   }
 
   double _polygonAreaSqM(List<LatLng> points) {
@@ -5837,6 +6759,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               value: _trackRecord,
               onChanged: (v) {
                 setState(() => _trackRecord = v);
+                _saveSettings();
+                unawaited(_syncBackgroundService());
                 _toast(
                   v ? 'Track recording started' : 'Track recording stopped',
                   seconds: 2,
@@ -5854,6 +6778,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   return;
                 }
                 setState(() => _track.clear());
+                unawaited(_savePointsToPrefs());
                 _toast('Track cleared', seconds: 2);
               },
             ),
@@ -6049,6 +6974,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             onMovePoint: _movePoint,
             onDeletePoint: _deletePoint,
             onSpeak: _speak,
+            onGeometrySaved: (_) => _persistRecordedGeometryLayers(),
           ),
           _buildToolsTab(),
         ],

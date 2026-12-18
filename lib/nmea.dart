@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 class GnssFix {
   double? lat;
   double? lon;
@@ -7,8 +9,8 @@ class GnssFix {
   double hdop;
   double pdop;
   double vdop;
-  double hAcc; // Horizontal accuracy in meters
-  double vAcc; // Vertical accuracy in meters
+  double hAcc;
+  double vAcc;
   double? diffAgeSeconds;
   bool hasMeasuredAccuracy;
   double? geoidSeparation;
@@ -79,9 +81,7 @@ class NmeaParser {
           ? diffAge
           : null;
 
-      if (!_hasGst) {
-        _estimateAccuracyFromQuality();
-      }
+      if (!_hasGst) _estimateAccuracyFromQuality();
       return _snapshot();
     } else if (type.endsWith('GSA') && parts.length >= 18) {
       final pdop = double.tryParse(parts[15]);
@@ -95,25 +95,24 @@ class NmeaParser {
       _hasGst = false;
       _current.hasMeasuredAccuracy = false;
       if (parts.length < 9) return _snapshot();
-      // $GPGST / $GNGST: field 6 = sigma_lat, field 7 = sigma_lon, field 8 = sigma_alt
-      final sLat = double.tryParse(parts[6]);
-      final sLon = double.tryParse(parts[7]);
-      final sAlt = double.tryParse(parts[8]);
-      if (sLat != null &&
-          sLon != null &&
-          sAlt != null &&
-          sLat.isFinite &&
-          sLon.isFinite &&
-          sAlt.isFinite &&
-          sLat >= 0 &&
-          sLon >= 0 &&
-          sAlt >= 0) {
+      final sigmaNorth = double.tryParse(parts[6]);
+      final sigmaEast = double.tryParse(parts[7]);
+      final sigmaUp = double.tryParse(parts[8]);
+      if (sigmaNorth != null &&
+          sigmaEast != null &&
+          sigmaUp != null &&
+          sigmaNorth.isFinite &&
+          sigmaEast.isFinite &&
+          sigmaUp.isFinite &&
+          sigmaNorth >= 0 &&
+          sigmaEast >= 0 &&
+          sigmaUp >= 0) {
         _hasGst = true;
-        final h = _sqrt(sLat * sLat + sLon * sLon);
-        _current.hAcc = h;
-        _current.vAcc = sAlt;
+        _current.hAcc = math.sqrt(
+          sigmaNorth * sigmaNorth + sigmaEast * sigmaEast,
+        );
+        _current.vAcc = sigmaUp;
         _current.hasMeasuredAccuracy = true;
-        return _snapshot();
       }
       return _snapshot();
     } else if (type.endsWith('RMC') && parts.length >= 7) {
@@ -144,21 +143,19 @@ class NmeaParser {
   }
 
   void _estimateAccuracyFromQuality() {
-    final hFactor = _current.hdop > 0 && _current.hdop < 50 ? _current.hdop : 1.0;
+    final hFactor = _current.hdop > 0 && _current.hdop < 50
+        ? _current.hdop
+        : 1.0;
     if (_current.fixQuality == 4) {
-      // RTK Fixed: ~1.0 to 1.8 cm
       _current.hAcc = 0.012 * hFactor;
       _current.vAcc = 0.020 * hFactor;
     } else if (_current.fixQuality == 5) {
-      // RTK Float: ~15 to 40 cm
       _current.hAcc = 0.22 * hFactor;
       _current.vAcc = 0.35 * hFactor;
     } else if (_current.fixQuality == 2) {
-      // DGPS
       _current.hAcc = 0.60 * hFactor;
       _current.vAcc = 1.00 * hFactor;
     } else if (_current.fixQuality == 1) {
-      // Single / Autonomous
       _current.hAcc = 1.80 * hFactor;
       _current.vAcc = 2.80 * hFactor;
     } else {
@@ -167,45 +164,172 @@ class NmeaParser {
     }
   }
 
-  double _sqrt(double v) {
-    if (v <= 0) return 0;
-    double x = v;
-    for (int i = 0; i < 12; i++) {
-      x = 0.5 * (x + v / x);
+  GnssFix _snapshot() => GnssFix(
+    lat: _current.lat,
+    lon: _current.lon,
+    alt: _current.alt,
+    fixQuality: _current.fixQuality,
+    sats: _current.sats,
+    pdop: _current.pdop,
+    hdop: _current.hdop,
+    vdop: _current.vdop,
+    hAcc: _current.hAcc,
+    vAcc: _current.vAcc,
+    diffAgeSeconds: _current.diffAgeSeconds,
+    hasMeasuredAccuracy: _current.hasMeasuredAccuracy,
+    geoidSeparation: _current.geoidSeparation,
+    speedMetersPerSecond: _current.speedMetersPerSecond,
+    bearingDegrees: _current.bearingDegrees,
+    date: _current.date,
+    utcTime: _current.utcTime,
+  );
+
+  double? _parseDegMin(String value, String hemisphere) {
+    if (value.isEmpty) return null;
+    final parsed = double.tryParse(value);
+    if (parsed == null || !parsed.isFinite) return null;
+    final degrees = (parsed / 100.0).floor();
+    final minutes = parsed - degrees * 100.0;
+    var decimal = degrees + minutes / 60.0;
+    if (hemisphere == 'S' || hemisphere == 'W') decimal = -decimal;
+    return decimal;
+  }
+}
+
+enum GnssQualityStatus { single, float, fixed }
+
+class GnssQualityEngine {
+  GnssQualityStatus _status = GnssQualityStatus.single;
+  int _qualifiedEpochs = 0;
+  String? _lastEpochId;
+  DateTime? _firstQualifiedAt;
+  DateTime? _lastQualifiedAt;
+  double? _lastQualifiedLat;
+  double? _lastQualifiedLon;
+
+  GnssQualityStatus get status => _status;
+
+  void reset() => _reset(GnssQualityStatus.single);
+
+  GnssQualityStatus evaluate({
+    required GnssFix fix,
+    required DateTime now,
+    required bool externalReceiverConnected,
+    required bool phoneGps,
+    required bool ggaFresh,
+    required bool gsaFresh,
+    required bool gstFresh,
+    required bool corsFresh,
+    required double? differentialAgeSeconds,
+    bool newGgaEpoch = false,
+  }) {
+    if (phoneGps || !externalReceiverConnected || fix.fixQuality <= 1) {
+      _reset(GnssQualityStatus.single);
+      return _status;
     }
-    return x;
+    if (fix.fixQuality != 4 && fix.fixQuality != 5 && fix.fixQuality != 2) {
+      _reset(GnssQualityStatus.single);
+      return _status;
+    }
+
+    final age = differentialAgeSeconds;
+    final meetsFixedCriteria =
+        fix.fixQuality == 4 &&
+        fix.sats >= 12 &&
+        fix.pdop.isFinite &&
+        fix.pdop <= 2.0 &&
+        fix.hdop.isFinite &&
+        fix.hdop <= 1.5 &&
+        fix.hasMeasuredAccuracy &&
+        fix.hAcc.isFinite &&
+        fix.hAcc >= 0 &&
+        fix.hAcc <= 0.05 &&
+        fix.vAcc.isFinite &&
+        fix.vAcc >= 0 &&
+        fix.vAcc <= 0.08 &&
+        age != null &&
+        age.isFinite &&
+        age >= 0 &&
+        age <= 5.0 &&
+        ggaFresh &&
+        gsaFresh &&
+        gstFresh &&
+        corsFresh;
+
+    if (!meetsFixedCriteria) {
+      _qualifiedEpochs = 0;
+      _lastEpochId = null;
+      _firstQualifiedAt = null;
+      _lastQualifiedAt = null;
+      _lastQualifiedLat = null;
+      _lastQualifiedLon = null;
+      _status = GnssQualityStatus.float;
+      return _status;
+    }
+
+    if (newGgaEpoch && fix.lat != null && fix.lon != null) {
+      final epochId = fix.utcTime;
+      if (epochId.isEmpty || epochId != _lastEpochId) {
+        final previousAt = _lastQualifiedAt;
+        final previousLat = _lastQualifiedLat;
+        final previousLon = _lastQualifiedLon;
+        final elapsedSeconds = previousAt == null
+            ? 0.0
+            : now.difference(previousAt).inMilliseconds / 1000.0;
+        final movedMeters = previousLat == null || previousLon == null
+            ? 0.0
+            : _distanceMeters(previousLat, previousLon, fix.lat!, fix.lon!);
+        final isMultipathJump =
+            previousAt != null &&
+            elapsedSeconds > 0 &&
+            movedMeters > 0.5 + 5.0 * elapsedSeconds;
+
+        if (previousAt == null ||
+            isMultipathJump ||
+            elapsedSeconds > 2.0) {
+          _qualifiedEpochs = 1;
+          _firstQualifiedAt = now;
+          _lastQualifiedAt = now;
+        } else if (elapsedSeconds >= 0.8) {
+          _qualifiedEpochs++;
+          _lastQualifiedAt = now;
+        }
+        _lastQualifiedLat = fix.lat;
+        _lastQualifiedLon = fix.lon;
+        _lastEpochId = epochId;
+      }
+    }
+
+    final stableDuration = _firstQualifiedAt == null
+        ? Duration.zero
+        : now.difference(_firstQualifiedAt!);
+    _status = _qualifiedEpochs >= 3 &&
+            stableDuration >= const Duration(seconds: 3)
+        ? GnssQualityStatus.fixed
+        : GnssQualityStatus.float;
+    return _status;
   }
 
-  GnssFix _snapshot() {
-    return GnssFix(
-      lat: _current.lat,
-      lon: _current.lon,
-      alt: _current.alt,
-      fixQuality: _current.fixQuality,
-      sats: _current.sats,
-      pdop: _current.pdop,
-      hdop: _current.hdop,
-      vdop: _current.vdop,
-      hAcc: _current.hAcc,
-      vAcc: _current.vAcc,
-      diffAgeSeconds: _current.diffAgeSeconds,
-      hasMeasuredAccuracy: _current.hasMeasuredAccuracy,
-      geoidSeparation: _current.geoidSeparation,
-      speedMetersPerSecond: _current.speedMetersPerSecond,
-      bearingDegrees: _current.bearingDegrees,
-      date: _current.date,
-      utcTime: _current.utcTime,
-    );
+  void _reset(GnssQualityStatus status) {
+    _qualifiedEpochs = 0;
+    _lastEpochId = null;
+    _firstQualifiedAt = null;
+    _lastQualifiedAt = null;
+    _lastQualifiedLat = null;
+    _lastQualifiedLon = null;
+    _status = status;
   }
 
-  double? _parseDegMin(String val, String hemi) {
-    if (val.isEmpty) return null;
-    final d = double.tryParse(val);
-    if (d == null) return null;
-    final deg = (d / 100.0).floor();
-    final min = d - (deg * 100.0);
-    double dec = deg + (min / 60.0);
-    if (hemi == 'S' || hemi == 'W') dec = -dec;
-    return dec;
+  double _distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+    const radius = 6371000.0;
+    const radiansPerDegree = 0.017453292519943295;
+    final dLat = (lat2 - lat1) * radiansPerDegree;
+    final dLon = (lon2 - lon1) * radiansPerDegree;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * radiansPerDegree) *
+            math.cos(lat2 * radiansPerDegree) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return radius * 2 * math.asin(math.sqrt(a.clamp(0.0, 1.0)));
   }
 }

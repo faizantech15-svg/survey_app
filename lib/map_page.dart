@@ -33,6 +33,8 @@ class MapLayer {
   final LayerKind kind;
   bool visible = true;
   double opacity = 1.0;
+  bool isRecordedFeature = false;
+  String remarks = '';
 
   // Vector
   List<Polyline> lines = const [];
@@ -893,6 +895,7 @@ class MapPage extends StatefulWidget {
     required this.onMovePoint,
     required this.onDeletePoint,
     required this.onSpeak,
+    required this.onGeometrySaved,
   });
 
   final GnssFix fix;
@@ -913,6 +916,7 @@ class MapPage extends StatefulWidget {
   final void Function(int idx, double lat, double lon) onMovePoint;
   final void Function(int idx) onDeletePoint;
   final void Function(String text) onSpeak;
+  final void Function(MapLayer layer) onGeometrySaved;
 
   @override
   State<MapPage> createState() => MapPageState();
@@ -934,6 +938,11 @@ class MapPageState extends State<MapPage> {
   bool _menuExpanded = false;
   bool _snapEnabled = false;
   bool _addingPoint = false;
+  String? _drawingFeatureName;
+  String _drawingFeatureRemarks = '';
+  bool _drawingFeatureIsPolygon = false;
+  LatLng? _searchHighlight;
+  Timer? _searchHighlightTimer;
 
   late String _tool; // 'rubber', 'dist', 'area', 'stakeout'
   int? _stakeIdx;
@@ -1025,6 +1034,7 @@ class MapPageState extends State<MapPage> {
 
   @override
   void dispose() {
+    _searchHighlightTimer?.cancel();
     widget.layers.removeListener(_onLayersUpdated);
     super.dispose();
   }
@@ -1308,7 +1318,73 @@ class MapPageState extends State<MapPage> {
     _safeSetState(() {
       _tool = tool;
       _measurePts.clear();
+      _drawingFeatureName = null;
+      _drawingFeatureRemarks = '';
     });
+  }
+
+  void beginFeatureDrawing({
+    required String name,
+    required String remarks,
+    required bool polygon,
+  }) {
+    if (widget.projectLocked) {
+      _showLockedWarning();
+      return;
+    }
+    _safeSetState(() {
+      _drawingFeatureName = name;
+      _drawingFeatureRemarks = remarks;
+      _drawingFeatureIsPolygon = polygon;
+      _measurePts.clear();
+      _tool = polygon ? 'area' : 'dist';
+      _menuExpanded = false;
+    });
+  }
+
+  void _saveMeasurementFeature() {
+    final minimumPoints = _drawingFeatureIsPolygon ? 3 : 2;
+    if (_drawingFeatureName == null ||
+        _measurePts.length < minimumPoints ||
+        widget.projectLocked) {
+      return;
+    }
+    final points = List<LatLng>.unmodifiable(_measurePts);
+    final layer = MapLayer(
+      id: widget.layers.nextId(),
+      name: _drawingFeatureName!,
+      kind: LayerKind.vector,
+    )
+      ..isRecordedFeature = true
+      ..remarks = _drawingFeatureRemarks
+      ..extent = LatLngBounds.fromPoints(points);
+    if (_drawingFeatureIsPolygon) {
+      layer.polygons = [
+        Polygon(
+          points: points,
+          color: Colors.greenAccent.withOpacity(0.2),
+          borderColor: Colors.greenAccent,
+          borderStrokeWidth: 2,
+        ),
+      ];
+    } else {
+      layer.lines = [
+        Polyline(
+          points: points,
+          color: Colors.lightBlueAccent,
+          strokeWidth: 3,
+        ),
+      ];
+    }
+    widget.layers.add(layer, zoom: false);
+    widget.onGeometrySaved(layer);
+    _safeSetState(() {
+      _measurePts.clear();
+      _drawingFeatureName = null;
+      _drawingFeatureRemarks = '';
+      _tool = 'rubber';
+    });
+    _showMsg('${layer.name} saved to feature list');
   }
 
   void zoomToExtents() => _zoomToFit();
@@ -1320,7 +1396,33 @@ class MapPageState extends State<MapPage> {
     _safeSetState(() {
       _currentCenter = point;
       _currentZoom = 19.0;
+      _searchHighlight = point;
     });
+    _searchHighlightTimer?.cancel();
+    _searchHighlightTimer = Timer(const Duration(seconds: 5), () {
+      _safeSetState(() => _searchHighlight = null);
+    });
+  }
+
+  void zoomToPoints(List<LatLng> points) {
+    if (!_ready || points.isEmpty) return;
+    _followGps = false;
+    _fitBoundsSafe(LatLngBounds.fromPoints(points));
+  }
+
+  void beginMovingPoint(int index) {
+    if (widget.projectLocked ||
+        index < 0 ||
+        index >= widget.savedPoints.length) {
+      return;
+    }
+    _safeSetState(() {
+      _movingPointIdx = index;
+      _tool = 'rubber';
+    });
+    _showMsg(
+      'Tap a new location for ${index < widget.savedNames.length ? widget.savedNames[index] : 'P${index + 1}'}',
+    );
   }
 
   void _openCompactLayersDialog() {
@@ -1418,6 +1520,32 @@ class MapPageState extends State<MapPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _openPhotoPreview(MapLayer layer) async {
+    final image = layer.image;
+    if (image == null || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          layer.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: SizedBox(
+          width: 320,
+          height: 240,
+          child: Image(image: image, fit: BoxFit.contain),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }
@@ -2267,10 +2395,24 @@ class MapPageState extends State<MapPage> {
               ),
             ),
           ],
+          if (_drawingFeatureName != null &&
+              _measurePts.length >= (_drawingFeatureIsPolygon ? 3 : 2))
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Save ${_drawingFeatureName!}',
+              onPressed: _saveMeasurementFeature,
+              icon: const Icon(
+                Icons.save,
+                size: 18,
+                color: Colors.greenAccent,
+              ),
+            ),
           const SizedBox(width: 4),
           InkWell(
             onTap: () => _safeSetState(() {
               _measurePts.clear();
+              _drawingFeatureName = null;
+              _drawingFeatureRemarks = '';
               _tool = 'rubber';
             }),
             child: const Icon(Icons.close, size: 18),
@@ -2539,6 +2681,29 @@ class MapPageState extends State<MapPage> {
     );
   }
 
+  Widget _buildMeasureControls() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _floatBtn(
+          icon: Icons.straighten,
+          tip: 'Measure distance',
+          color: _tool == 'dist' ? Colors.cyanAccent : Colors.white,
+          active: _tool == 'dist',
+          onTap: () => activateTool('dist'),
+        ),
+        const SizedBox(width: 6),
+        _floatBtn(
+          icon: Icons.pentagon_outlined,
+          tip: 'Measure area',
+          color: _tool == 'area' ? Colors.greenAccent : Colors.white,
+          active: _tool == 'area',
+          onTap: () => activateTool('area'),
+        ),
+      ],
+    );
+  }
+
   Widget _zoomClusterBtn(
     IconData icon,
     String tip,
@@ -2722,6 +2887,40 @@ class MapPageState extends State<MapPage> {
               ),
             ],
           ),
+
+      if (widget.layers.showPhotos)
+        MarkerLayer(
+          markers: [
+            for (final layer in widget.layers.layers)
+              if (layer.visible &&
+                  layer.kind == LayerKind.image &&
+                  layer.name.startsWith('Photo_') &&
+                  layer.extent != null)
+                Marker(
+                  point: LatLng(
+                    (layer.extent!.southWest.latitude +
+                            layer.extent!.northEast.latitude) /
+                        2,
+                    (layer.extent!.southWest.longitude +
+                            layer.extent!.northEast.longitude) /
+                        2,
+                  ),
+                  width: 34,
+                  height: 38,
+                  child: GestureDetector(
+                    onTap: () => _openPhotoPreview(layer),
+                    child: const CircleAvatar(
+                      backgroundColor: Colors.deepPurple,
+                      child: Icon(
+                        Icons.photo_camera,
+                        color: Colors.white,
+                        size: 19,
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        ),
 
       // Imported Vectors (DXF / KML / GeoJSON)
       for (final l in widget.layers.layers)
@@ -2923,6 +3122,31 @@ class MapPageState extends State<MapPage> {
           ],
         ),
 
+      if (_searchHighlight != null)
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: _searchHighlight!,
+              width: 42,
+              height: 42,
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.orangeAccent, width: 3),
+                  color: Colors.orangeAccent.withOpacity(0.18),
+                ),
+                child: const Center(
+                  child: Icon(
+                    Icons.search,
+                    size: 18,
+                    color: Colors.orangeAccent,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+
       // Rover accuracy circle + position crosshair
       if (rover != null && widget.fix.hAcc < 90.0)
         CircleLayer(
@@ -3029,7 +3253,7 @@ class MapPageState extends State<MapPage> {
         // Right-side Floating Import / Layer / Measure Menu (safe gap above zoom)
         Positioned(
           top: 64,
-          bottom: 230,
+          bottom: 176,
           right: 10,
           child: Align(
             alignment: Alignment.bottomRight,
@@ -3043,73 +3267,22 @@ class MapPageState extends State<MapPage> {
         // Bottom-left Dynamic Scale Bar
         Positioned(
           left: 10,
-          bottom: 72,
+          bottom: 60,
           child: _scaleBar(),
         ),
 
         // Bottom-right Compact Zoom Cluster (+, -, Fit, Rover)
         Positioned(
           right: 10,
-          bottom: 72,
+          bottom: 12,
           child: _buildZoomCluster(),
         ),
 
-        // Bottom Survey Action Bar
+        // Bottom-left measurement shortcuts
         Positioned(
           left: 10,
-          right: 10,
-          bottom: 10,
-          child: Row(
-            children: [
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1A2230),
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(0, 50),
-                  side: const BorderSide(color: Colors.white24),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                onPressed: widget.onOpenPointsTab,
-                icon: const Icon(Icons.list_alt, color: Colors.cyanAccent),
-                label: Text(
-                  '${widget.savedPoints.length}',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: widget.projectLocked
-                        ? Colors.red.shade900
-                        : const Color(0xFF00E676),
-                    foregroundColor:
-                        widget.projectLocked ? Colors.white : Colors.black,
-                    minimumSize: const Size.fromHeight(50),
-                    elevation: 6,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  onPressed: widget.onRecordPoint,
-                  icon: Icon(
-                    widget.projectLocked ? Icons.lock : Icons.add_circle,
-                    size: 24,
-                  ),
-                  label: Text(
-                    widget.projectLocked ? 'PROJECT LOCKED' : 'RECORD POINT',
-                  ),
-                ),
-              ),
-            ],
-          ),
+          bottom: 12,
+          child: _buildMeasureControls(),
         ),
       ],
     );
