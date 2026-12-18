@@ -2,19 +2,33 @@ package __PACKAGE__
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import java.io.ByteArrayOutputStream
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterActivity(), SensorEventListener {
 
     companion object {
         const val CHANNEL = "mfplus/background_service"
+        const val CAMERA_CHANNEL = "mfplus/camera"
+        const val COMPASS_CHANNEL = "mfplus/compass"
+        private const val CAMERA_REQUEST_CODE = 4102
     }
+
+    private var pendingCameraResult: MethodChannel.Result? = null
+    private var compassEvents: EventChannel.EventSink? = null
+    private var sensorManager: SensorManager? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -81,5 +95,100 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CAMERA_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "capture") {
+                    result.notImplemented()
+                } else if (pendingCameraResult != null) {
+                    result.error("CAMERA_BUSY", "A camera request is already active", null)
+                } else {
+                    val intent = Intent("android.media.action.IMAGE_CAPTURE")
+                    if (intent.resolveActivity(packageManager) == null) {
+                        result.error("CAMERA_UNAVAILABLE", "No camera app is available", null)
+                    } else {
+                        pendingCameraResult = result
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, CAMERA_REQUEST_CODE)
+                        } catch (e: Exception) {
+                            pendingCameraResult = null
+                            result.error("CAMERA_FAILED", e.message, null)
+                        }
+                    }
+                }
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, COMPASS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    compassEvents = events
+                    sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                    val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                    if (sensor == null) {
+                        events?.error(
+                            "COMPASS_UNAVAILABLE",
+                            "Rotation sensor is unavailable",
+                            null
+                        )
+                    } else {
+                        sensorManager?.registerListener(
+                            this@MainActivity,
+                            sensor,
+                            SensorManager.SENSOR_DELAY_UI
+                        )
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    sensorManager?.unregisterListener(this@MainActivity)
+                    compassEvents = null
+                }
+            })
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != CAMERA_REQUEST_CODE) return
+
+        val result = pendingCameraResult
+        pendingCameraResult = null
+        if (result == null) return
+        if (resultCode != RESULT_OK) {
+            result.success(null)
+            return
+        }
+
+        val bitmap = data?.extras?.get("data") as? Bitmap
+        if (bitmap == null) {
+            result.error("CAMERA_EMPTY", "Camera returned no image", null)
+            return
+        }
+        val bytes = ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)
+            output.toByteArray()
+        }
+        result.success(bytes)
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type != Sensor.TYPE_ROTATION_VECTOR) return
+        val rotation = FloatArray(9)
+        val orientation = FloatArray(3)
+        SensorManager.getRotationMatrixFromVector(rotation, event.values)
+        SensorManager.getOrientation(rotation, orientation)
+        val heading = (Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0
+        compassEvents?.success(heading)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    override fun onDestroy() {
+        sensorManager?.unregisterListener(this)
+        compassEvents = null
+        pendingCameraResult?.error("CAMERA_CANCELLED", "Activity was destroyed", null)
+        pendingCameraResult = null
+        super.onDestroy()
     }
 }

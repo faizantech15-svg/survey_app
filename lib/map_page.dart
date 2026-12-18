@@ -876,6 +876,7 @@ class MapPage extends StatefulWidget {
   const MapPage({
     super.key,
     required this.fix,
+    required this.statusColor,
     required this.projectLocked,
     required this.savedPoints,
     required this.savedNames,
@@ -895,6 +896,7 @@ class MapPage extends StatefulWidget {
   });
 
   final GnssFix fix;
+  final Color statusColor;
   final bool projectLocked;
   final List<LatLng> savedPoints;
   final List<String> savedNames;
@@ -1306,6 +1308,18 @@ class MapPageState extends State<MapPage> {
     _safeSetState(() {
       _tool = tool;
       _measurePts.clear();
+    });
+  }
+
+  void zoomToExtents() => _zoomToFit();
+
+  void focusCoordinate(LatLng point) {
+    if (!_ready) return;
+    _followGps = false;
+    _map.move(point, 19.0);
+    _safeSetState(() {
+      _currentCenter = point;
+      _currentZoom = 19.0;
     });
   }
 
@@ -2918,7 +2932,7 @@ class MapPageState extends State<MapPage> {
               radius: widget.fix.hAcc.clamp(0.05, 50.0),
               useRadiusInMeter: true,
               color: Colors.cyanAccent.withOpacity(0.16),
-              borderColor: Colors.cyanAccent.withOpacity(0.7),
+              borderColor: widget.statusColor.withOpacity(0.7),
               borderStrokeWidth: 1.5,
             ),
           ],
@@ -2933,15 +2947,8 @@ class MapPageState extends State<MapPage> {
               child: Container(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: widget.fix.fixQuality == 4
-                      ? Colors.greenAccent.withOpacity(0.28)
-                      : Colors.cyanAccent.withOpacity(0.25),
-                  border: Border.all(
-                    color: widget.fix.fixQuality == 4
-                        ? Colors.greenAccent
-                        : Colors.cyanAccent,
-                    width: 2.2,
-                  ),
+                  color: widget.statusColor.withOpacity(0.25),
+                  border: Border.all(color: widget.statusColor, width: 2.2),
                 ),
                 child: Center(
                   child: Container(
@@ -2949,9 +2956,7 @@ class MapPageState extends State<MapPage> {
                     height: 8,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: widget.fix.fixQuality == 4
-                          ? Colors.greenAccent
-                          : Colors.cyanAccent,
+                      color: widget.statusColor,
                     ),
                   ),
                 ),

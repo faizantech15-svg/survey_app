@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_classic/flutter_blue_classic.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -187,7 +188,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   String _activeVoiceName = 'Auto Female (en-IN / en-US)';
   String _lastSpokenText = '';
   DateTime _lastSpokenAt = DateTime.fromMillisecondsSinceEpoch(0);
-  int _lastFixQuality = 0;
 
   bool _trackRecord = false;
   String _trackName = 'Track 1';
@@ -216,8 +216,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _roverConnected = false;
   bool _usingInternalGps = false;
   DateTime? _lastRoverPacketTime;
+  DateTime? _lastGgaPacketTime;
+  DateTime? _lastGsaPacketTime;
+  DateTime? _lastGstPacketTime;
   Timer? _watchdogTimer;
   StreamSubscription<Position>? _phoneGpsSub;
+  final StreamController<List<String>> _nmeaLineStream =
+      StreamController<List<String>>.broadcast();
 
   Socket? _ntripSocket;
   bool _ntripConnected = false;
@@ -232,10 +237,19 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   GnssFix _fix = GnssFix();
   final Map<String, _SatelliteSignal> _satelliteSignals = {};
+  final List<String> _recentNmea = [];
   final List<LatLng> _savedPoints = [];
   final List<String> _savedNames = [];
   final List<double> _savedAlts = [];
   final List<String> _savedQualities = [];
+  final List<String> _savedRemarks = [];
+  final List<Map<String, String>> _savedAttributes = [];
+  final List<String> _projectAttributeNames = [];
+  bool _drawingMode = false;
+  final Map<String, String> _displaySettings = {
+    'distance': 'Meter',
+    'area': 'Katha / Decimal',
+  };
 
   String _mapTool = 'rubber';
   int? _stakeIndex;
@@ -257,12 +271,18 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   static const MethodChannel _bgChannel = MethodChannel(
     'mfplus/background_service',
   );
+  static const MethodChannel _cameraChannel = MethodChannel('mfplus/camera');
+  static const EventChannel _compassChannel = EventChannel('mfplus/compass');
+  late final Stream<double> _compassStream = _compassChannel
+      .receiveBroadcastStream()
+      .map((value) => (value as num).toDouble());
   bool _bgServiceOn = false;
   bool _bgSyncing = false;
   bool _bgSyncAgain = false;
   bool _bgNotifAsked = false;
   bool _bgWarned = false;
   String _bgLastText = '';
+  bool _lastRtkFixed = false;
 
   @override
   void initState() {
@@ -463,13 +483,51 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _toast('Testing voice: $_activeVoiceName', seconds: 2);
   }
 
-  void _handleFixQualityTransition(int newQuality) {
-    if (newQuality == 4 && _lastFixQuality != 4) {
+  double? get _currentDiffAgeSeconds {
+    final receiverAge = _fix.diffAgeSeconds;
+    final lastGga = _lastGgaPacketTime;
+    if (receiverAge == null || lastGga == null) return null;
+    return receiverAge + DateTime.now().difference(lastGga).inMilliseconds / 1000;
+  }
+
+  bool get _isRtkFixed =>
+      _roverConnected &&
+      !_usingInternalGps &&
+      _fix.fixQuality == 4 &&
+      _fix.sats >= 12 &&
+      _fix.pdop.isFinite &&
+      _fix.pdop <= 2.0 &&
+      _fix.hdop.isFinite &&
+      _fix.hdop <= 1.5 &&
+      _fix.hasMeasuredAccuracy &&
+      _isRecentReceiverValue(_lastGsaPacketTime) &&
+      _isRecentReceiverValue(_lastGstPacketTime) &&
+      _fix.hAcc.isFinite &&
+      _fix.hAcc <= 0.05 &&
+      _fix.vAcc.isFinite &&
+      _fix.vAcc <= 0.08 &&
+      (_currentDiffAgeSeconds?.isFinite ?? false) &&
+      _currentDiffAgeSeconds! <= 5.0;
+
+  bool _isRecentReceiverValue(DateTime? time) =>
+      time != null &&
+      DateTime.now().difference(time) <= const Duration(seconds: 5);
+
+  void _handleFixQualityTransition() {
+    final isFixed = _isRtkFixed;
+    if (isFixed && !_lastRtkFixed) {
       _speak('RTK Fixed.');
-    } else if (_lastFixQuality == 4 && newQuality != 4) {
+    } else if (_lastRtkFixed && !isFixed) {
       _speak('RTK Fix lost.');
     }
-    _lastFixQuality = newQuality;
+    _lastRtkFixed = isFixed;
+  }
+
+  void _updateFix(GnssFix next) {
+    final wasFixed = _isRtkFixed;
+    setState(() => _fix = next);
+    if (wasFixed != _isRtkFixed) setState(() {});
+    _handleFixQualityTransition();
   }
 
   // ---- Preferences & Survey Storage ---------------------------------------
@@ -479,6 +537,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _savedNames.clear();
     _savedAlts.clear();
     _savedQualities.clear();
+    _savedRemarks.clear();
+    _savedAttributes.clear();
     if (ptsJson == null || ptsJson.isEmpty) return;
     try {
       final decoded = jsonDecode(ptsJson);
@@ -500,6 +560,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final alt = (item['alt'] as num?)?.toDouble() ?? 0.0;
         _savedAlts.add(alt.isFinite ? alt : 0.0);
         _savedQualities.add(item['q']?.toString() ?? 'GPS');
+        _savedRemarks.add(item['remarks']?.toString() ?? '');
+        final attributes = item['attributes'];
+        _savedAttributes.add(
+          attributes is Map
+              ? attributes.map(
+                  (key, value) =>
+                      MapEntry(key.toString(), value.toString()),
+                )
+              : <String, String>{},
+        );
       }
     } catch (_) {}
   }
@@ -549,6 +619,25 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         }
       }
       _selectedCorsProfile = prefs.getString('cors_profile_selected');
+      final attributeJson = prefs.getString('project_attributes_$_projectName');
+      if (attributeJson != null) {
+        try {
+          final decoded = jsonDecode(attributeJson);
+          if (decoded is List) {
+            _projectAttributeNames
+              ..clear()
+              ..addAll(decoded.map((value) => value.toString()));
+          }
+        } on FormatException {
+          _projectAttributeNames.clear();
+        }
+      } else {
+        _projectAttributeNames.clear();
+      }
+      _displaySettings['distance'] =
+          prefs.getString('units_distance') ?? 'Meter';
+      _displaySettings['area'] =
+          prefs.getString('units_area') ?? 'Katha / Decimal';
 
       final ptsJson =
           prefs.getString('pts_$_projectName') ??
@@ -575,6 +664,18 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     await prefs.setString('ntrip_user', _userCtrl.text.trim());
     await prefs.setString('ntrip_pass', _passCtrl.text.trim());
     await prefs.setString('cors_profiles', jsonEncode(_corsProfiles));
+    await prefs.setString(
+      'units_distance',
+      _displaySettings['distance'] ?? 'Meter',
+    );
+    await prefs.setString(
+      'units_area',
+      _displaySettings['area'] ?? 'Katha / Decimal',
+    );
+    await prefs.setString(
+      'project_attributes_$_projectName',
+      jsonEncode(_projectAttributeNames),
+    );
     if (_selectedCorsProfile != null) {
       await prefs.setString('cors_profile_selected', _selectedCorsProfile!);
     }
@@ -589,6 +690,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         'lon': _savedPoints[i].longitude,
         'alt': i < _savedAlts.length ? _savedAlts[i] : 0.0,
         'q': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
+        'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
+        'attributes': i < _savedAttributes.length
+            ? _savedAttributes[i]
+            : <String, String>{},
       };
     });
     await prefs.setString('pts_$_projectName', jsonEncode(data));
@@ -602,8 +707,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final diff = DateTime.now().difference(_lastRoverPacketTime!).inSeconds;
         if (diff >= 3 && !_usingInternalGps) {
           setState(() => _usingInternalGps = true);
-          _handleFixQualityTransition(1);
+          _handleFixQualityTransition();
         }
+      }
+      final currentlyFixed = _isRtkFixed;
+      if (currentlyFixed != _lastRtkFixed) {
+        if (mounted) setState(() {});
+        _handleFixQualityTransition();
       }
     });
   }
@@ -627,22 +737,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ).listen((pos) {
           if (!_roverConnected || _usingInternalGps) {
             if (!mounted) return;
-            _handleFixQualityTransition(1);
-            setState(() {
-              _usingInternalGps = true;
-              _fix = GnssFix(
-                lat: pos.latitude,
-                lon: pos.longitude,
-                alt: pos.altitude,
-                fixQuality: 1,
-                sats: 12,
-                hdop: 1.0,
-                hAcc: pos.accuracy,
-                vAcc: pos.altitudeAccuracy > 0
-                    ? pos.altitudeAccuracy
-                    : pos.accuracy * 1.5,
-              );
-            });
+            setState(() => _usingInternalGps = true);
+            _updateFix(
+              GnssFix(
+                  lat: pos.latitude,
+                  lon: pos.longitude,
+                  alt: pos.altitude,
+                  fixQuality: 1,
+                  sats: 12,
+                  hdop: 1.0,
+                  pdop: 1.0,
+                  hAcc: pos.accuracy,
+                  vAcc: pos.altitudeAccuracy > 0
+                      ? pos.altitudeAccuracy
+                      : pos.accuracy * 1.5,
+                ),
+            );
           }
         }, onError: (_) {});
   }
@@ -709,12 +819,20 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final line = _nmeaBuffer.substring(0, idx).trim();
       _nmeaBuffer = _nmeaBuffer.substring(idx + 1);
       if (!line.startsWith('\$') || !_nmeaChecksumOk(line)) continue;
+      _recentNmea.add(line);
+      if (_recentNmea.length > 100) _recentNmea.removeAt(0);
+      _nmeaLineStream.add(List<String>.unmodifiable(_recentNmea));
       if (line.contains('GSV')) _updateSatelliteSignals(line);
+      final receivedAt = DateTime.now();
+      if (line.contains('GGA')) _lastGgaPacketTime = receivedAt;
       final updated = _nmea.parseLine(line);
       if (updated == null || !mounted) continue;
+      if (line.contains('GSA')) _lastGsaPacketTime = receivedAt;
+      if (line.contains('GST')) {
+        _lastGstPacketTime = updated.hasMeasuredAccuracy ? receivedAt : null;
+      }
       _recordTrack(updated);
-      _handleFixQualityTransition(updated.fixQuality);
-      setState(() => _fix = updated);
+      _updateFix(updated);
       if (line.contains('GGA')) _forwardGga(line);
     }
   }
@@ -802,6 +920,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _roverConnected = true;
         _usingInternalGps = false;
         _lastRoverPacketTime = DateTime.now();
+        _lastGgaPacketTime = null;
+        _lastGsaPacketTime = null;
+        _lastGstPacketTime = null;
       });
       unawaited(_syncBackgroundService());
       _speak('Rover connected.');
@@ -852,6 +973,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _roverConnected = true;
         _usingInternalGps = false;
         _lastRoverPacketTime = DateTime.now();
+        _lastGgaPacketTime = null;
+        _lastGsaPacketTime = null;
+        _lastGstPacketTime = null;
       });
       unawaited(_syncBackgroundService());
       _speak('Rover connected.');
@@ -874,13 +998,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _btConn?.dispose();
     } catch (_) {}
     if (!mounted) return;
-    _lastFixQuality = 0;
     setState(() {
       _usbPort = null;
       _btConn = null;
       _roverConnected = false;
       _usingInternalGps = true;
     });
+    _handleFixQualityTransition();
     unawaited(_syncBackgroundService());
     if (wasConnected) {
       _speak('Rover disconnected.');
@@ -1132,7 +1256,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   String _qualityText(int q) {
     switch (q) {
       case 4:
-        return 'RTK FIXED';
+        return _usingInternalGps
+            ? 'PHONE GPS'
+            : _isRtkFixed
+                ? 'RTK FIXED'
+                : 'RTK FLOAT';
       case 5:
         return 'RTK FLOAT';
       case 2:
@@ -1147,22 +1275,25 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   Color _qualityColor(int q) {
     switch (q) {
       case 4:
-        return Colors.greenAccent;
+        return _isRtkFixed ? Colors.greenAccent : Colors.amberAccent;
       case 5:
-        return Colors.orangeAccent;
+        return Colors.amberAccent;
       case 2:
-        return Colors.orangeAccent;
+        return Colors.amberAccent;
       case 1:
-        return Colors.lightBlueAccent;
+        return Colors.redAccent;
       default:
         return Colors.redAccent;
     }
   }
 
   Color _liveFixColor() {
-    if (_roverConnected) return _qualityColor(_fix.fixQuality);
-    if (_usingInternalGps && _fix.fixQuality == 1) {
-      return Colors.lightBlueAccent;
+    if (_usingInternalGps) return Colors.redAccent;
+    if (_fix.fixQuality == 4) {
+      return _isRtkFixed ? Colors.greenAccent : Colors.amberAccent;
+    }
+    if (_fix.fixQuality == 5 || _fix.fixQuality == 2) {
+      return Colors.amberAccent;
     }
     return Colors.redAccent;
   }
@@ -1523,7 +1654,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     return '$prefix${n + 1}';
   }
 
-  Future<void> _recordCurrentPoint() async {
+  Future<void> _recordCurrentPoint({
+    String remarks = '',
+    Map<String, String> attributes = const {},
+  }) async {
     if (_projectLocked) {
       _showProjectLockedAlert();
       return;
@@ -1532,7 +1666,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _toast('No GPS position available');
       return;
     }
-    if (_fix.fixQuality != 4) {
+    if (!_isRtkFixed) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -1560,13 +1694,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _savedNames.add(name);
       _savedAlts.add(_fix.alt ?? 0.0);
       _savedQualities.add(_qualityText(_fix.fixQuality));
+      _savedRemarks.add(remarks.trim());
+      _savedAttributes.add(Map<String, String>.from(attributes));
     });
     _savePointsToPrefs();
     _speak('Point saved.');
     _toast('$name saved (${_qualityText(_fix.fixQuality)})', seconds: 1);
   }
 
-  void _addManualPoint(String name, double lat, double lon) {
+  void _addManualPoint(
+    String name,
+    double lat,
+    double lon, {
+    String remarks = '',
+    Map<String, String> attributes = const {},
+    bool persist = true,
+  }) {
     if (_projectLocked) {
       _showProjectLockedAlert();
       return;
@@ -1576,8 +1719,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _savedNames.add(name);
       _savedAlts.add(0.0);
       _savedQualities.add('MANUAL');
+      _savedRemarks.add(remarks.trim());
+      _savedAttributes.add(Map<String, String>.from(attributes));
     });
-    _savePointsToPrefs();
+    if (persist) _savePointsToPrefs();
     _speak('Point saved.');
   }
 
@@ -1604,6 +1749,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (idx < _savedNames.length) _savedNames.removeAt(idx);
       if (idx < _savedAlts.length) _savedAlts.removeAt(idx);
       if (idx < _savedQualities.length) _savedQualities.removeAt(idx);
+      if (idx < _savedRemarks.length) _savedRemarks.removeAt(idx);
+      if (idx < _savedAttributes.length) _savedAttributes.removeAt(idx);
       _stakeIndex = null;
     });
     _savePointsToPrefs();
@@ -1692,6 +1839,1036 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
   }
 
+    Future<String> _projectJson() async => jsonEncode({
+      'format': 'mfplus-project-v1',
+      'project': _projectName,
+      'company': _companyName,
+      'coordinateSystem': 'WGS84 / UTM Zone 45N',
+      'points': List.generate(_savedPoints.length, (i) {
+        final point = _savedPoints[i];
+        return {
+          'name': i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+          'lat': point.latitude,
+          'lon': point.longitude,
+          'alt': i < _savedAlts.length ? _savedAlts[i] : 0.0,
+          'q': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
+          'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
+          'attributes': i < _savedAttributes.length
+              ? _savedAttributes[i]
+              : <String, String>{},
+        };
+      }),
+      'track': _track
+          .map((point) => [point.latitude, point.longitude])
+          .toList(),
+      'attributes': _projectAttributeNames,
+    });
+
+    Future<void> _shareProject() async {
+      try {
+        final dir = await _exportDir();
+        final file = File('${dir.path}/${_safeFilePrefix()}_project.json');
+        await file.writeAsString(await _projectJson());
+        await Share.shareXFiles(
+          [XFile(file.path)],
+          subject: '$_projectName Survey Project',
+        );
+      } catch (error) {
+        _toast('Project share failed: $error');
+      }
+    }
+
+    Future<void> _exportGeoJson() async {
+      try {
+        final features = <Map<String, dynamic>>[];
+        for (var i = 0; i < _savedPoints.length; i++) {
+          final point = _savedPoints[i];
+          features.add({
+            'type': 'Feature',
+            'properties': {
+              'name': i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+              'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
+              'quality': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
+              'attributes': i < _savedAttributes.length
+                  ? _savedAttributes[i]
+                  : <String, String>{},
+            },
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [point.longitude, point.latitude],
+            },
+          });
+        }
+        if (_track.length > 1) {
+          features.add({
+            'type': 'Feature',
+            'properties': {'name': _trackName, 'type': 'track'},
+            'geometry': {
+              'type': 'LineString',
+              'coordinates': _track
+                  .map((point) => [point.longitude, point.latitude])
+                  .toList(),
+            },
+          });
+        }
+        for (final layer in _layers.layers) {
+          for (var i = 0; i < layer.lines.length; i++) {
+            features.add({
+              'type': 'Feature',
+              'properties': {'name': '${layer.name} Line ${i + 1}'},
+              'geometry': {
+                'type': 'LineString',
+                'coordinates': layer.lines[i].points
+                    .map((point) => [point.longitude, point.latitude])
+                    .toList(),
+              },
+            });
+          }
+          for (var i = 0; i < layer.polygons.length; i++) {
+            features.add({
+              'type': 'Feature',
+              'properties': {'name': '${layer.name} Polygon ${i + 1}'},
+              'geometry': {
+                'type': 'Polygon',
+                'coordinates': [
+                  [
+                    ...layer.polygons[i].points
+                        .map((point) => [point.longitude, point.latitude]),
+                    [
+                      layer.polygons[i].points.first.longitude,
+                      layer.polygons[i].points.first.latitude,
+                    ],
+                  ],
+                ],
+              },
+            });
+          }
+        }
+        final file = File(
+          '${(await _exportDir()).path}/${_safeFilePrefix()}.geojson',
+        );
+        await file.writeAsString(
+          jsonEncode({'type': 'FeatureCollection', 'features': features}),
+        );
+        _toastShare('GeoJSON exported', file.path);
+      } catch (error) {
+        _toast('GeoJSON export failed: $error');
+      }
+    }
+
+    String _xmlEscape(String value) => value
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&apos;');
+
+    Future<void> _exportKml() async {
+      try {
+        final xml = StringBuffer(
+          '<?xml version="1.0" encoding="UTF-8"?>'
+          '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
+        );
+        xml.write('<name>${_xmlEscape(_projectName)}</name>');
+        for (var i = 0; i < _savedPoints.length; i++) {
+          final point = _savedPoints[i];
+          final name = i < _savedNames.length ? _savedNames[i] : 'P${i + 1}';
+          final remarks = i < _savedRemarks.length ? _savedRemarks[i] : '';
+          xml.write(
+            '<Placemark><name>${_xmlEscape(name)}</name><description>${_xmlEscape(remarks)}</description>'
+            '<Point><coordinates>${point.longitude},${point.latitude},${i < _savedAlts.length ? _savedAlts[i] : 0.0}</coordinates></Point></Placemark>',
+          );
+        }
+        for (var i = 0; i < _layers.layers.length; i++) {
+          final layer = _layers.layers[i];
+          for (var j = 0; j < layer.lines.length; j++) {
+            final coordinates = layer.lines[j].points
+                .map((point) => '${point.longitude},${point.latitude},0')
+                .join(' ');
+            xml.write(
+              '<Placemark><name>${_xmlEscape('${layer.name} Line ${j + 1}')}</name><LineString><coordinates>$coordinates</coordinates></LineString></Placemark>',
+            );
+          }
+          for (var j = 0; j < layer.polygons.length; j++) {
+            final coordinates = [
+              ...layer.polygons[j].points,
+              layer.polygons[j].points.first,
+            ].map((point) => '${point.longitude},${point.latitude},0').join(' ');
+            xml.write(
+              '<Placemark><name>${_xmlEscape('${layer.name} Polygon ${j + 1}')}</name>'
+              '<Polygon><outerBoundaryIs><LinearRing><coordinates>$coordinates</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>',
+            );
+          }
+        }
+        if (_track.length > 1) {
+          final coordinates = _track
+              .map((point) => '${point.longitude},${point.latitude},0')
+              .join(' ');
+          xml.write(
+            '<Placemark><name>${_xmlEscape(_trackName)}</name><LineString><coordinates>$coordinates</coordinates></LineString></Placemark>',
+          );
+        }
+        xml.write('</Document></kml>');
+        final file = File('${(await _exportDir()).path}/${_safeFilePrefix()}.kml');
+        await file.writeAsString(xml.toString());
+        _toastShare('KML exported', file.path);
+      } catch (error) {
+        _toast('KML export failed: $error');
+      }
+    }
+
+    Future<void> _showExportProjectDialog() async {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Export Project'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.table_chart),
+                title: const Text('CSV'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _exportCsv();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.architecture),
+                title: const Text('DXF · UTM 45N'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _exportDxf();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.map),
+                title: const Text('KML'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _exportKml();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.data_object),
+                title: const Text('GeoJSON'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _exportGeoJson();
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    List<String> _parseCsvRow(String row) {
+      final values = <String>[];
+      final value = StringBuffer();
+      var quoted = false;
+      for (var i = 0; i < row.length; i++) {
+        final char = row[i];
+        if (char == '"') {
+          if (quoted && i + 1 < row.length && row[i + 1] == '"') {
+            value.write('"');
+            i++;
+          } else {
+            quoted = !quoted;
+          }
+        } else if (char == ',' && !quoted) {
+          values.add(value.toString().trim());
+          value.clear();
+        } else {
+          value.write(char);
+        }
+      }
+      values.add(value.toString().trim());
+      return values;
+    }
+
+    Future<String?> _pickTextFile(List<String> extensions) async {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: extensions,
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return null;
+      final file = result.files.single;
+      if (file.bytes != null) return utf8.decode(file.bytes!);
+      final path = file.path;
+      if (path == null) throw StateError('Selected file has no readable path');
+      return File(path).readAsString();
+    }
+
+    Future<void> _importProjectFile() async {
+      if (_projectLocked) {
+        _showProjectLockedAlert();
+        return;
+      }
+      try {
+        final content = await _pickTextFile(['csv', 'json']);
+        if (content == null) return;
+        if (content.trimLeft().startsWith('{')) {
+          final decoded = jsonDecode(content);
+          if (decoded is! Map || decoded['points'] is! List) {
+            throw const FormatException('Project JSON has no points list.');
+          }
+          _appendImportedPoints(decoded['points'] as List);
+          final fields = decoded['attributes'];
+          if (fields is List) {
+            _projectAttributeNames
+              ..clear()
+              ..addAll(fields.map((value) => value.toString()));
+          }
+        } else {
+          _importCsvText(content);
+        }
+        await _savePointsToPrefs();
+        await _saveSettings();
+        _toast('Project data imported');
+      } on FormatException catch (error) {
+        _toast('Import format error: ${error.message}');
+      } catch (error) {
+        _toast('Project import failed: $error');
+      }
+    }
+
+    void _importCsvText(String content) {
+      final rows = const LineSplitter()
+          .convert(content)
+          .where((row) => row.trim().isNotEmpty)
+          .toList();
+      if (rows.length < 2) throw const FormatException('CSV has no data rows.');
+      final headers = _parseCsvRow(rows.first)
+          .map((value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''))
+          .toList();
+      final latIndex = headers.indexWhere(
+        (header) => header == 'latitude' || header == 'lat',
+      );
+      final lonIndex = headers.indexWhere(
+        (header) => header == 'longitude' || header == 'lon' || header == 'long',
+      );
+      final northIndex = headers.indexWhere(
+        (header) => header == 'northing45n' || header == 'northing' || header == 'north',
+      );
+      final eastIndex = headers.indexWhere(
+        (header) => header == 'easting45n' || header == 'easting' || header == 'east',
+      );
+      if ((latIndex < 0 || lonIndex < 0) &&
+          (northIndex < 0 || eastIndex < 0)) {
+        throw const FormatException(
+          'CSV needs Latitude/Longitude or Northing/Easting columns.',
+        );
+      }
+      for (final row in rows.skip(1)) {
+        final values = _parseCsvRow(row);
+        final nameIndex = headers.indexWhere(
+          (header) => header == 'name' || header == 'pointid' || header == 'id',
+        );
+        final remarkIndex = headers.indexWhere(
+          (header) => header == 'remarks' || header == 'remark' || header == 'description',
+        );
+        double? lat;
+        double? lon;
+        if (latIndex >= 0 &&
+            lonIndex >= 0 &&
+            latIndex < values.length &&
+            lonIndex < values.length) {
+          lat = double.tryParse(values[latIndex]);
+          lon = double.tryParse(values[lonIndex]);
+        }
+        if ((lat == null || lon == null) &&
+            northIndex >= 0 &&
+            eastIndex >= 0 &&
+            northIndex < values.length &&
+            eastIndex < values.length) {
+          final north = double.tryParse(values[northIndex]);
+          final east = double.tryParse(values[eastIndex]);
+          if (north != null && east != null) {
+            final converted = SurveyUnits.utm45NToLatLon(north, east);
+            lat = converted[0];
+            lon = converted[1];
+          }
+        }
+        final name = nameIndex >= 0 && nameIndex < values.length
+            ? values[nameIndex]
+            : '';
+        final remarks = remarkIndex >= 0 && remarkIndex < values.length
+            ? values[remarkIndex]
+            : '';
+        if (lat == null || lon == null || !lat.isFinite || !lon.isFinite) {
+          continue;
+        }
+        _addManualPoint(
+          name.isEmpty ? _nextName('P') : name,
+          lat,
+          lon,
+          remarks: remarks,
+          persist: false,
+        );
+      }
+    }
+
+    void _appendImportedPoints(List<dynamic> points) {
+      var imported = 0;
+      for (final value in points) {
+        if (value is! Map) continue;
+        final lat = (value['lat'] as num?)?.toDouble();
+        final lon = (value['lon'] as num?)?.toDouble();
+        if (lat == null ||
+            lon == null ||
+            !lat.isFinite ||
+            !lon.isFinite ||
+            lat.abs() > 90 ||
+            lon.abs() > 180) {
+          continue;
+        }
+        final attributes = value['attributes'];
+        _addManualPoint(
+          value['name']?.toString().trim().isNotEmpty == true
+              ? value['name'].toString()
+              : _nextName('P'),
+          lat,
+          lon,
+          remarks: value['remarks']?.toString() ?? '',
+          attributes: attributes is Map
+              ? attributes.map(
+                  (key, entry) =>
+                      MapEntry(key.toString(), entry.toString()),
+                )
+              : const <String, String>{},
+        persist: false,
+        );
+        imported++;
+      }
+      if (imported == 0) throw const FormatException('No valid points found.');
+    }
+
+    Future<void> _saveTemplate() async {
+      final name = TextEditingController();
+      final templateName = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Save Survey Template'),
+          content: TextField(
+            controller: name,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Template name'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, name.text.trim()),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      name.dispose();
+      if (templateName == null || templateName.trim().isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      final template = await _projectJson();
+      await prefs.setString('template_${templateName.trim()}', template);
+      final names = prefs.getStringList('survey_templates') ?? [];
+      if (!names.contains(templateName.trim())) {
+        names.add(templateName.trim());
+        await prefs.setStringList('survey_templates', names);
+      }
+      _toast('Template saved: ${templateName.trim()}');
+    }
+
+    Future<void> _exportTemplate({bool share = false}) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final templateName = await showDialog<String>(
+          context: context,
+          builder: (ctx) {
+            final names = prefs.getStringList('survey_templates') ?? [];
+            return AlertDialog(
+              title: const Text('Select Template'),
+              content: SizedBox(
+                width: 300,
+                child: names.isEmpty
+                    ? const Text('No saved templates. Create one first.')
+                    : ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final name in names)
+                            ListTile(
+                              dense: true,
+                              title: Text(name),
+                              onTap: () => Navigator.pop(ctx, name),
+                            ),
+                        ],
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ],
+            );
+          },
+        );
+        if (templateName == null) return;
+        final json = prefs.getString('template_$templateName');
+        if (json == null) throw StateError('Saved template data is missing');
+        final file = File(
+          '${(await _exportDir()).path}/${_safeFilePrefix()}_${_safeFilePrefix()}.template.json',
+        );
+        await file.writeAsString(json);
+        if (share) {
+          await Share.shareXFiles(
+            [XFile(file.path)],
+            subject: '$templateName Survey Template',
+          );
+        } else {
+          _toastShare('Template exported', file.path);
+        }
+      } catch (error) {
+        _toast('Template export failed: $error');
+      }
+    }
+
+    Future<void> _importTemplate() async {
+      if (_projectLocked) {
+        _showProjectLockedAlert();
+        return;
+      }
+      try {
+        final content = await _pickTextFile(['json']);
+        if (content == null) return;
+        final decoded = jsonDecode(content);
+        if (decoded is! Map || decoded['points'] is! List) {
+          throw const FormatException('Template JSON has no points list.');
+        }
+        _appendImportedPoints(decoded['points'] as List);
+        await _savePointsToPrefs();
+        _toast('Template points added to $_projectName');
+      } on FormatException catch (error) {
+        _toast('Template format error: ${error.message}');
+      } catch (error) {
+        _toast('Template import failed: $error');
+      }
+    }
+
+    Future<void> _showFtpUploadDialog() async {
+      final host = TextEditingController();
+      final port = TextEditingController(text: '21');
+      final username = TextEditingController();
+      final password = TextEditingController();
+      final remotePath = TextEditingController(
+        text: '${_safeFilePrefix()}_project.json',
+      );
+      final values = await showDialog<List<String>>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Upload Project to FTP'),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final entry in [
+                    (host, 'FTP host'),
+                    (port, 'Port'),
+                    (username, 'Username'),
+                    (password, 'Password'),
+                    (remotePath, 'Remote file path'),
+                  ])
+                    TextField(
+                      controller: entry.$1,
+                      obscureText: entry.$2 == 'Password',
+                      keyboardType: entry.$2 == 'Port'
+                          ? TextInputType.number
+                          : TextInputType.text,
+                      decoration: InputDecoration(
+                        labelText: entry.$2,
+                        isDense: true,
+                      ),
+                    ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: Text(
+                      'Standard FTP does not encrypt credentials or project data. Use only a trusted network.',
+                      style: TextStyle(fontSize: 11, color: Colors.orangeAccent),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, [
+                host.text.trim(),
+                port.text.trim(),
+                username.text,
+                password.text,
+                remotePath.text.trim(),
+              ]),
+              child: const Text('Upload'),
+            ),
+          ],
+        ),
+      );
+      host.dispose();
+      port.dispose();
+      username.dispose();
+      password.dispose();
+      remotePath.dispose();
+      if (values == null) return;
+      if (values[0].isEmpty ||
+          int.tryParse(values[1]) == null ||
+          values[4].isEmpty) {
+        _toast('Enter a valid FTP host, port, and remote path');
+        return;
+      }
+      await _uploadProjectToFtp(
+        values[0],
+        int.parse(values[1]),
+        values[2],
+        values[3],
+        values[4],
+      );
+    }
+
+    Future<void> _uploadProjectToFtp(
+      String host,
+      int port,
+      String username,
+      String password,
+      String remotePath,
+    ) async {
+      Socket? control;
+      Socket? data;
+      StreamIterator<String>? replies;
+      try {
+        control = await Socket.connect(
+          host,
+          port,
+          timeout: const Duration(seconds: 12),
+        );
+        replies = StreamIterator<String>(
+          control.transform(utf8.decoder).transform(const LineSplitter()),
+        );
+
+        Future<String> readReply() async {
+          if (!await replies!.moveNext()) {
+            throw const SocketException('FTP server closed the connection');
+          }
+          var line = replies.current;
+          if (line.length >= 4 && line[3] == '-') {
+            final code = line.substring(0, 3);
+            do {
+              if (!await replies!.moveNext()) {
+                throw const SocketException('FTP server closed the connection');
+              }
+              line = replies.current;
+            } while (!line.startsWith('$code '));
+          }
+          return line;
+        }
+
+        Future<String> command(String value) async {
+          control!.write('$value\r\n');
+          await control.flush();
+          return readReply();
+        }
+
+        final greeting = await readReply();
+        if (!greeting.startsWith('220')) {
+          throw StateError('FTP greeting rejected: $greeting');
+        }
+        var response = await command('USER $username');
+        if (response.startsWith('331')) {
+          response = await command('PASS $password');
+        }
+        if (!response.startsWith('230')) {
+          throw StateError('FTP login failed: $response');
+        }
+        response = await command('TYPE I');
+        if (!response.startsWith('200')) {
+          throw StateError('FTP binary mode failed: $response');
+        }
+        response = await command('PASV');
+        final match = RegExp(
+          r'\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)',
+        ).firstMatch(response);
+        if (!response.startsWith('227') || match == null) {
+          throw StateError('FTP passive mode failed: $response');
+        }
+        final dataPort =
+            int.parse(match.group(5)!) * 256 + int.parse(match.group(6)!);
+        data = await Socket.connect(
+          host,
+          dataPort,
+          timeout: const Duration(seconds: 12),
+        );
+        response = await command('STOR $remotePath');
+        if (!response.startsWith('125') && !response.startsWith('150')) {
+          throw StateError('FTP upload could not start: $response');
+        }
+        data.add(utf8.encode(await _projectJson()));
+        await data.flush();
+        await data.close();
+        data = null;
+        response = await readReply();
+        if (!response.startsWith('226') && !response.startsWith('250')) {
+          throw StateError('FTP upload failed: $response');
+        }
+        await command('QUIT');
+        _toast('Project uploaded to FTP');
+      } catch (error) {
+        _toast('FTP upload failed: $error');
+      } finally {
+        await replies?.cancel();
+        data?.destroy();
+        control?.destroy();
+      }
+    }
+  Widget _drawerAction(
+    IconData icon,
+    String title,
+    VoidCallback action,
+  ) => ListTile(
+    dense: true,
+    leading: Icon(icon, size: 19, color: Colors.white70),
+    title: Text(title, style: const TextStyle(fontSize: 13)),
+    onTap: () {
+      Navigator.pop(context);
+      action();
+    },
+  );
+
+  Widget _drawerSection(
+    String title,
+    IconData icon,
+    List<Widget> children,
+  ) => ExpansionTile(
+    leading: Icon(icon, color: Colors.cyanAccent),
+    title: Text(
+      title,
+      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+    ),
+    childrenPadding: const EdgeInsets.only(left: 14),
+    children: children,
+  );
+
+  List<Widget> _buildDrawerSections() => [
+    _drawerSection(Icons.folder, 'Projects', [
+      _drawerAction(Icons.create_new_folder, 'New Project', _createSurvey),
+      _drawerAction(Icons.folder_open, 'Open / Manage Projects', _showCompactProjectPicker),
+      _drawerAction(Icons.tune, 'Project Settings', _showProjectSettings),
+      _drawerAction(Icons.list_alt, 'Project Attributes', _showProjectAttributes),
+    ]),
+    _drawerSection(Icons.map, 'Map & Data', [
+      _drawerAction(
+        Icons.layers,
+        'Layers',
+        () => _mapKey.currentState?.openCompactLayersDialog(),
+      ),
+      _drawerAction(Icons.search, 'Search / Go To', _showSearchDialog),
+      _drawerAction(Icons.zoom_out_map, 'Zoom Extents', () {
+        setState(() => _tabIndex = 2);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _mapKey.currentState?.zoomToExtents();
+        });
+      }),
+      _drawerAction(Icons.format_list_bulleted, 'Feature List', _showFeatureList),
+    ]),
+    _drawerSection(Icons.draw, 'UI Mode', [
+      _drawerAction(Icons.map_outlined, 'Map Mode', _showUiModeDialog),
+      _drawerAction(Icons.gesture, 'Drawing Mode', () => _setDrawingMode(true)),
+    ]),
+    _drawerSection(Icons.settings_input_antenna, 'Instruments', [
+      _drawerAction(Icons.sensors, 'External GNSS Connection', _showGnssConnectionDialog),
+      _drawerAction(Icons.info_outline, 'GNSS Status', _showGnssStatusDialog),
+      _drawerAction(Icons.satellite_alt, 'Skyplot', _showSkyplotDialog),
+      _drawerAction(Icons.cloud, 'NTRIP Client', _showCorsDialog),
+      _drawerAction(Icons.terminal, 'NMEA Monitor', _showNmeaMonitor),
+    ]),
+    _drawerSection(Icons.fiber_manual_record, 'Record', [
+      _drawerAction(Icons.add_location_alt, 'Feature', _showFeatureDialog),
+      _drawerAction(Icons.route, 'Track', _showTrackDialog),
+      _drawerAction(Icons.photo_camera, 'Photo', _captureGeotaggedPhoto),
+    ]),
+    _drawerSection(Icons.file_open, 'Import', [
+      _drawerAction(Icons.file_open, 'Import Project (CSV / JSON)', _importProjectFile),
+      _drawerAction(Icons.file_download, 'Import Template', _importTemplate),
+      _drawerAction(Icons.layers, 'Import Layer', _openImportSheet),
+      _drawerAction(Icons.table_chart, 'Import CSV', _importProjectFile),
+    ]),
+    _drawerSection(Icons.share, 'Share Project & Templates', [
+      _drawerAction(Icons.cloud_upload, 'Upload to FTP', _showFtpUploadDialog),
+      _drawerAction(Icons.share, 'Share Project', _shareProject),
+      _drawerAction(Icons.save_alt, 'Export Project', _showExportProjectDialog),
+      _drawerAction(Icons.bookmark_add, 'Save Template', _saveTemplate),
+      _drawerAction(
+        Icons.ios_share,
+        'Share Template',
+        () async {
+          await _saveTemplate();
+          await _exportTemplate(share: true);
+        },
+      ),
+      _drawerAction(Icons.file_upload, 'Export Template', _exportTemplate),
+    ]),
+    _drawerSection(Icons.more_horiz, 'Other', [
+      _drawerAction(Icons.explore, 'Compass', _showCompassDialog),
+      _drawerAction(Icons.settings, 'Settings', _showSettingsDialog),
+      _drawerAction(Icons.info_outline, 'About', _showAboutDialog),
+    ]),
+  ];
+
+  Future<void> _showCompactProjectPicker() async {
+    final surveys = await _listSurveys();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text('Projects (${surveys.length})'),
+          content: SizedBox(
+            width: 360,
+            height: MediaQuery.of(ctx).size.height * 0.48,
+            child: ListView(
+              children: [
+                for (final survey in surveys)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      survey.key == _projectName
+                          ? Icons.folder_open
+                          : Icons.folder,
+                      color: survey.key == _projectName
+                          ? Colors.greenAccent
+                          : Colors.white70,
+                    ),
+                    title: Text(
+                      survey.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text('${survey.value} points'),
+                    trailing: IconButton(
+                      tooltip: 'Lock / unlock project',
+                      icon: const Icon(Icons.lock_outline, size: 18),
+                      onPressed: () => _toggleProjectLock(
+                        survey.key,
+                        (callback) => update(callback),
+                      ),
+                    ),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await _openSurvey(survey.key);
+                      if (mounted) setState(() => _tabIndex = 2);
+                    },
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _createSurvey();
+              },
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('New'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _setDrawingMode(bool drawing) {
+    setState(() {
+      _drawingMode = drawing;
+      _tabIndex = 2;
+      if (!drawing) _mapTool = 'rubber';
+      _toolNonce++;
+    });
+    if (drawing) _toast('Drawing mode enabled — select a drawing tool');
+  }
+
+  Future<void> _showSettingsDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('Settings'),
+          content: SizedBox(
+            width: 340,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Female voice alerts'),
+                    value: _speechEnabled,
+                    onChanged: (value) {
+                      setState(() => _speechEnabled = value);
+                      _saveSettings();
+                      if (value) {
+                        _testVoice();
+                      } else {
+                        unawaited(_tts.stop());
+                      }
+                      update(() {});
+                    },
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _testVoice,
+                      icon: const Icon(Icons.volume_up, size: 18),
+                      label: const Text('Test voice'),
+                    ),
+                  ),
+                  DropdownButtonFormField<String>(
+                    value: _displaySettings['distance'],
+                    decoration: const InputDecoration(labelText: 'Distance units'),
+                    items: const ['Meter', 'Feet']
+                        .map((unit) => DropdownMenuItem(
+                              value: unit,
+                              child: Text(unit),
+                            ))
+                        .toList(),
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _displaySettings['distance'] = value);
+                      _saveSettings();
+                      update(() {});
+                    },
+                  ),
+                  DropdownButtonFormField<String>(
+                    value: _displaySettings['area'],
+                    decoration: const InputDecoration(labelText: 'Area units'),
+                    items: const [
+                      'Katha / Decimal',
+                      'Square meter',
+                      'Square feet',
+                    ]
+                        .map((unit) => DropdownMenuItem(
+                              value: unit,
+                              child: Text(unit),
+                            ))
+                        .toList(),
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _displaySettings['area'] = value);
+                      _saveSettings();
+                      update(() {});
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.battery_charging_full),
+                    title: const Text('Battery optimization'),
+                    subtitle: const Text('Allow GNSS background service'),
+                    onTap: _requestBatteryOptimizationExemption,
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.lock),
+                    title: Text(
+                      _projectLocked ? 'Unlock Project PIN' : 'Set Project PIN',
+                    ),
+                    onTap: () {
+                      _toggleProjectLock(
+                        _projectName,
+                        (callback) => setState(callback),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAboutDialog() async {
+    await showAboutDialog(
+      context: context,
+      applicationName: 'M.F PLUS RTK Survey',
+      applicationVersion: '2.4.0',
+      applicationIcon: const Icon(
+        Icons.satellite_alt,
+        color: Colors.cyanAccent,
+        size: 36,
+      ),
+      children: const [
+        Text(
+          'GNSS land-survey tools with NTRIP/CORS, Phone GPS fallback, COGO, '
+          'Bihar UTM Zone 45N, georeferencing, and KML/GeoJSON/DXF/CSV support.',
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showUiModeDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('UI Mode'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RadioListTile<bool>(
+              dense: true,
+              title: const Text('Map Mode'),
+              value: false,
+              groupValue: _drawingMode,
+              onChanged: (_) {
+                Navigator.pop(ctx);
+                _setDrawingMode(false);
+              },
+            ),
+            RadioListTile<bool>(
+              dense: true,
+              title: const Text('Drawing Mode'),
+              value: true,
+              groupValue: _drawingMode,
+              onChanged: (_) {
+                Navigator.pop(ctx);
+                _setDrawingMode(true);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
   void _startStakeout(int i) {
     setState(() {
       _mapTool = 'stakeout';
@@ -2181,6 +3358,534 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
+  Future<void> _showAntennaHeightDialog() async {
+    final controller = TextEditingController(
+      text: _instrumentHeightCtrl.text,
+    );
+    final height = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Antenna Height Setup'),
+        content: SizedBox(
+          width: 300,
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Instrument height (m)',
+              helperText: 'Measured from survey point to antenna reference',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (height == null) return;
+    final value = double.tryParse(height);
+    if (value == null || !value.isFinite || value < 0 || value > 20) {
+      _toast('Enter a valid antenna height between 0 and 20 m');
+      return;
+    }
+    _instrumentHeightCtrl.text = value.toStringAsFixed(3);
+    await _saveSettings();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _showNmeaMonitor() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Expanded(child: Text('NMEA Monitor')),
+            Text(
+              _roverConnected ? 'LIVE' : 'OFFLINE',
+              style: TextStyle(
+                fontSize: 11,
+                color: _roverConnected ? Colors.greenAccent : Colors.white54,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          height: MediaQuery.of(ctx).size.height * 0.55,
+          child: StreamBuilder<List<String>>(
+            stream: _nmeaLineStream.stream,
+            initialData: _recentNmea,
+            builder: (ctx, snapshot) {
+              final lines = snapshot.data ?? const <String>[];
+              return lines.isEmpty
+                  ? const Center(
+                      child: Text('Waiting for receiver NMEA sentences'),
+                    )
+                  : ListView.builder(
+                      reverse: true,
+                      itemCount: lines.length,
+                      itemBuilder: (ctx, index) {
+                        final line = lines[lines.length - 1 - index];
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: SelectableText(
+                            line,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 10,
+                              color: Colors.greenAccent,
+                            ),
+                          ),
+                        );
+                      },
+                    );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _captureGeotaggedPhoto() async {
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
+    final latitude = _fix.lat;
+    final longitude = _fix.lon;
+    if (latitude == null || longitude == null) {
+      _toast('A valid GNSS or phone GPS position is required for a photo');
+      return;
+    }
+    try {
+      final bytes = await _cameraChannel.invokeMethod<Uint8List>('capture');
+      if (bytes == null || bytes.isEmpty || !mounted) return;
+      final stamp = DateTime.now().toIso8601String().replaceAll(':', '-');
+      final name = 'Photo_${_savedPoints.length + 1}_$stamp';
+      const halfMeters = 4.0;
+      final latOffset = halfMeters / 111132.0;
+      final cosLat = cos(latitude * pi / 180).abs().clamp(0.1, 1.0);
+      final lonOffset = halfMeters / (111320.0 * cosLat);
+      final bounds = LatLngBounds(
+        LatLng(latitude + latOffset, longitude - lonOffset),
+        LatLng(latitude - latOffset, longitude + lonOffset),
+      );
+      final photoLayer = MapLayer(
+        id: _layers.nextId(),
+        name:
+            '$name (${latitude.toStringAsFixed(7)}, ${longitude.toStringAsFixed(7)})',
+        kind: LayerKind.image,
+      )
+        ..image = MemoryImage(bytes)
+        ..imageBounds = bounds
+        ..extent = bounds;
+      _layers.add(photoLayer, zoom: false);
+      setState(() => _tabIndex = 2);
+      _toast('Geotagged photo added as a map layer');
+    } on PlatformException catch (error) {
+      _toast('Camera error: ${error.message ?? error.code}');
+    } on MissingPluginException {
+      _toast('Camera is unavailable in this Android build');
+    }
+  }
+
+  Future<void> _showCompassDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Magnetic Compass'),
+        content: SizedBox(
+          width: 280,
+          height: 250,
+          child: StreamBuilder<double>(
+            stream: _compassStream,
+            builder: (ctx, snapshot) {
+              if (snapshot.hasError) {
+                return const Center(
+                  child: Text('Compass sensor is unavailable on this device.'),
+                );
+              }
+              final heading = snapshot.data;
+              if (heading == null) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              return Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Transform.rotate(
+                    angle: -heading * pi / 180,
+                    child: const Icon(
+                      Icons.navigation,
+                      size: 130,
+                      color: Colors.cyanAccent,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${heading.toStringAsFixed(1)}°',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const Text(
+                    'Magnetic heading',
+                    style: TextStyle(color: Colors.white60, fontSize: 11),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAreaCalculator() async {
+    final controller = TextEditingController();
+    var unit = 'Square meter';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('Area Calculator'),
+          content: SizedBox(
+            width: 310,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: controller,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Area value',
+                    isDense: true,
+                  ),
+                  onChanged: (_) => update(() {}),
+                ),
+                DropdownButtonFormField<String>(
+                  value: unit,
+                  decoration: const InputDecoration(labelText: 'Input unit'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'Square meter',
+                      child: Text('Square meter'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'Square feet',
+                      child: Text('Square feet'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'Decimal',
+                      child: Text('Decimal'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) update(() => unit = value);
+                  },
+                ),
+                const SizedBox(height: 12),
+                if (double.tryParse(controller.text) case final value?
+                    when value.isFinite && value >= 0)
+                  Text(
+                    SurveyUnits.formatArea(
+                      unit == 'Square feet'
+                          ? value / 10.7639104167
+                          : unit == 'Decimal'
+                              ? value * 435.6 / 10.7639104167
+                              : value,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Bihar conversion: 1 Katha = 4.366 Decimal',
+                    style: TextStyle(fontSize: 11, color: Colors.white60),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+  }
+
+  void _openCogoCalculator() {
+    if (_savedPoints.length < 2) {
+      _toast('At least two saved points are required for COGO');
+      return;
+    }
+    var mode = 'Intersection 2 Dist';
+    var pointA = 0;
+    var pointB = 1;
+    var turnRight = true;
+    final distACtrl = TextEditingController(text: '10');
+    final distBCtrl = TextEditingController(text: '10');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('COGO Calculation'),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: mode,
+                    decoration: const InputDecoration(labelText: 'Method'),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'Intersection 2 Dist',
+                        child: Text('Intersection 2 Dist'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Offset',
+                        child: Text('Offset line'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Divide Line',
+                        child: Text('Divide line'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) update(() => mode = value);
+                    },
+                  ),
+                  for (final entry in [
+                    (pointA, 'Point A'),
+                    (pointB, 'Point B'),
+                  ])
+                    DropdownButtonFormField<int>(
+                      value: entry.$1,
+                      decoration: InputDecoration(labelText: entry.$2),
+                      items: List.generate(_savedPoints.length, (index) {
+                        return DropdownMenuItem(
+                          value: index,
+                          child: Text(
+                            index < _savedNames.length
+                                ? _savedNames[index]
+                                : 'P${index + 1}',
+                          ),
+                        );
+                      }),
+                      onChanged: (value) => update(() {
+                        if (entry.$2 == 'Point A') {
+                          pointA = value ?? 0;
+                        } else {
+                          pointB = value ?? 1;
+                        }
+                      }),
+                    ),
+                  TextField(
+                    controller: distACtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: mode == 'Intersection 2 Dist'
+                          ? 'Distance from A (m)'
+                          : mode == 'Offset'
+                              ? 'Offset (m)'
+                              : 'Division ratio (0–1)',
+                    ),
+                  ),
+                  if (mode == 'Intersection 2 Dist')
+                    TextField(
+                      controller: distBCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Distance from B (m)',
+                      ),
+                    ),
+                  if (mode != 'Divide Line')
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(turnRight ? 'Right side' : 'Left side'),
+                      value: turnRight,
+                      onChanged: (value) => update(() => turnRight = value),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (pointA == pointB) {
+                  _toast('Select two different base points');
+                  return;
+                }
+                final start = _savedPoints[pointA];
+                final end = _savedPoints[pointB];
+                final startUtm = SurveyUnits.latLonToUtm45N(
+                  start.latitude,
+                  start.longitude,
+                );
+                final endUtm = SurveyUnits.latLonToUtm45N(
+                  end.latitude,
+                  end.longitude,
+                );
+                final dx = endUtm[1] - startUtm[1];
+                final dy = endUtm[0] - startUtm[0];
+                final length = sqrt(dx * dx + dy * dy);
+                if (length <= 0.001) {
+                  _toast('Base points are too close');
+                  return;
+                }
+                final input = double.tryParse(distACtrl.text.trim());
+                if (input == null || !input.isFinite) {
+                  _toast('Enter a valid COGO value');
+                  return;
+                }
+                var targetEasting = endUtm[1];
+                var targetNorthing = endUtm[0];
+                if (mode == 'Intersection 2 Dist') {
+                  final distanceB = double.tryParse(distBCtrl.text.trim());
+                  if (input <= 0 ||
+                      distanceB == null ||
+                      !distanceB.isFinite ||
+                      distanceB <= 0) {
+                    _toast('Enter positive distances');
+                    return;
+                  }
+                  final along =
+                      (input * input - distanceB * distanceB + length * length) /
+                      (2 * length);
+                  final heightSquared = input * input - along * along;
+                  if (heightSquared < 0) {
+                    _toast('The two distances do not intersect');
+                    return;
+                  }
+                  final side = turnRight ? -1.0 : 1.0;
+                  final offset = sqrt(heightSquared) * side;
+                  targetEasting =
+                      startUtm[1] + along * dx / length - offset * dy / length;
+                  targetNorthing =
+                      startUtm[0] + along * dy / length + offset * dx / length;
+                } else if (mode == 'Offset') {
+                  final side = turnRight ? -1.0 : 1.0;
+                  targetEasting += side * input * dy / length;
+                  targetNorthing -= side * input * dx / length;
+                } else {
+                  if (input < 0 || input > 1) {
+                    _toast('Division ratio must be between 0 and 1');
+                    return;
+                  }
+                  targetEasting = startUtm[1] + dx * input;
+                  targetNorthing = startUtm[0] + dy * input;
+                }
+                final latLon = SurveyUnits.utm45NToLatLon(
+                  targetNorthing,
+                  targetEasting,
+                );
+                if (!latLon[0].isFinite || !latLon[1].isFinite) {
+                  _toast('COGO produced an invalid coordinate');
+                  return;
+                }
+                final name = _nextName('COGO_');
+                Navigator.pop(ctx);
+                _addManualPoint(name, latLon[0], latLon[1]);
+                _startStakeout(_savedPoints.length - 1);
+                _toast('$mode result saved as $name');
+              },
+              child: const Text('Calculate & Stakeout'),
+            ),
+          ],
+        ),
+      ),
+    ).then((_) {
+      distACtrl.dispose();
+      distBCtrl.dispose();
+    });
+  }
+
+  Widget _buildCompactDeviceTab() {
+    return _gridOrList([
+      _buildMenuTile(
+        Icons.calculate,
+        Colors.cyanAccent,
+        'COGO Calculation',
+        'Intersection · Offset · Divide',
+        _openCogoCalculator,
+      ),
+      _buildMenuTile(
+        Icons.flag,
+        Colors.orangeAccent,
+        'Stakeout',
+        '${_savedPoints.length} available points',
+        () {
+          if (_savedPoints.isEmpty) {
+            _toast('No saved points');
+          } else {
+            _openPointsDatabase(pickForStakeout: true);
+          }
+        },
+      ),
+      _buildMenuTile(
+        Icons.square_foot,
+        Colors.greenAccent,
+        'Area Calculator',
+        'Katha · Decimal · sq.ft',
+        _showAreaCalculator,
+      ),
+      _buildMenuTile(
+        Icons.height,
+        Colors.amberAccent,
+        'Antenna Height Setup',
+        '${_instrumentHeightCtrl.text} m',
+        _showAntennaHeightDialog,
+      ),
+      _buildMenuTile(
+        Icons.terminal,
+        Colors.lightBlueAccent,
+        'NMEA Monitor',
+        _roverConnected ? 'Live receiver data' : 'Receiver disconnected',
+        _showNmeaMonitor,
+      ),
+    ]);
+  }
+
   Widget _buildDeviceTab() {
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -2627,6 +4332,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _userCtrl.dispose();
     _passCtrl.dispose();
     _instrumentHeightCtrl.dispose();
+    _nmeaLineStream.close();
     super.dispose();
   }
 
@@ -3071,13 +4777,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   String _fixLabel(int quality) {
     switch (quality) {
       case 4:
-        return 'FIXED';
+        return _usingInternalGps
+            ? 'PHONE GPS'
+            : _isRtkFixed
+                ? 'FIXED'
+                : 'FLOAT';
       case 5:
         return 'FLOAT';
       case 2:
         return 'DGPS';
       case 1:
-        return 'SINGLE';
+        return _usingInternalGps ? 'PHONE GPS' : 'SINGLE';
       default:
         return 'NO FIX';
     }
@@ -3107,6 +4817,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final utm = lat == null || lon == null
         ? null
         : SurveyUnits.latLonToUtm45N(lat, lon);
+    final age = _currentDiffAgeSeconds;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -3117,7 +4828,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _statusLine('UTC Time', _fix.utcTime.isEmpty ? '—' : _fix.utcTime),
+                _statusLine(
+                  'UTC Time',
+                  _fix.utcTime.isEmpty ? '—' : _fix.utcTime,
+                ),
                 _statusLine(
                   'Lat / Lon',
                   '${_formatLocation(lat)}, ${_formatLocation(lon)}',
@@ -3128,11 +4842,21 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       ? '—'
                       : '${utm[1].toStringAsFixed(3)} / ${utm[0].toStringAsFixed(3)} m',
                 ),
-                _statusLine('Ortho Ht', '${_formatLocation(_fix.alt, decimals: 3)} m'),
-                _statusLine('PDOP / HDOP / VDOP', '— / ${_fmtAcc(_fix.hdop)} / —'),
+                _statusLine(
+                  'Ortho Ht',
+                  '${_formatLocation(_fix.alt, decimals: 3)} m',
+                ),
+                _statusLine(
+                  'PDOP / HDOP / VDOP',
+                  '${_fix.pdop.toStringAsFixed(2)} / ${_fix.hdop.toStringAsFixed(2)} / ${_fix.vdop.toStringAsFixed(2)}',
+                ),
                 _statusLine(
                   'Accuracy',
                   'H ${_fmtAcc(_fix.hAcc)} m · V ${_fmtAcc(_fix.vAcc)} m',
+                ),
+                _statusLine(
+                  'Age of Differential',
+                  age == null ? '—' : '${age.toStringAsFixed(1)} s',
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -3183,6 +4907,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final utm = lat == null || lon == null
         ? null
         : SurveyUnits.latLonToUtm45N(lat, lon);
+    final ellipsoidHeight =
+        _fix.alt == null || _fix.geoidSeparation == null
+        ? null
+        : _fix.alt! + _fix.geoidSeparation!;
+    final dateText = _fix.date.isEmpty
+        ? DateTime.now().toLocal().toString().split('.').first
+        : _fix.date;
+    final age = _currentDiffAgeSeconds;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -3195,12 +4927,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               children: [
                 _statusLine(
                   'Location Source',
-                  _usingInternalGps ? 'Phone GPS' : _roverConnected ? 'GNSS Receiver' : 'Disconnected',
+                  _usingInternalGps
+                      ? 'Phone GPS'
+                      : _roverConnected
+                          ? 'GNSS Receiver'
+                          : 'Disconnected',
                 ),
                 _statusLine('Fix Type', _fixLabel(_fix.fixQuality)),
                 _statusLine(
                   'Date / Time',
-                  '${DateTime.now().toLocal().toString().split('.').first} / ${_fix.utcTime}',
+                  '$dateText / ${_fix.utcTime}',
                 ),
                 _statusLine(
                   'Lat / Lon',
@@ -3214,18 +4950,24 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ),
                 _statusLine(
                   'Ellipsoidal / MSL Height',
-                  '— / ${_formatLocation(_fix.alt, decimals: 3)} m',
+                  '${_formatLocation(ellipsoidHeight, decimals: 3)} / ${_formatLocation(_fix.alt, decimals: 3)} m',
                 ),
-                _statusLine('Speed / Bearing', '— / —'),
+                _statusLine(
+                  'Speed / Bearing',
+                  '${_formatLocation(_fix.speedMetersPerSecond, decimals: 2)} m/s / ${_formatLocation(_fix.bearingDegrees, decimals: 1)}°',
+                ),
                 _statusLine('Satellites', '${_fix.sats}'),
-                _statusLine('PDOP / HDOP / VDOP', '— / ${_fmtAcc(_fix.hdop)} / —'),
+                _statusLine(
+                  'PDOP / HDOP / VDOP',
+                  '${_fix.pdop.toStringAsFixed(2)} / ${_fix.hdop.toStringAsFixed(2)} / ${_fix.vdop.toStringAsFixed(2)}',
+                ),
                 _statusLine(
                   'Accuracy H / V',
                   '${_fmtAcc(_fix.hAcc)} / ${_fmtAcc(_fix.vAcc)} m',
                 ),
                 _statusLine(
                   'Age of Differential',
-                  _ntripConnected ? 'Streaming (age unavailable)' : '—',
+                  age == null ? 'Unavailable' : '${age.toStringAsFixed(1)} s',
                 ),
               ],
             ),
@@ -3243,6 +4985,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Future<void> _showFeatureDialog() async {
     final remarks = TextEditingController();
+    final attributeControllers = {
+      for (final name in _projectAttributeNames) name: TextEditingController(),
+    };
     var featureType = 'Point';
     var averageSeconds = 1;
     await showDialog<void>(
@@ -3338,6 +5083,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       isDense: true,
                     ),
                   ),
+                  for (final entry in attributeControllers.entries)
+                    TextField(
+                      controller: entry.value,
+                      decoration: InputDecoration(
+                        labelText: entry.key,
+                        isDense: true,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -3351,9 +5104,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               onPressed: featureType == 'Point'
                   ? () {
                       Navigator.pop(ctx);
-                      _recordCurrentPoint();
+                      _recordCurrentPoint(
+                        remarks: remarks.text,
+                        attributes: {
+                          for (final entry in attributeControllers.entries)
+                            entry.key: entry.value.text.trim(),
+                        },
+                      );
                     }
-                  : null,
+                  : () {
+                      Navigator.pop(ctx);
+                      _drawingMode = true;
+                      _activateTool(featureType == 'Line' ? 'dist' : 'area');
+                      _toast(
+                        '$featureType drawing mode is active; use the map to add vertices',
+                      );
+                    },
               icon: const Icon(Icons.save, size: 18),
               label: const Text('Save +'),
             ),
@@ -3362,6 +5128,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       ),
     );
     remarks.dispose();
+    for (final controller in attributeControllers.values) {
+      controller.dispose();
+    }
   }
 
   Future<void> _showTrackDialog() async {
@@ -3539,6 +5308,454 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
   }
 
+  Future<void> _showProjectSettings() async {
+    final projectName = TextEditingController(text: _projectName);
+    final companyName = TextEditingController(text: _companyName);
+    final result = await showDialog<({String project, String company})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Project Settings'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: projectName,
+                decoration: const InputDecoration(
+                  labelText: 'Project name',
+                  isDense: true,
+                ),
+              ),
+              TextField(
+                controller: companyName,
+                decoration: const InputDecoration(
+                  labelText: 'Company name',
+                  isDense: true,
+                ),
+              ),
+              const ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('Coordinate reference'),
+                subtitle: Text('WGS84 · UTM Zone 45N'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final project = projectName.text.trim().replaceAll(
+                RegExp(r'[\\/:*?"<>|]'),
+                '_',
+              );
+              final company = companyName.text.trim();
+              if (project.isEmpty || company.isEmpty) return;
+              Navigator.pop(ctx, (project: project, company: company));
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    projectName.dispose();
+    companyName.dispose();
+    if (result == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (result.project != _projectName) {
+      await _savePointsToPrefs();
+      final oldName = _projectName;
+      final newExists = prefs.containsKey('pts_${result.project}');
+      if (newExists) {
+        final overwrite = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Replace project?'),
+            content: Text(
+              'A project named ${result.project} already exists. Replace it with the current project data?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Replace'),
+              ),
+            ],
+          ),
+        );
+        if (overwrite != true) return;
+      }
+      await prefs.setString('pts_${result.project}', jsonEncode(
+        List.generate(_savedPoints.length, (i) {
+          final point = _savedPoints[i];
+          return {
+            'name': i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+            'lat': point.latitude,
+            'lon': point.longitude,
+            'alt': i < _savedAlts.length ? _savedAlts[i] : 0.0,
+            'q': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
+            'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
+            'attributes': i < _savedAttributes.length
+                ? _savedAttributes[i]
+                : <String, String>{},
+          };
+        }),
+      ));
+      final wasLocked = prefs.getBool('locked_$oldName') ?? false;
+      if (wasLocked) {
+        await prefs.setBool('locked_${result.project}', true);
+      }
+      final oldAttributes =
+          prefs.getString('project_attributes_$oldName') ?? '[]';
+      await prefs.setString(
+        'project_attributes_${result.project}',
+        oldAttributes,
+      );
+      setState(() {
+        _projectName = result.project;
+        _projectLocked = wasLocked;
+        if (oldName != result.project) {
+          _projectAttributeNames
+            ..clear()
+            ..addAll(
+              (jsonDecode(oldAttributes) as List).map((v) => v.toString()),
+            );
+        }
+      });
+      await prefs.setString('project_name', result.project);
+      await prefs.remove('pts_$oldName');
+      await prefs.remove('locked_$oldName');
+      await prefs.remove('pin_$oldName');
+      await prefs.remove('project_attributes_$oldName');
+    }
+    setState(() => _companyName = result.company);
+    await prefs.setString('company_name', result.company);
+    await _saveSettings();
+  }
+
+  Future<void> _showProjectAttributes() async {
+    final controller = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('Project Attributes'),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final name in _projectAttributeNames)
+                      InputChip(
+                        label: Text(name),
+                        onDeleted: () {
+                          setState(() => _projectAttributeNames.remove(name));
+                          _saveSettings();
+                          update(() {});
+                        },
+                      ),
+                  ],
+                ),
+                TextField(
+                  controller: controller,
+                  decoration: InputDecoration(
+                    labelText: 'New point field',
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.add),
+                      onPressed: () {
+                        final name = controller.text.trim();
+                        if (name.isEmpty ||
+                            _projectAttributeNames.contains(name)) {
+                          return;
+                        }
+                        setState(() => _projectAttributeNames.add(name));
+                        controller.clear();
+                        _saveSettings();
+                        update(() {});
+                      },
+                    ),
+                  ),
+                  onSubmitted: (name) {
+                    final field = name.trim();
+                    if (field.isEmpty ||
+                        _projectAttributeNames.contains(field)) {
+                      return;
+                    }
+                    setState(() => _projectAttributeNames.add(field));
+                    controller.clear();
+                    _saveSettings();
+                    update(() {});
+                  },
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'These custom fields are collected when recording points.',
+                  style: TextStyle(fontSize: 11, color: Colors.white60),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+  }
+
+  Future<void> _showSearchDialog() async {
+    final query = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Search / Go To'),
+        content: SizedBox(
+          width: 340,
+          child: TextField(
+            controller: query,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Point ID, lat,lon or UTM:E,N',
+              hintText: 'P12 or 25.99,86.46 or UTM:500000,2870000',
+            ),
+            onSubmitted: (_) => _searchMap(query.text, ctx),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => _searchMap(query.text, ctx),
+            child: const Text('Find'),
+          ),
+        ],
+      ),
+    );
+    query.dispose();
+  }
+
+  void _searchMap(String raw, BuildContext dialogContext) {
+    final value = raw.trim();
+    if (value.isEmpty) return;
+    final pointIndex = _savedNames.indexWhere(
+      (name) => name.toLowerCase() == value.toLowerCase(),
+    );
+    if (pointIndex >= 0) {
+      final point = _savedPoints[pointIndex];
+      Navigator.pop(dialogContext);
+      setState(() => _tabIndex = 2);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _mapKey.currentState?.focusCoordinate(point);
+      });
+      return;
+    }
+    final coordinateText = value.toUpperCase().startsWith('UTM:')
+        ? value.substring(4)
+        : value;
+    final parts = coordinateText.split(RegExp(r'[,;\s]+'));
+    if (parts.length >= 2) {
+      final first = double.tryParse(parts[0]);
+      final second = double.tryParse(parts[1]);
+      if (first != null && second != null && first.isFinite && second.isFinite) {
+        final coordinate = value.toUpperCase().startsWith('UTM:')
+            ? SurveyUnits.utm45NToLatLon(second, first)
+            : [first, second];
+        if (coordinate[0].abs() <= 90 && coordinate[1].abs() <= 180) {
+          Navigator.pop(dialogContext);
+          setState(() => _tabIndex = 2);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _mapKey.currentState?.focusCoordinate(
+              LatLng(coordinate[0], coordinate[1]),
+            );
+          });
+          return;
+        }
+      }
+    }
+    _toast('No matching point or valid coordinate found');
+  }
+
+  Future<void> _showFeatureList() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Feature List (${_savedPoints.length} points)'),
+        content: SizedBox(
+          width: 390,
+          height: MediaQuery.of(ctx).size.height * 0.55,
+          child: ListView(
+            children: [
+              for (var i = 0; i < _savedPoints.length; i++)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.place, color: Colors.cyanAccent),
+                  title: Text(
+                    i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+                  ),
+                  subtitle: Text(
+                    i < _savedRemarks.length && _savedRemarks[i].isNotEmpty
+                        ? _savedRemarks[i]
+                        : i < _savedQualities.length
+                            ? _savedQualities[i]
+                            : 'GPS',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (action) {
+                      if (action == 'edit') {
+                        _renamePoint(i, () {});
+                      } else if (action == 'delete') {
+                        _deletePoint(i);
+                      } else if (action == 'stakeout') {
+                        Navigator.pop(ctx);
+                        _startStakeout(i);
+                      } else if (action == 'zoom') {
+                        Navigator.pop(ctx);
+                        setState(() => _tabIndex = 2);
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _mapKey.currentState?.focusCoordinate(
+                            _savedPoints[i],
+                          );
+                        });
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'edit', child: Text('Edit name')),
+                      PopupMenuItem(value: 'zoom', child: Text('Zoom to')),
+                      PopupMenuItem(value: 'stakeout', child: Text('Stakeout')),
+                      PopupMenuItem(value: 'delete', child: Text('Delete')),
+                    ],
+                  ),
+                  onTap: () => _showPointDetail(i),
+                ),
+              for (final layer in _layers.layers)
+                for (var i = 0; i < layer.polygons.length; i++)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(
+                      Icons.pentagon_outlined,
+                      color: Colors.orangeAccent,
+                    ),
+                    title: Text('${layer.name} · Polygon ${i + 1}'),
+                    subtitle: Text(
+                      SurveyUnits.formatArea(
+                        _polygonAreaSqM(layer.polygons[i].points),
+                      ),
+                    ),
+                  ),
+              for (final layer in _layers.layers)
+                for (var i = 0; i < layer.lines.length; i++)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(
+                      Icons.timeline,
+                      color: Colors.lightBlueAccent,
+                    ),
+                    title: Text('${layer.name} · Line ${i + 1}'),
+                    subtitle: Text(
+                      '${layer.lines[i].points.length} vertices',
+                    ),
+                  ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  double _polygonAreaSqM(List<LatLng> points) {
+    if (points.length < 3) return 0;
+    final utm = points
+        .map((point) => SurveyUnits.latLonToUtm45N(
+              point.latitude,
+              point.longitude,
+            ))
+        .toList();
+    var area = 0.0;
+    for (var i = 0; i < utm.length; i++) {
+      final current = utm[i];
+      final next = utm[(i + 1) % utm.length];
+      area += current[1] * next[0] - next[1] * current[0];
+    }
+    return area.abs() / 2;
+  }
+
+  Future<void> _showPointDetail(int index) async {
+    final point = _savedPoints[index];
+    final utm = SurveyUnits.latLonToUtm45N(point.latitude, point.longitude);
+    final name = index < _savedNames.length
+        ? _savedNames[index]
+        : 'P${index + 1}';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(name),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'UTM 45N: E ${utm[1].toStringAsFixed(3)}, N ${utm[0].toStringAsFixed(3)} m',
+            ),
+            Text(
+              'Lat/Lon: ${point.latitude.toStringAsFixed(7)}, ${point.longitude.toStringAsFixed(7)}',
+            ),
+            if (index < _savedRemarks.length &&
+                _savedRemarks[index].isNotEmpty)
+              Text('Remarks: ${_savedRemarks[index]}'),
+            for (final entry in index < _savedAttributes.length
+                ? _savedAttributes[index].entries
+                : const <MapEntry<String, String>>[])
+              Text('${entry.key}: ${entry.value}'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _startStakeout(index);
+            },
+            child: const Text('Stakeout'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _renamePoint(index, () {});
+            },
+            child: const Text('Edit name'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3581,6 +5798,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ],
               ),
             ),
+            ..._buildDrawerSections(),
+            const Divider(height: 1),
             SwitchListTile(
               secondary: const Icon(Icons.grid_view, color: Colors.cyanAccent),
               title: const Text('Grid View'),
@@ -3805,10 +6024,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         index: _tabIndex,
         children: [
           _buildProjectTab(),
-          _buildDeviceTab(),
+          _buildCompactDeviceTab(),
           MapPage(
             key: _mapKey,
             fix: _fix,
+            statusColor: _liveFixColor(),
             projectLocked: _projectLocked,
             savedPoints: _savedPoints,
             savedNames: _savedNames,
