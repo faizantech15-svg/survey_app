@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_classic/flutter_blue_classic.dart';
 import 'package:file_picker/file_picker.dart';
@@ -2464,7 +2465,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           timeout: const Duration(seconds: 12),
         );
         replies = StreamIterator<String>(
-          control.transform(utf8.decoder).transform(const LineSplitter()),
+          control
+              .cast<List<int>>()
+              .transform(utf8.decoder)
+              .transform(const LineSplitter()),
         );
 
         Future<String> readReply() async {
@@ -2556,8 +2560,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   );
 
   Widget _drawerSection(
-    String title,
     IconData icon,
+    String title,
     List<Widget> children,
   ) => ExpansionTile(
     leading: Icon(icon, color: Colors.cyanAccent),
@@ -2818,7 +2822,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _showAboutDialog() async {
-    await showAboutDialog(
+    showAboutDialog(
       context: context,
       applicationName: 'M.F PLUS RTK Survey',
       applicationVersion: '2.4.0',
@@ -6141,11 +6145,11 @@ class _SkyplotPainter extends CustomPainter {
       text.paint(canvas, positions[i]);
     }
     for (final satellite in satellites) {
-      final angle = satellite.azimuth * math.pi / 180;
+      final angle = satellite.azimuth * pi / 180;
       final distance = radius * (1 - satellite.elevation / 90);
       final point = Offset(
-        center.dx + distance * math.sin(angle),
-        center.dy - distance * math.cos(angle),
+        center.dx + distance * sin(angle),
+        center.dy - distance * cos(angle),
       );
       final marker = Paint()
         ..color = satellite.snr >= 35
