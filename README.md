@@ -24,3 +24,7 @@ Bluetooth Classic (SPP) connect, GGA parse (fix/sats/HDOP), NTRIP client (RTCM -
 - DXF coordinates seedhe DXF units me; GNSS marker tabhi sahi jagah dikhega jab DXF UTM (m) me ho
 - Export: map_points.csv (name,E,N,source)
 - Extra Android: minSdkVersion 21+ (pdfx ke liye)
+
+## v2.5 additions
+- Rubber-Band: new modes "Uploaded File Points" (tap-snap, max 5) and "Auto 5 Nearest File Points (Live)".
+- Plot Area (Dismil): survey-tools menu -> tap inside any closed plot of the uploaded file -> instant Dismil / Katha / m2 / sq.ft.
