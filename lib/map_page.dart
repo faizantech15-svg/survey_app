@@ -56,6 +56,10 @@ class LayerManager extends ChangeNotifier {
   MapLayer? pendingGeoref;
   LatLngBounds? focus;
   int focusNonce = 0;
+  int baseMapMode = 0;
+  bool showTracks = true;
+  bool showPhotos = true;
+  Color trackColor = Colors.greenAccent;
   int _seq = 0;
 
   int nextId() => ++_seq;
@@ -909,10 +913,10 @@ class MapPage extends StatefulWidget {
   final void Function(String text) onSpeak;
 
   @override
-  State<MapPage> createState() => _MapPageState();
+  State<MapPage> createState() => MapPageState();
 }
 
-class _MapPageState extends State<MapPage> {
+class MapPageState extends State<MapPage> {
   static const double _maxMapZoom = 25.5;
   static const double _minMapZoom = 2.0;
 
@@ -926,7 +930,8 @@ class _MapPageState extends State<MapPage> {
 
   bool _followGps = true;
   bool _menuExpanded = false;
-  int _baseMapMode = 0; // 0 = Satellite, 1 = OSM Street, 2 = Dark Offline
+  bool _snapEnabled = false;
+  bool _addingPoint = false;
 
   late String _tool; // 'rubber', 'dist', 'area', 'stakeout'
   int? _stakeIdx;
@@ -1113,7 +1118,44 @@ class _MapPageState extends State<MapPage> {
     return _cogoLabel ?? 'TARGET';
   }
 
+  LatLng _snapTapPoint(LatLng point, {int? excludeIndex}) {
+    if (!_snapEnabled || widget.savedPoints.isEmpty) return point;
+    LatLng? nearest;
+    var nearestDistance = 5.0;
+    for (var i = 0; i < widget.savedPoints.length; i++) {
+      if (i == excludeIndex) continue;
+      final saved = widget.savedPoints[i];
+      final distance = SurveyUnits.haversineMeters(
+        point.latitude,
+        point.longitude,
+        saved.latitude,
+        saved.longitude,
+      );
+      if (distance < nearestDistance) {
+        nearest = saved;
+        nearestDistance = distance;
+      }
+    }
+    return nearest ?? point;
+  }
+
   void _handleMapTap(LatLng tapPoint) {
+    if (_addingPoint) {
+      _addingPoint = false;
+      if (widget.projectLocked) {
+        _showLockedWarning();
+        return;
+      }
+      final point = _snapTapPoint(tapPoint);
+      widget.onAddManualPoint(
+        'P${widget.savedPoints.length + 1}',
+        point.latitude,
+        point.longitude,
+      );
+      _safeSetState(() {});
+      return;
+    }
+
     final pending = widget.layers.pendingGeoref;
     if (pending != null) {
       if (widget.projectLocked) {
@@ -1151,8 +1193,9 @@ class _MapPageState extends State<MapPage> {
         return;
       }
       final idx = _movingPointIdx!;
+      final point = _snapTapPoint(tapPoint, excludeIndex: idx);
       _safeSetState(() => _movingPointIdx = null);
-      widget.onMovePoint(idx, tapPoint.latitude, tapPoint.longitude);
+      widget.onMovePoint(idx, point.latitude, point.longitude);
       _showMsg('Point moved');
       return;
     }
@@ -1253,6 +1296,116 @@ class _MapPageState extends State<MapPage> {
       return;
     }
     showImportSheet(context, widget.layers);
+  }
+
+  void openCompactLayersDialog() => _openCompactLayersDialog();
+
+  void openImportMenu() => _openImportMenu();
+
+  void activateTool(String tool) {
+    _safeSetState(() {
+      _tool = tool;
+      _measurePts.clear();
+    });
+  }
+
+  void _openCompactLayersDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('Layers'),
+          content: SizedBox(
+            width: 360,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.62,
+              ),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  DropdownButtonFormField<int>(
+                    value: widget.layers.baseMapMode,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Background map',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 3, child: Text('Google Hybrid')),
+                      DropdownMenuItem(value: 0, child: Text('Satellite')),
+                      DropdownMenuItem(value: 1, child: Text('Street')),
+                      DropdownMenuItem(value: 2, child: Text('Dark Offline')),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      widget.layers.baseMapMode = value;
+                      widget.layers.changed();
+                      setDialog(() {});
+                    },
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Tracks'),
+                    value: widget.layers.showTracks,
+                    onChanged: (value) {
+                      widget.layers.showTracks = value ?? true;
+                      widget.layers.changed();
+                      setDialog(() {});
+                    },
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Photos'),
+                    value: widget.layers.showPhotos,
+                    onChanged: (value) {
+                      widget.layers.showPhotos = value ?? true;
+                      widget.layers.changed();
+                      setDialog(() {});
+                    },
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _openImportMenu();
+                      },
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add layer'),
+                    ),
+                  ),
+                  for (final layer in widget.layers.layers)
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        layer.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(layer.kind.name.toUpperCase()),
+                      value: layer.visible,
+                      onChanged: (value) {
+                        layer.visible = value ?? true;
+                        widget.layers.changed();
+                        setDialog(() {});
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _openLayersSheet() {
@@ -2158,7 +2311,7 @@ class _MapPageState extends State<MapPage> {
       message: tip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(20),
         child: Container(
           width: 40,
           height: 40,
@@ -2166,7 +2319,7 @@ class _MapPageState extends State<MapPage> {
             color: active
                 ? Colors.cyanAccent.withOpacity(0.24)
                 : Colors.black.withOpacity(0.72),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: active ? Colors.cyanAccent : Colors.white24,
             ),
@@ -2209,85 +2362,140 @@ class _MapPageState extends State<MapPage> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (_menuExpanded) ...[
+          _speedDialAction(
+            Icons.ads_click,
+            'Snap ${_snapEnabled ? 'On' : 'Off'}',
+            () => _safeSetState(() => _snapEnabled = !_snapEnabled),
+          ),
+          _speedDialAction(
+            Icons.gps_fixed,
+            'Record Using GPS',
+            widget.onRecordPoint,
+          ),
+          _speedDialAction(
+            Icons.layers,
+            widget.layers.layers.isEmpty
+                ? 'Active Layer'
+                : widget.layers.layers.last.name,
+            _openCompactLayersDialog,
+          ),
+          _speedDialAction(
+            Icons.open_with,
+            'Move Point',
+            _choosePointToMove,
+          ),
+          _speedDialAction(
+            Icons.delete_outline,
+            'Delete Point',
+            _choosePointToDelete,
+          ),
+          _speedDialAction(
+            Icons.edit_location_alt,
+            'Add Coordinate',
+            _openManualPointDialog,
+          ),
+          _speedDialAction(Icons.add_location_alt, 'Add Point', () {
+            if (widget.projectLocked) {
+              _showLockedWarning();
+              return;
+            }
+            _safeSetState(() => _addingPoint = true);
+            _showMsg('Tap the map to add a point');
+          }),
+        ],
         _floatBtn(
-          icon: _menuExpanded ? Icons.keyboard_arrow_up : Icons.menu,
-          tip: _menuExpanded ? 'Collapse tools' : 'Expand tools',
+          icon: _menuExpanded ? Icons.remove : Icons.edit,
+          tip: _menuExpanded ? 'Close survey tools' : 'Survey tools',
+          color: Colors.lightBlueAccent,
+          active: _menuExpanded,
           onTap: () => _safeSetState(() => _menuExpanded = !_menuExpanded),
         ),
-        if (_menuExpanded) ...[
-          const SizedBox(height: 6),
-          _floatBtn(
-            icon: Icons.file_upload,
-            tip: 'Import DXF / PDF / MBTiles / KML',
-            color: widget.projectLocked ? Colors.white38 : Colors.amberAccent,
-            onTap: _openImportMenu,
-          ),
-          const SizedBox(height: 6),
-          _floatBtn(
-            icon: Icons.layers,
-            tip: 'Manage Layers',
-            color: Colors.cyanAccent,
-            badge: widget.layers.layers.isEmpty
-                ? null
-                : '${widget.layers.layers.length}',
-            onTap: _openLayersSheet,
-          ),
-          const SizedBox(height: 6),
-          _floatBtn(
-            icon: _baseMapMode == 0
-                ? Icons.satellite
-                : _baseMapMode == 1
-                    ? Icons.map
-                    : Icons.dark_mode,
-            tip: _baseMapMode == 0
-                ? 'Base: Satellite (tap to switch)'
-                : _baseMapMode == 1
-                    ? 'Base: Street OSM (tap to switch)'
-                    : 'Base: Dark Offline (tap to switch)',
-            color: Colors.lightBlueAccent,
-            onTap: () {
-              _safeSetState(() => _baseMapMode = (_baseMapMode + 1) % 3);
-              _showMsg(
-                _baseMapMode == 0
-                    ? 'Base map: Satellite'
-                    : _baseMapMode == 1
-                        ? 'Base map: Street (OSM)'
-                        : 'Base map: Dark Offline',
-              );
-            },
-          ),
-          const SizedBox(height: 6),
-          _floatBtn(
-            icon: Icons.straighten,
-            tip: 'Measure Distance',
-            active: _tool == 'dist',
-            color: _tool == 'dist' ? Colors.cyanAccent : Colors.white,
-            onTap: () => _safeSetState(() {
-              _measurePts.clear();
-              _tool = _tool == 'dist' ? 'rubber' : 'dist';
-            }),
-          ),
-          const SizedBox(height: 6),
-          _floatBtn(
-            icon: Icons.square_foot,
-            tip: 'Measure Area',
-            active: _tool == 'area',
-            color: _tool == 'area' ? Colors.greenAccent : Colors.white,
-            onTap: () => _safeSetState(() {
-              _measurePts.clear();
-              _tool = _tool == 'area' ? 'rubber' : 'area';
-            }),
-          ),
-          const SizedBox(height: 6),
-          _floatBtn(
-            icon: Icons.add_location_alt,
-            tip: 'Add Manual Point',
-            color: widget.projectLocked ? Colors.white38 : Colors.greenAccent,
-            onTap: _openManualPointDialog,
-          ),
-        ],
       ],
     );
+  }
+
+  Widget _speedDialAction(
+    IconData icon,
+    String label,
+    VoidCallback onTap,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            constraints: const BoxConstraints(maxWidth: 130),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.black87,
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10),
+            ),
+          ),
+          const SizedBox(width: 5),
+          _floatBtn(
+            icon: icon,
+            tip: label,
+            color: widget.projectLocked &&
+                    (label == 'Move Point' ||
+                        label == 'Delete Point' ||
+                        label == 'Add Coordinate' ||
+                        label == 'Add Point')
+                ? Colors.white38
+                : Colors.white,
+            onTap: onTap,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<int?> _choosePoint() => showDialog<int>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Select Point'),
+      content: SizedBox(
+        width: 300,
+        height: 260,
+        child: ListView.builder(
+          itemCount: widget.savedPoints.length,
+          itemBuilder: (ctx, i) => ListTile(
+            dense: true,
+            title: Text(
+              i < widget.savedNames.length ? widget.savedNames[i] : 'P${i + 1}',
+            ),
+            onTap: () => Navigator.pop(ctx, i),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Future<void> _choosePointToMove() async {
+    if (widget.projectLocked) {
+      _showLockedWarning();
+      return;
+    }
+    final idx = await _choosePoint();
+    if (idx == null) return;
+    _safeSetState(() => _movingPointIdx = idx);
+    _showMsg('Tap new location for the selected point');
+  }
+
+  Future<void> _choosePointToDelete() async {
+    if (widget.projectLocked) {
+      _showLockedWarning();
+      return;
+    }
+    final idx = await _choosePoint();
+    if (idx != null) widget.onDeletePoint(idx);
   }
 
   Widget _buildZoomCluster() {
@@ -2443,18 +2651,26 @@ class _MapPageState extends State<MapPage> {
         : const <Marker>[];
 
     return [
-      if (_baseMapMode == 0)
+      if (widget.layers.baseMapMode == 0)
         TileLayer(
           urlTemplate:
               'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
           maxNativeZoom: 19,
           maxZoom: _maxMapZoom,
         )
-      else if (_baseMapMode == 1)
+      else if (widget.layers.baseMapMode == 1)
         TileLayer(
           urlTemplate: 'https://tile.openstreetmap.org/{z}/{y}/{x}.png',
           userAgentPackageName: 'com.mfplus.survey',
           maxNativeZoom: 19,
+          maxZoom: _maxMapZoom,
+        )
+      else if (widget.layers.baseMapMode == 3)
+        TileLayer(
+          urlTemplate:
+              'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+          userAgentPackageName: 'com.mfplus.survey',
+          maxNativeZoom: 20,
           maxZoom: _maxMapZoom,
         ),
 
@@ -2478,7 +2694,8 @@ class _MapPageState extends State<MapPage> {
       // Imported Images / PDFs
       for (final l in widget.layers.layers)
         if (l.visible &&
-            l.kind == LayerKind.image &&
+              widget.layers.showPhotos &&
+              l.kind == LayerKind.image &&
             l.image != null &&
             l.imageBounds != null)
           OverlayImageLayer(
@@ -2501,12 +2718,12 @@ class _MapPageState extends State<MapPage> {
         ],
 
       // Track recording line
-      if (widget.trackPoints.length > 1)
+      if (widget.layers.showTracks && widget.trackPoints.length > 1)
         PolylineLayer(
           polylines: [
             Polyline(
               points: widget.trackPoints,
-              color: Colors.greenAccent,
+              color: widget.layers.trackColor,
               strokeWidth: 3.0,
             ),
           ],
@@ -2807,11 +3024,12 @@ class _MapPageState extends State<MapPage> {
         // Right-side Floating Import / Layer / Measure Menu (safe gap above zoom)
         Positioned(
           top: 64,
-          bottom: 238,
+          bottom: 230,
           right: 10,
           child: Align(
-            alignment: Alignment.topRight,
+            alignment: Alignment.bottomRight,
             child: SingleChildScrollView(
+              reverse: true,
               child: _buildRightFloatingMenu(),
             ),
           ),
