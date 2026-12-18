@@ -2166,6 +2166,11 @@ class MapPageState extends State<MapPage> {
   bool _snapEnabled = false;
   bool _addingPoint = false;
   bool _rubberRecordedPointsOnly = false;
+  bool _rubberFileSnap = false; // tap snaps to uploaded-file vertices
+  bool _rubberAuto = false; // live nearest-5 uploaded-file points
+  List<LatLng>? _fileVertexCache;
+  List<LatLng> _plotRing = const [];
+  double _plotSqM = 0.0;
   String? _drawingFeatureName;
   String _drawingFeatureRemarks = '';
   bool _drawingFeatureIsPolygon = false;
@@ -2310,6 +2315,7 @@ class MapPageState extends State<MapPage> {
   }
 
   void _onLayersUpdated() {
+    _fileVertexCache = null;
     if (_activeDxfGeoref != null &&
         !widget.layers.layers.contains(_activeDxfGeoref)) {
       _activeDxfGeoref = null;
@@ -2697,9 +2703,25 @@ class MapPageState extends State<MapPage> {
       _safeSetState(() => _measurePts.add(tapPoint));
       return;
     }
+    if (_tool == 'plot') {
+      _handlePlotTap(tapPoint);
+      return;
+    }
     if (_tool == 'rubber') {
+      if (_rubberAuto) {
+        _showMsg('Auto mode: 5 nearest file points update live.');
+        return;
+      }
       LatLng? point = tapPoint;
-      if (_rubberRecordedPointsOnly) {
+      if (_rubberFileSnap) {
+        final tol = _screenTolerance(tapPoint, 32);
+        final near = _nearestFileVertices(tapPoint, 1, maxMeters: tol);
+        point = near.isEmpty ? null : near.first;
+        if (point == null) {
+          _showMsg('Tap near a point/vertex of the uploaded file.');
+          return;
+        }
+      } else if (_rubberRecordedPointsOnly) {
         point = _nearestSavedPoint(tapPoint, 15.0 * 0.3048);
         if (point == null) {
           _showMsg('Tap within 15 ft of a recorded point.');
@@ -2708,6 +2730,196 @@ class MapPageState extends State<MapPage> {
       }
       _appendRubberPoint(point);
     }
+  }
+
+  // ---- Uploaded-file points (Rubber-Band) & one-click plot area ----------
+
+  double _screenTolerance(LatLng at, double pixels) {
+    final mpp = 156543.03392 *
+        math.cos(at.latitude * math.pi / 180.0).abs().clamp(0.05, 1.0) /
+        math.pow(2.0, _currentZoom);
+    return (pixels * mpp).clamp(0.5, 100.0).toDouble();
+  }
+
+  List<LatLng> _fileVertices() {
+    final cached = _fileVertexCache;
+    if (cached != null) return cached;
+    final seen = <String>{};
+    final out = <LatLng>[];
+    void add(LatLng p) {
+      final key =
+          '${(p.latitude * 1e7).round()},${(p.longitude * 1e7).round()}';
+      if (seen.add(key)) out.add(p);
+    }
+
+    for (final l in widget.layers.layers) {
+      if (!l.visible || l.kind != LayerKind.vector) continue;
+      if (l.isLocalDxf && !l.dxfGeoreferenced) continue;
+      if (l.isRecordedFeature) continue;
+      for (final d in l.dots) {
+        add(d.point);
+      }
+      for (final line in l.lines) {
+        line.points.forEach(add);
+      }
+      for (final poly in l.polygons) {
+        poly.points.forEach(add);
+      }
+    }
+    return _fileVertexCache = out;
+  }
+
+  /// Up to [count] uploaded-file vertices nearest to [from], closest first.
+  List<LatLng> _nearestFileVertices(
+    LatLng from,
+    int count, {
+    double? maxMeters,
+  }) {
+    final cosLat = math.cos(from.latitude * math.pi / 180.0).abs();
+    final best = <MapEntry<double, LatLng>>[];
+    for (final v in _fileVertices()) {
+      final dy = (v.latitude - from.latitude) * 111320.0;
+      final dx = (v.longitude - from.longitude) * 111320.0 * cosLat;
+      final d2 = dx * dx + dy * dy;
+      if (maxMeters != null && d2 > maxMeters * maxMeters) continue;
+      if (best.length < count) {
+        best.add(MapEntry(d2, v));
+        best.sort((a, b) => a.key.compareTo(b.key));
+      } else if (d2 < best.last.key) {
+        best.last = MapEntry(d2, v);
+        best.sort((a, b) => a.key.compareTo(b.key));
+      }
+    }
+    return [for (final e in best) e.value];
+  }
+
+  bool _pointInRing(LatLng p, List<LatLng> ring) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      final a = ring[i];
+      final b = ring[j];
+      final crosses = (a.latitude > p.latitude) != (b.latitude > p.latitude) &&
+          p.longitude <
+              (b.longitude - a.longitude) *
+                      (p.latitude - a.latitude) /
+                      (b.latitude - a.latitude) +
+                  a.longitude;
+      if (crosses) inside = !inside;
+    }
+    return inside;
+  }
+
+  void _handlePlotTap(LatLng tapPoint) {
+    final rings = <List<LatLng>>[];
+    for (final l in widget.layers.layers) {
+      if (!l.visible || l.kind != LayerKind.vector) continue;
+      if (l.isLocalDxf && !l.dxfGeoreferenced) continue;
+      for (final poly in l.polygons) {
+        if (poly.points.length >= 3) rings.add(poly.points);
+      }
+      for (final line in l.lines) {
+        final pts = line.points;
+        if (pts.length >= 4 &&
+            SurveyUnits.haversineMeters(
+                  pts.first.latitude,
+                  pts.first.longitude,
+                  pts.last.latitude,
+                  pts.last.longitude,
+                ) <
+                0.05) {
+          rings.add(pts);
+        }
+      }
+    }
+    List<LatLng>? chosen;
+    var chosenArea = double.infinity;
+    for (final ring in rings) {
+      if (!_pointInRing(tapPoint, ring)) continue;
+      final area = _polygonAreaSqM(ring);
+      if (area > 0 && area < chosenArea) {
+        chosen = ring;
+        chosenArea = area;
+      }
+    }
+    if (chosen == null) {
+      _safeSetState(() {
+        _plotRing = const [];
+        _plotSqM = 0.0;
+      });
+      _showMsg('Tap inside a closed plot of the uploaded file.');
+      return;
+    }
+    final ring = chosen;
+    _safeSetState(() {
+      _plotRing = ring;
+      _plotSqM = chosenArea;
+    });
+  }
+
+  Widget _plotBanner() {
+    if (_plotRing.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.teal.shade900.withOpacity(0.92),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.greenAccent),
+        ),
+        child: const Text(
+          'Plot Area: tap inside any plot of the uploaded file',
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+        ),
+      );
+    }
+    final sqFt = _plotSqM * 10.7639104167;
+    final dismil = sqFt / 435.6;
+    final katha = dismil / 4.366;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.teal.shade900.withOpacity(0.94),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.greenAccent, width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${dismil.toStringAsFixed(3)} Dismil',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.greenAccent,
+                  ),
+                ),
+                Text(
+                  '${katha.toStringAsFixed(3)} Katha | '
+                  '${_plotSqM.toStringAsFixed(2)} m² | '
+                  '${sqFt.toStringAsFixed(1)} sq.ft',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: () => _safeSetState(() {
+              _plotRing = const [];
+              _plotSqM = 0.0;
+            }),
+            child: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    );
   }
 
   void _appendRubberPoint(LatLng point) {
@@ -2884,6 +3096,8 @@ class MapPageState extends State<MapPage> {
     }
     _safeSetState(() {
       _tool = tool;
+      _plotRing = const [];
+      _plotSqM = 0.0;
       _measurePts.clear();
       _drawingFeatureName = null;
       _drawingFeatureRemarks = '';
@@ -2891,7 +3105,7 @@ class MapPageState extends State<MapPage> {
   }
 
   Future<void> _chooseRubberBandMode() async {
-    final mode = await showDialog<bool>(
+    final mode = await showDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Rubber-Band Mode'),
@@ -2902,7 +3116,7 @@ class MapPageState extends State<MapPage> {
               leading: const Icon(Icons.touch_app, color: Colors.cyanAccent),
               title: const Text('Random Screen Tap (कहीं भी टैप करें)'),
               subtitle: const Text('Tap anywhere; saved-point snapping is off'),
-              onTap: () => Navigator.pop(ctx, false),
+              onTap: () => Navigator.pop(ctx, 0),
             ),
             ListTile(
               leading: const Icon(Icons.gps_fixed, color: Colors.amberAccent),
@@ -2910,7 +3124,24 @@ class MapPageState extends State<MapPage> {
               subtitle: const Text(
                 'Only saved GNSS/GPS points within 15 ft can be selected',
               ),
-              onTap: () => Navigator.pop(ctx, true),
+              onTap: () => Navigator.pop(ctx, 1),
+            ),
+            ListTile(
+              leading:
+                  const Icon(Icons.upload_file, color: Colors.lightGreenAccent),
+              title: const Text('Uploaded File Points (चुनें)'),
+              subtitle: const Text(
+                'Tap near a point/vertex of your uploaded file; up to 5',
+              ),
+              onTap: () => Navigator.pop(ctx, 2),
+            ),
+            ListTile(
+              leading: const Icon(Icons.near_me, color: Colors.pinkAccent),
+              title: const Text('Auto 5 Nearest File Points (Live)'),
+              subtitle: const Text(
+                'Live distance to the 5 closest points of the uploaded file',
+              ),
+              onTap: () => Navigator.pop(ctx, 3),
             ),
           ],
         ),
@@ -2925,15 +3156,22 @@ class MapPageState extends State<MapPage> {
     if (!mounted || mode == null) return;
     _safeSetState(() {
       _tool = 'rubber';
-      _rubberRecordedPointsOnly = mode;
+      _rubberRecordedPointsOnly = mode == 1;
+      _rubberFileSnap = mode == 2;
+      _rubberAuto = mode == 3;
+      _fileVertexCache = null;
       _measurePts.clear();
       _drawingFeatureName = null;
       _drawingFeatureRemarks = '';
     });
     _showMsg(
-      mode
+      mode == 1
           ? 'Rubber-Band: recorded points only (15 ft snap)'
-          : 'Rubber-Band: screen tap mode',
+          : mode == 2
+              ? 'Rubber-Band: tap uploaded-file points (max 5)'
+              : mode == 3
+                  ? 'Rubber-Band: live 5 nearest uploaded-file points'
+                  : 'Rubber-Band: screen tap mode',
     );
   }
 
@@ -3830,7 +4068,12 @@ class MapPageState extends State<MapPage> {
         ] else if (_tool == 'stakeout' && _stakeTarget != null) ...[
           const SizedBox(height: 6),
           _stakeoutBanner(),
-        ] else if (_tool == 'dist' || _tool == 'area') ...[
+        ] else if (_tool == 'plot') ...[
+          const SizedBox(height: 6),
+          _plotBanner(),
+        ] else if (_tool == 'dist' ||
+            _tool == 'area' ||
+            (_tool == 'rubber' && _rubberAuto)) ...[
           const SizedBox(height: 6),
           _measureBanner(),
         ],
@@ -4062,9 +4305,11 @@ class MapPageState extends State<MapPage> {
 
   Widget _measureBanner() {
     String summary;
-    if (_tool == 'rubber') {
+    if (_tool == 'rubber' && _rubberAuto) {
+      summary = 'Rubber-Band: live 5 nearest uploaded-file points';
+    } else if (_tool == 'rubber') {
       summary = _measurePts.length < 2
-          ? 'Rubber-Band (${_rubberRecordedPointsOnly ? 'Recorded Points' : 'Screen Tap'}): '
+          ? 'Rubber-Band (${_rubberRecordedPointsOnly ? 'Recorded Points' : _rubberFileSnap ? 'File Points' : 'Screen Tap'}): '
                 '${5 - _measurePts.length} points remaining • Feet'
           : 'Rubber-Band: ${_measurePts.length} points • '
                 '${(_polylineLengthMeters(_measurePts) * 3.280839895).toStringAsFixed(2)} ft';
@@ -4309,6 +4554,13 @@ class MapPageState extends State<MapPage> {
             () => activateTool('area'),
             color: _tool == 'area' ? Colors.greenAccent : Colors.white,
             active: _tool == 'area',
+          ),
+          _speedDialAction(
+            Icons.touch_app,
+            'Plot Area (Dismil)',
+            () => activateTool('plot'),
+            color: _tool == 'plot' ? Colors.greenAccent : Colors.white,
+            active: _tool == 'plot',
           ),
           _speedDialAction(
             Icons.navigation,
@@ -4604,7 +4856,9 @@ class MapPageState extends State<MapPage> {
     final rubberLines = <Polyline>[];
     final rubberLabels = <Marker>[];
     if (_tool == 'rubber' && rover != null) {
-      for (final point in _measurePts) {
+      final rubberPts =
+          _rubberAuto ? _nearestFileVertices(rover, 5) : _measurePts;
+      for (final point in rubberPts) {
         rubberLines.add(
           Polyline(
             points: [rover, point],
@@ -4750,6 +5004,17 @@ class MapPageState extends State<MapPage> {
           ],
         ),
 
+      if (_tool == 'plot' && _plotRing.length >= 3)
+        PolygonLayer(
+          polygons: [
+            Polygon(
+              points: _plotRing,
+              color: Colors.greenAccent.withOpacity(0.28),
+              borderColor: Colors.greenAccent,
+              borderStrokeWidth: 3.0,
+            ),
+          ],
+        ),
       if (rubberLines.isNotEmpty) PolylineLayer(polylines: rubberLines),
       if (rubberLabels.isNotEmpty) MarkerLayer(markers: rubberLabels),
 
