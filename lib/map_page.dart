@@ -486,6 +486,7 @@ Future<void> showImportSheet(
   BuildContext context,
   LayerManager lm, {
   VoidCallback? onLoaded,
+  LatLngBounds? initialImageBounds,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -494,19 +495,30 @@ Future<void> showImportSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
-    builder: (ctx) => _ImportSheet(lm: lm, host: context, onLoaded: onLoaded),
+    builder: (ctx) => _ImportSheet(
+      lm: lm,
+      host: context,
+      onLoaded: onLoaded,
+      initialImageBounds: initialImageBounds,
+    ),
   );
 }
 
 class _ImportSheet extends StatelessWidget {
-  const _ImportSheet({required this.lm, required this.host, this.onLoaded});
+  const _ImportSheet({
+    required this.lm,
+    required this.host,
+    this.onLoaded,
+    this.initialImageBounds,
+  });
   final LayerManager lm;
   final BuildContext host;
   final VoidCallback? onLoaded;
+  final LatLngBounds? initialImageBounds;
 
-  static const _maxPdfBytes = 25 * 1024 * 1024;
-  static const _maxImageDimension = 4096;
-  static const _pdfRenderDpi = 96.0;
+  static const _maxPdfBytes = 100 * 1024 * 1024;
+  static const _maxImageDimension = 1000;
+  static const _pdfPageScanDpi = 12.0;
 
   static const _types = <String, List<String>>{
     'dxf': ['dxf'],
@@ -646,7 +658,7 @@ class _ImportSheet extends StatelessWidget {
     );
     if (length == 0) throw 'PDF file is empty.';
     if (length > _maxPdfBytes) {
-      throw 'PDF is larger than 25 MB. Choose a smaller file.';
+      throw 'PDF is larger than 100 MB. Choose a smaller file.';
     }
     final bytes = await _guardStep(
       ctx,
@@ -655,22 +667,26 @@ class _ImportSheet extends StatelessWidget {
       file.readAsBytes,
     );
     if (!ctx.mounted) return null;
-    final pageCount = await _guardStep(
+    final pageWidths = await _guardStep<List<int>>(
       ctx,
       messenger,
       'PDF page scan',
-      () => _busy<int>(
+      () => _busy<List<int>>(
         ctx,
         () async {
-          var count = 0;
-          await for (final _ in Printing.raster(bytes, dpi: 24)) {
-            count++;
+          final widths = <int>[];
+          await for (final raster in Printing.raster(
+            bytes,
+            dpi: _pdfPageScanDpi,
+          )) {
+            widths.add(raster.width);
           }
-          return count;
+          return widths;
         },
       ),
     );
     if (!ctx.mounted) return null;
+    final pageCount = pageWidths.length;
     if (pageCount == 0) throw 'PDF has no pages.';
     var page = 1;
     if (pageCount > 1) {
@@ -678,6 +694,10 @@ class _ImportSheet extends StatelessWidget {
       if (picked == null || !ctx.mounted) return null;
       page = picked;
     }
+    final scanWidth = pageWidths[page - 1];
+    final renderDpi = (_pdfPageScanDpi *
+            math.min(1.0, _maxImageDimension / math.max(1, scanWidth)))
+        .toDouble();
     final raster = await _guardStep(
       ctx,
       messenger,
@@ -687,7 +707,7 @@ class _ImportSheet extends StatelessWidget {
         () => Printing.raster(
           bytes,
           pages: [page - 1],
-          dpi: _pdfRenderDpi,
+          dpi: renderDpi,
         ).first,
       ),
     );
@@ -752,7 +772,6 @@ class _ImportSheet extends StatelessWidget {
     }
 
     MapLayer? layer;
-    var georef = false;
     try {
       if (type == 'dxf') {
         final bytes = await File(path).readAsBytes();
@@ -851,7 +870,10 @@ class _ImportSheet extends StatelessWidget {
               FileImage(File(path)),
             );
         }
-        georef = true;
+        layer!
+          ..imageBounds = initialImageBounds
+          ..extent = initialImageBounds
+          ..opacity = 0.85;
       }
     } catch (e) {
       if (e is _ImportStepFailure) return;
@@ -864,27 +886,12 @@ class _ImportSheet extends StatelessWidget {
       return;
     }
     if (!ctx.mounted) return;
-    if (georef) {
-      lm.beginGeoref(layer!);
-      lm.layers.add(layer);
-      lm.changed();
-      Navigator.of(ctx).pop();
-      onLoaded?.call();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            'Tap Top-Left and Bottom-Right on map to place ${layer.name}',
-          ),
-        ),
-      );
-    } else {
-      lm.add(layer!);
-      Navigator.of(ctx).pop();
-      onLoaded?.call();
-      messenger.showSnackBar(
-        SnackBar(content: Text('Loaded layer: ${layer.name}')),
-      );
-    }
+    lm.add(layer!);
+    Navigator.of(ctx).pop();
+    onLoaded?.call();
+    messenger.showSnackBar(
+      SnackBar(content: Text('Loaded layer: ${layer.name}')),
+    );
   }
 
   @override
@@ -1409,7 +1416,32 @@ class MapPageState extends State<MapPage> {
       _showLockedWarning();
       return;
     }
-    showImportSheet(context, widget.layers);
+    showImportSheet(
+      context,
+      widget.layers,
+      initialImageBounds: _ready
+          ? _map.camera.visibleBounds
+          : _approximateCurrentBounds(),
+    );
+  }
+
+  LatLngBounds _approximateCurrentBounds() {
+    final halfMeters =
+        60.0 * math.pow(2.0, (18.0 - _currentZoom).clamp(-4.0, 8.0));
+    final dLat = halfMeters / 111132.0;
+    final cosLat =
+        math.cos(_currentCenter.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
+    final dLon = halfMeters / (111320.0 * cosLat);
+    return LatLngBounds(
+      LatLng(
+        (_currentCenter.latitude + dLat).clamp(-89.9, 89.9).toDouble(),
+        (_currentCenter.longitude - dLon).clamp(-179.9, 179.9).toDouble(),
+      ),
+      LatLng(
+        (_currentCenter.latitude - dLat).clamp(-89.9, 89.9).toDouble(),
+        (_currentCenter.longitude + dLon).clamp(-179.9, 179.9).toDouble(),
+      ),
+    );
   }
 
   void openCompactLayersDialog() => _openCompactLayersDialog();
@@ -1595,21 +1627,65 @@ class MapPageState extends State<MapPage> {
                     ),
                   ),
                   for (final layer in widget.layers.layers)
-                    CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        layer.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    Card(
+                      color: const Color(0xFF1F2837),
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                        ),
+                        leading: Checkbox(
+                          value: layer.visible,
+                          onChanged: (value) {
+                            layer.visible = value ?? true;
+                            widget.layers.changed();
+                            setDialog(() {});
+                          },
+                        ),
+                        title: Text(
+                          layer.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(layer.kind.name.toUpperCase()),
+                        onTap: () {
+                          final bounds = layer.extent ?? layer.imageBounds;
+                          if (bounds == null) return;
+                          Navigator.pop(ctx);
+                          widget.layers.requestFocus(bounds);
+                        },
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if ((layer.extent ?? layer.imageBounds) != null)
+                              IconButton(
+                                tooltip: 'Zoom to layer',
+                                icon: const Icon(
+                                  Icons.center_focus_strong,
+                                  color: Colors.amberAccent,
+                                ),
+                                onPressed: () {
+                                  final bounds =
+                                      layer.extent ?? layer.imageBounds!;
+                                  Navigator.pop(ctx);
+                                  widget.layers.requestFocus(bounds);
+                                },
+                              ),
+                            if (!widget.projectLocked)
+                              IconButton(
+                                tooltip: 'Delete layer',
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  color: Colors.redAccent,
+                                ),
+                                onPressed: () {
+                                  widget.layers.remove(layer);
+                                  setDialog(() {});
+                                },
+                              ),
+                          ],
+                        ),
                       ),
-                      subtitle: Text(layer.kind.name.toUpperCase()),
-                      value: layer.visible,
-                      onChanged: (value) {
-                        layer.visible = value ?? true;
-                        widget.layers.changed();
-                        setDialog(() {});
-                      },
                     ),
                 ],
               ),
@@ -1733,17 +1809,10 @@ class MapPageState extends State<MapPage> {
                               children: [
                                 ListTile(
                                   dense: true,
-                                  leading: IconButton(
-                                    icon: Icon(
-                                      l.visible
-                                          ? Icons.visibility
-                                          : Icons.visibility_off,
-                                      color: l.visible
-                                          ? Colors.cyanAccent
-                                          : Colors.white38,
-                                    ),
-                                    onPressed: () {
-                                      l.visible = !l.visible;
+                                  leading: Checkbox(
+                                    value: l.visible,
+                                    onChanged: (value) {
+                                      l.visible = value ?? true;
                                       widget.layers.changed();
                                       setModal(() {});
                                     },
@@ -1754,10 +1823,16 @@ class MapPageState extends State<MapPage> {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   subtitle: Text(l.kind.name.toUpperCase()),
+                                  onTap: () {
+                                    final bounds = l.extent ?? l.imageBounds;
+                                    if (bounds == null) return;
+                                    Navigator.pop(ctx);
+                                    widget.layers.requestFocus(bounds);
+                                  },
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (l.extent != null)
+                                      if ((l.extent ?? l.imageBounds) != null)
                                         IconButton(
                                           tooltip: 'Zoom to layer',
                                           icon: const Icon(
@@ -1767,15 +1842,15 @@ class MapPageState extends State<MapPage> {
                                           onPressed: () {
                                             Navigator.pop(ctx);
                                             widget.layers.requestFocus(
-                                              l.extent!,
+                                              l.extent ?? l.imageBounds!,
                                             );
                                           },
                                         ),
                                       if (!widget.projectLocked)
                                         IconButton(
-                                          tooltip: 'Remove layer',
+                                          tooltip: 'Delete layer',
                                           icon: const Icon(
-                                            Icons.delete,
+                                            Icons.delete_outline,
                                             color: Colors.redAccent,
                                           ),
                                           onPressed: () {
@@ -1785,6 +1860,25 @@ class MapPageState extends State<MapPage> {
                                         ),
                                     ],
                                   ),
+                                  if (l.kind == LayerKind.image &&
+                                      !widget.projectLocked)
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TextButton.icon(
+                                        onPressed: () {
+                                          Navigator.pop(ctx);
+                                          widget.layers.beginGeoref(l);
+                                          _showMsg(
+                                            'Tap Top-Left and Bottom-Right on map to place ${l.name}',
+                                          );
+                                        },
+                                        icon: const Icon(
+                                          Icons.gps_fixed,
+                                          size: 16,
+                                        ),
+                                        label: const Text('2-Point Georeference'),
+                                      ),
+                                    ),
                                 ),
                                 if (l.kind == LayerKind.image ||
                                     l.kind == LayerKind.tiles)

@@ -188,7 +188,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _gridLayout = true;
   bool _speechEnabled = true;
   bool _ttsReady = false;
-  String _activeVoiceName = 'Auto Female (en-IN / en-US)';
+  int _ttsInitGeneration = 0;
+  String _voiceGender = 'female';
+  String _activeVoiceName = 'Auto English (en-IN / en-US)';
   String _lastSpokenText = '';
   DateTime _lastSpokenAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -341,48 +343,40 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
   }
 
-  // ---- Professional Female Voice TTS --------------------------------------
+  // ---- Gender-selectable English TTS --------------------------------------
 
-  Map<String, String>? _pickBestFemaleVoice(
+  Map<String, String>? _pickBestVoice(
     List<Map<String, String>> voices,
+    String gender,
   ) {
     if (voices.isEmpty) return null;
 
-    const preferredExact = <String>[
-      'en-in-x-ene-local',
-      'en-in-x-ene-network',
-      'en-in-x-end-local',
-      'en-in-x-enc-local',
-      'en-us-x-sfg-local',
-      'en-us-x-sfg-network',
-      'en-us-x-tpf-local',
-      'en-us-x-iob-local',
-      'en-us-x-iol-local',
-    ];
-
-    for (final target in preferredExact) {
-      for (final v in voices) {
-        if ((v['name'] ?? '').toLowerCase() == target) {
-          return v;
-        }
-      }
-    }
-
-    bool isFemale(Map<String, String> v) {
+    bool matchesGender(Map<String, String> v) {
       final name = (v['name'] ?? '').toLowerCase();
-      final gender = (v['gender'] ?? '').toLowerCase();
-      return gender == 'female' ||
-          name.contains('female') ||
-          name.contains('-ene-') ||
-          name.contains('-end-') ||
-          name.contains('-enc-') ||
-          name.contains('-sfg-') ||
+      final voiceGender = (v['gender'] ?? '').toLowerCase();
+      if (voiceGender == gender) return true;
+      if (voiceGender == 'female' || voiceGender == 'male') return false;
+      if (gender == 'female') {
+        return name.contains('female') ||
+            name.contains('-ene-') ||
+            name.contains('-end-') ||
+            name.contains('-enc-') ||
+            name.contains('-sfg-') ||
+            name.contains('-iob-') ||
+            name.contains('-iol-') ||
+            name.contains('samantha') ||
+            name.contains('karen') ||
+            name.contains('veena') ||
+            name.contains('lekha');
+      }
+      return (name.contains('male') && !name.contains('female')) ||
+          name.contains('-ena-') ||
+          name.contains('-enb-') ||
+          name.contains('-iom-') ||
+          name.contains('-tpc-') ||
+          name.contains('-tpd-') ||
           name.contains('-tpf-') ||
-          name.contains('-iob-') ||
-          name.contains('samantha') ||
-          name.contains('karen') ||
-          name.contains('veena') ||
-          name.contains('rishi') == false && name.contains('lekha');
+          name.contains('rishi');
     }
 
     bool hasLocale(Map<String, String> v, String prefix) {
@@ -390,34 +384,37 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       return loc.startsWith(prefix);
     }
 
-    for (final v in voices) {
-      if (hasLocale(v, 'en-in') && isFemale(v)) return v;
+    for (final locale in ['en-in', 'en-us', 'en']) {
+      final matches = voices
+          .where(
+            (voice) =>
+                hasLocale(voice, locale) && matchesGender(voice),
+          )
+          .toList()
+        ..sort((a, b) {
+          final qualityA = int.tryParse(a['quality'] ?? '') ?? 0;
+          final qualityB = int.tryParse(b['quality'] ?? '') ?? 0;
+          return qualityB.compareTo(qualityA);
+        });
+      if (matches.isNotEmpty) return matches.first;
     }
-    for (final v in voices) {
-      if (hasLocale(v, 'en-us') && isFemale(v)) return v;
-    }
-    for (final v in voices) {
-      if (hasLocale(v, 'en') && isFemale(v)) return v;
-    }
-    for (final v in voices) {
-      if (hasLocale(v, 'en-in')) return v;
-    }
-    for (final v in voices) {
-      if (hasLocale(v, 'en-us')) return v;
-    }
-    for (final v in voices) {
-      if (hasLocale(v, 'en')) return v;
+    for (final locale in ['en-in', 'en-us', 'en']) {
+      for (final voice in voices) {
+        if (hasLocale(voice, locale)) return voice;
+      }
     }
     return null;
   }
 
   Future<void> _initTts() async {
+    final generation = ++_ttsInitGeneration;
     try {
       await _tts.awaitSpeakCompletion(false);
       await _tts.setVolume(1.0);
       await _tts.setLanguage('en-IN');
 
       final raw = await _tts.getVoices;
+      if (generation != _ttsInitGeneration) return;
       final parsed = <Map<String, String>>[];
       if (raw is List) {
         for (final item in raw) {
@@ -426,34 +423,65 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             final locale = item['locale']?.toString() ?? '';
             final gender = item['gender']?.toString() ?? '';
             if (name.isNotEmpty && locale.isNotEmpty) {
-              parsed.add({'name': name, 'locale': locale, 'gender': gender});
+              parsed.add({
+                'name': name,
+                'locale': locale,
+                'gender': gender,
+                'quality': item['quality']?.toString() ?? '',
+              });
             }
           }
         }
       }
 
-      final chosen = _pickBestFemaleVoice(parsed);
+      final chosen = _pickBestVoice(parsed, _voiceGender);
       if (chosen != null) {
         final voiceMap = <String, String>{
           'name': chosen['name']!,
           'locale': chosen['locale']!,
         };
         await _tts.setLanguage(chosen['locale']!);
+        if (generation != _ttsInitGeneration) return;
         await _tts.setVoice(voiceMap);
+        if (generation != _ttsInitGeneration) return;
         if (mounted) {
           setState(() => _activeVoiceName = chosen['name']!);
         }
       } else {
         await _tts.setLanguage('en-IN');
+        if (generation != _ttsInitGeneration) return;
+        if (mounted) {
+          setState(
+            () => _activeVoiceName = 'System English voice (gender unavailable)',
+          );
+        }
       }
 
       // Re-apply speech rate & pitch after language/voice selection
       await _tts.setSpeechRate(0.50);
       await _tts.setPitch(1.08);
+      if (generation != _ttsInitGeneration) return;
       _ttsReady = true;
     } catch (_) {
-      _ttsReady = false;
+      if (generation == _ttsInitGeneration) {
+        _ttsReady = false;
+        if (mounted) {
+          setState(() => _activeVoiceName = 'TTS voice unavailable');
+        }
+      }
     }
+  }
+
+  Future<void> _changeVoiceGender(String gender) async {
+    if (gender != 'female' && gender != 'male') return;
+    setState(() {
+      _voiceGender = gender;
+      _activeVoiceName =
+          'Selecting ${gender == 'female' ? 'Female' : 'Male'} voice...';
+    });
+    await _saveSettings();
+    await _initTts();
+    await _testVoice();
   }
 
   void _speak(String text, {bool force = false}) {
@@ -494,6 +522,23 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
     _toast('Testing voice: $_activeVoiceName', seconds: 2);
   }
+
+  Widget _voiceGenderSelector() => DropdownButtonFormField<String>(
+    value: _voiceGender,
+    isExpanded: true,
+    decoration: const InputDecoration(
+      labelText: 'Voice Gender',
+      isDense: true,
+      border: OutlineInputBorder(),
+    ),
+    items: const [
+      DropdownMenuItem(value: 'female', child: Text('Female')),
+      DropdownMenuItem(value: 'male', child: Text('Male')),
+    ],
+    onChanged: (value) {
+      if (value != null) unawaited(_changeVoiceGender(value));
+    },
+  );
 
   double? get _currentDiffAgeSeconds {
     final receiverAge = _fix.diffAgeSeconds;
@@ -605,6 +650,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _projectLocked = prefs.getBool('locked_$_projectName') ?? false;
       _gridLayout = prefs.getBool('grid_layout') ?? true;
       _speechEnabled = prefs.getBool('speech_enabled') ?? true;
+      _voiceGender = prefs.getString('voice_gender') == 'male'
+          ? 'male'
+          : 'female';
       _connMode = prefs.getString('conn_mode') ?? 'USB';
       _baudRate = prefs.getInt('baud_rate') ?? 460800;
       _trackColor = Color(
@@ -678,6 +726,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _loadPointListIntoState(ptsJson);
       _loadTrackFromPrefs(prefs.getString('track_$_projectName'));
     });
+    await _initTts();
     await _restorePhotoLayers(_projectName);
     await _restoreRecordedGeometryLayers(_projectName);
   }
@@ -688,6 +737,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     await prefs.setString('project_name', _projectName);
     await prefs.setBool('grid_layout', _gridLayout);
     await prefs.setBool('speech_enabled', _speechEnabled);
+    await prefs.setString('voice_gender', _voiceGender);
     await prefs.setString('conn_mode', _connMode);
     await prefs.setInt('baud_rate', _baudRate);
     await prefs.setInt('track_color', _trackColor.value);
@@ -2954,7 +3004,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 children: [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Female voice alerts'),
+                    title: const Text('Voice alerts'),
                     value: _speechEnabled,
                     onChanged: (value) {
                       setState(() => _speechEnabled = value);
@@ -2967,6 +3017,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       update(() {});
                     },
                   ),
+                  _voiceGenderSelector(),
+                  const SizedBox(height: 10),
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton.icon(
@@ -4761,7 +4813,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     color: Colors.cyanAccent,
                   ),
                   title: const Text(
-                    'Voice Alerts (Female Voice)',
+                    'Voice Alerts',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   subtitle: Text(
@@ -4782,6 +4834,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       _speak('Voice alerts enabled.', force: true);
                     }
                   },
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: _voiceGenderSelector(),
                 ),
                 const SizedBox(height: 6),
                 SizedBox(
@@ -6896,7 +6952,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 Icons.record_voice_over,
                 color: Colors.amberAccent,
               ),
-              title: const Text('Voice Alerts (Female)'),
+              title: const Text('Voice Alerts'),
               value: _speechEnabled,
               onChanged: (v) {
                 setState(() => _speechEnabled = v);
@@ -6907,6 +6963,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   _speak('Voice alerts enabled.', force: true);
                 }
               },
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: _voiceGenderSelector(),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.timeline, color: Colors.greenAccent),
