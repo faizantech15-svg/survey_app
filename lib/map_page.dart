@@ -51,6 +51,23 @@ class MapLayer {
 
   // Zoom-to extent
   LatLngBounds? extent;
+
+  // Local-coordinate DXF preview and field georeferencing.
+  bool isLocalDxf = false;
+  bool dxfGeoreferenced = false;
+  List<List<Offset>> dxfSourceLines = const [];
+  List<Offset> dxfSourceVertices = const [];
+  final List<DxfControlPair> dxfControlPairs = [];
+  LatLng? dxfPreviewCenter;
+  double dxfPreviewMetersPerUnit = 1.0;
+  Offset dxfSourceCenter = Offset.zero;
+}
+
+class DxfControlPair {
+  const DxfControlPair({required this.source, required this.target});
+
+  final Offset source;
+  final LatLng target;
 }
 
 class LayerManager extends ChangeNotifier {
@@ -476,6 +493,32 @@ String _errText(Object e) {
   return s.startsWith('Exception: ') ? s.substring(11) : s;
 }
 
+Offset _latLngToLocalMeters(LatLng point, LatLng origin) {
+  const earthRadius = 6371000.0;
+  final latitudeRadians = origin.latitude * math.pi / 180.0;
+  return Offset(
+    earthRadius *
+        math.cos(latitudeRadians) *
+        (point.longitude - origin.longitude) *
+        math.pi /
+        180.0,
+    earthRadius * (point.latitude - origin.latitude) * math.pi / 180.0,
+  );
+}
+
+LatLng _localMetersToLatLng(Offset point, LatLng origin) {
+  const earthRadius = 6371000.0;
+  final latitudeRadians = origin.latitude * math.pi / 180.0;
+  final longitudeScale = earthRadius * math.cos(latitudeRadians);
+  if (longitudeScale.abs() < 1) {
+    throw StateError('Cannot georeference a DXF near the poles.');
+  }
+  return LatLng(
+    origin.latitude + point.dy / earthRadius * 180.0 / math.pi,
+    origin.longitude + point.dx / longitudeScale * 180.0 / math.pi,
+  );
+}
+
 class _ImportStepFailure implements Exception {}
 
 // ---------------------------------------------------------------------------
@@ -755,6 +798,78 @@ class _ImportSheet extends StatelessWidget {
     );
   }
 
+  MapLayer _createLocalDxfLayer(
+    DxfData dxf,
+    String name,
+    LayerManager manager,
+  ) {
+    final bounds = initialImageBounds;
+    final center = bounds?.center ??
+        const LatLng(25.99, 86.46);
+    final sourceCenter = Offset(
+      (dxf.minX + dxf.maxX) / 2,
+      (dxf.minY + dxf.maxY) / 2,
+    );
+    final sourceWidth = math.max(dxf.maxX - dxf.minX, 1e-6).toDouble();
+    final sourceHeight = math.max(dxf.maxY - dxf.minY, 1e-6).toDouble();
+    final viewWidth = bounds == null
+        ? 120.0
+        : SurveyUnits.haversineMeters(
+            center.latitude,
+            bounds.southWest.longitude,
+            center.latitude,
+            bounds.northEast.longitude,
+          );
+    final viewHeight = bounds == null
+        ? 120.0
+        : SurveyUnits.haversineMeters(
+            bounds.southWest.latitude,
+            center.longitude,
+            bounds.northEast.latitude,
+            center.longitude,
+          );
+    final safeViewWidth =
+        viewWidth.isFinite && viewWidth > 0 ? viewWidth : 120.0;
+    final safeViewHeight =
+        viewHeight.isFinite && viewHeight > 0 ? viewHeight : 120.0;
+    final metersPerUnit =
+        (math.min(
+                  safeViewWidth / sourceWidth,
+                  safeViewHeight / sourceHeight,
+                ) *
+                0.72)
+            .toDouble();
+    LatLng previewPoint(Offset source) => _localMetersToLatLng(
+      Offset(
+        (source.dx - sourceCenter.dx) * metersPerUnit,
+        (source.dy - sourceCenter.dy) * metersPerUnit,
+      ),
+      center,
+    );
+    final displayLines = [
+      for (final line in dxf.lines) line.map(previewPoint).toList(),
+    ];
+    final layer = _vectorLayer(
+      manager,
+      name,
+      displayLines,
+      const [],
+      const [],
+    );
+    final vertices = <Offset>{};
+    for (final line in dxf.lines) {
+      vertices.addAll(line);
+    }
+    layer
+      ..isLocalDxf = true
+      ..dxfSourceLines = dxf.lines
+      ..dxfSourceVertices = vertices.toList(growable: false)
+      ..dxfPreviewCenter = center
+      ..dxfPreviewMetersPerUnit = metersPerUnit
+      ..dxfSourceCenter = sourceCenter;
+    return layer;
+  }
+
   Future<void> _import(BuildContext ctx, String type) async {
     final messenger = ScaffoldMessenger.of(host);
     final exts = _types[type]!;
@@ -818,50 +933,66 @@ class _ImportSheet extends StatelessWidget {
             !dxf.maxY.isFinite) {
           throw 'DXF contains invalid (NaN/Infinite) coordinates.';
         }
-        LatLng Function(Offset) conv;
-        final geographic =
+        final geographicRange =
             dxf.minX >= -180 &&
             dxf.maxX <= 180 &&
             dxf.minY >= -90 &&
             dxf.maxY <= 90;
+        final expectedCenter =
+            initialImageBounds?.center ?? const LatLng(25.99, 86.46);
+        final dxfCenter = LatLng(
+          (dxf.minY + dxf.maxY) / 2,
+          (dxf.minX + dxf.maxX) / 2,
+        );
+        final geographic = geographicRange &&
+            SurveyUnits.haversineMeters(
+                  expectedCenter.latitude,
+                  expectedCenter.longitude,
+                  dxfCenter.latitude,
+                  dxfCenter.longitude,
+                ) <
+                100000;
         final utmLike =
             dxf.minX >= 100000 &&
             dxf.maxX <= 900000 &&
             dxf.minY >= 0 &&
             dxf.maxY <= 10000000;
-        if (geographic) {
-          conv = (o) => LatLng(o.dy, o.dx);
-        } else if (utmLike) {
-          final z = await _askUtm(ctx);
-          if (z == null) return;
-          conv = (o) => utmToLatLng(o.dx, o.dy, z.zone, z.north);
+        if (!geographic && !utmLike) {
+          layer = _createLocalDxfLayer(dxf, name, lm);
         } else {
-          throw 'DXF uses local coordinates. Only UTM or Lat/Lon drawings are supported.';
-        }
-        final lines = <List<LatLng>>[];
-        final pts = <LatLng>[];
-        for (final l in dxf.lines) {
-          final converted = <LatLng>[];
-          for (final o in l) {
-            if (!o.dx.isFinite || !o.dy.isFinite) continue;
-            final ll = conv(o);
-            if (ll.latitude.isFinite &&
-                ll.longitude.isFinite &&
-                ll.latitude.abs() <= 90 &&
-                ll.longitude.abs() <= 180) {
-              converted.add(ll);
+          LatLng Function(Offset) conv;
+          if (geographic) {
+            conv = (o) => LatLng(o.dy, o.dx);
+          } else {
+            final z = await _askUtm(ctx);
+            if (z == null) return;
+            conv = (o) => utmToLatLng(o.dx, o.dy, z.zone, z.north);
+          }
+          final lines = <List<LatLng>>[];
+          final pts = <LatLng>[];
+          for (final l in dxf.lines) {
+            final converted = <LatLng>[];
+            for (final o in l) {
+              if (!o.dx.isFinite || !o.dy.isFinite) continue;
+              final ll = conv(o);
+              if (ll.latitude.isFinite &&
+                  ll.longitude.isFinite &&
+                  ll.latitude.abs() <= 90 &&
+                  ll.longitude.abs() <= 180) {
+                converted.add(ll);
+              }
+            }
+            if (converted.isEmpty) continue;
+            if (converted.length == 2 && converted[0] == converted[1]) {
+              pts.add(converted[0]);
+            } else if (converted.length == 1) {
+              pts.add(converted[0]);
+            } else {
+              lines.add(converted);
             }
           }
-          if (converted.isEmpty) continue;
-          if (converted.length == 2 && converted[0] == converted[1]) {
-            pts.add(converted[0]);
-          } else if (converted.length == 1) {
-            pts.add(converted[0]);
-          } else {
-            lines.add(converted);
-          }
+          layer = _vectorLayer(lm, name, lines, const [], pts);
         }
-        layer = _vectorLayer(lm, name, lines, const [], pts);
       } else if (type == 'vector') {
         layer = await _busy(ctx, () async {
           final text = utf8.decode(
@@ -1073,6 +1204,7 @@ class MapPageState extends State<MapPage> {
   bool _menuExpanded = false;
   bool _snapEnabled = false;
   bool _addingPoint = false;
+  bool _rubberRecordedPointsOnly = false;
   String? _drawingFeatureName;
   String _drawingFeatureRemarks = '';
   bool _drawingFeatureIsPolygon = false;
@@ -1088,6 +1220,8 @@ class MapPageState extends State<MapPage> {
   final List<LatLng> _measurePts = [];
   int? _movingPointIdx;
   LatLng? _georefCorner1;
+  MapLayer? _activeDxfGeoref;
+  Offset? _pendingDxfSource;
   int _lastFocusNonce = 0;
 
   @override
@@ -1121,6 +1255,12 @@ class MapPageState extends State<MapPage> {
       _movingPointIdx = null;
       if (_tool == 'area' || _tool == 'dist') {
         _measurePts.clear();
+      }
+      if (widget.initialTool == 'rubber' &&
+          widget.toolNonce != oldWidget.toolNonce) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_chooseRubberBandMode());
+        });
       }
     } else if (widget.initialStakeoutIndex != oldWidget.initialStakeoutIndex ||
         widget.customStakeoutTarget != oldWidget.customStakeoutTarget) {
@@ -1209,6 +1349,11 @@ class MapPageState extends State<MapPage> {
   }
 
   void _onLayersUpdated() {
+    if (_activeDxfGeoref != null &&
+        !widget.layers.layers.contains(_activeDxfGeoref)) {
+      _activeDxfGeoref = null;
+      _pendingDxfSource = null;
+    }
     if (widget.layers.pendingGeoref == null && _georefCorner1 != null) {
       _georefCorner1 = null;
     }
@@ -1286,6 +1431,229 @@ class MapPageState extends State<MapPage> {
     return nearest ?? point;
   }
 
+  void _startDxfGeoreference(MapLayer layer) {
+    if (widget.projectLocked) {
+      _showLockedWarning();
+      return;
+    }
+    if (!layer.isLocalDxf || layer.dxfGeoreferenced) return;
+    _safeSetState(() {
+      _activeDxfGeoref = layer;
+      _pendingDxfSource = null;
+      _measurePts.clear();
+    });
+    _showMsg(
+      'Georeference DXF: tap a source vertex; then choose its saved GNSS point.',
+    );
+  }
+
+  void _cancelDxfGeoreference() {
+    _safeSetState(() {
+      _activeDxfGeoref = null;
+      _pendingDxfSource = null;
+    });
+  }
+
+  LatLng _localDxfPreviewPoint(MapLayer layer, Offset source) {
+    final center = layer.dxfPreviewCenter;
+    if (center == null) return _currentCenter;
+    return _localMetersToLatLng(
+      Offset(
+        (source.dx - layer.dxfSourceCenter.dx) *
+            layer.dxfPreviewMetersPerUnit,
+        (source.dy - layer.dxfSourceCenter.dy) *
+            layer.dxfPreviewMetersPerUnit,
+      ),
+      center,
+    );
+  }
+
+  Offset? _snapLocalDxfVertex(MapLayer layer, LatLng tapPoint) {
+    Offset? nearest;
+    var nearestDistance = 15.0 * 0.3048;
+    for (final source in layer.dxfSourceVertices) {
+      final preview = _localDxfPreviewPoint(layer, source);
+      final distance = SurveyUnits.haversineMeters(
+        tapPoint.latitude,
+        tapPoint.longitude,
+        preview.latitude,
+        preview.longitude,
+      );
+      if (distance <= nearestDistance) {
+        nearest = source;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }
+
+  Future<int?> _chooseDxfTargetPoint(MapLayer layer) async {
+    if (widget.savedPoints.isEmpty) {
+      _showMsg('Record at least one GNSS/GPS point before georeferencing.');
+      return null;
+    }
+    return showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Select target for Pair ${layer.dxfControlPairs.length + 1}'),
+        content: SizedBox(
+          width: 340,
+          height: 320,
+          child: ListView.builder(
+            itemCount: widget.savedPoints.length,
+            itemBuilder: (ctx, index) {
+              final point = widget.savedPoints[index];
+              final name = index < widget.savedNames.length
+                  ? widget.savedNames[index]
+                  : 'P${index + 1}';
+              return ListTile(
+                dense: true,
+                leading: const Icon(
+                  Icons.gps_fixed,
+                  color: Colors.cyanAccent,
+                ),
+                title: Text(name),
+                subtitle: Text(
+                  '${point.latitude.toStringAsFixed(7)}, '
+                  '${point.longitude.toStringAsFixed(7)}',
+                ),
+                onTap: () => Navigator.pop(ctx, index),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _recordDxfControlPair(
+    MapLayer layer,
+    Offset source,
+  ) async {
+    final targetIndex = await _chooseDxfTargetPoint(layer);
+    if (!mounted) return;
+    if (targetIndex == null || targetIndex >= widget.savedPoints.length) {
+      _safeSetState(() => _pendingDxfSource = null);
+      return;
+    }
+    if (layer.dxfControlPairs.length >= 10) {
+      _showMsg('A maximum of 10 control-point pairs is allowed.');
+      return;
+    }
+    layer.dxfControlPairs.add(
+      DxfControlPair(
+        source: source,
+        target: widget.savedPoints[targetIndex],
+      ),
+    );
+    _safeSetState(() {
+      _activeDxfGeoref = layer;
+      _pendingDxfSource = null;
+    });
+    widget.layers.changed();
+    _showMsg('Control pair ${layer.dxfControlPairs.length} added.');
+  }
+
+  void _applyDxfGeoreference(MapLayer layer) {
+    final pairs = layer.dxfControlPairs;
+    if (pairs.length < 2) {
+      _showMsg('Add at least 2 control-point pairs first.');
+      return;
+    }
+    final targetOrigin = LatLng(
+      pairs.map((pair) => pair.target.latitude).reduce((a, b) => a + b) /
+          pairs.length,
+      pairs.map((pair) => pair.target.longitude).reduce((a, b) => a + b) /
+          pairs.length,
+    );
+    final sourceOrigin = Offset(
+      pairs.map((pair) => pair.source.dx).reduce((a, b) => a + b) /
+          pairs.length,
+      pairs.map((pair) => pair.source.dy).reduce((a, b) => a + b) /
+          pairs.length,
+    );
+    var denominator = 0.0;
+    var coefficientA = 0.0;
+    var coefficientB = 0.0;
+    for (final pair in pairs) {
+      final source = pair.source - sourceOrigin;
+      final target = _latLngToLocalMeters(pair.target, targetOrigin);
+      denominator += source.dx * source.dx + source.dy * source.dy;
+      coefficientA += source.dx * target.dx + source.dy * target.dy;
+      coefficientB += source.dx * target.dy - source.dy * target.dx;
+    }
+    if (denominator <= 1e-12) {
+      _showMsg('Control source points must not all be at the same vertex.');
+      return;
+    }
+    final a = coefficientA / denominator;
+    final b = coefficientB / denominator;
+    final scale = math.sqrt(a * a + b * b);
+    if (!scale.isFinite || scale <= 1e-12) {
+      _showMsg('Control points do not define a valid uniform transform.');
+      return;
+    }
+
+    Offset transform(Offset source) {
+      final centered = source - sourceOrigin;
+      return Offset(
+        a * centered.dx - b * centered.dy,
+        b * centered.dx + a * centered.dy,
+      );
+    }
+
+    try {
+      final fittedLines = [
+        for (final line in layer.dxfSourceLines)
+          line
+              .map((point) => _localMetersToLatLng(
+                    transform(point),
+                    targetOrigin,
+                  ))
+              .toList(),
+      ];
+      final allPoints = fittedLines.expand((line) => line).toList();
+      if (allPoints.isEmpty ||
+          allPoints.any(
+            (point) =>
+                !point.latitude.isFinite ||
+                !point.longitude.isFinite ||
+                point.latitude.abs() > 90 ||
+                point.longitude.abs() > 180,
+          )) {
+        throw StateError('The fitted DXF coordinates are outside map limits.');
+      }
+      final color = layer.lines.isNotEmpty
+          ? layer.lines.first.color
+          : Colors.cyanAccent;
+      layer.lines = [
+        for (final line in fittedLines)
+          if (line.length > 1)
+            Polyline(points: line, color: color, strokeWidth: 2),
+      ];
+      layer
+        ..extent = LatLngBounds.fromPoints(allPoints)
+        ..dxfGeoreferenced = true;
+      _safeSetState(() {
+        _activeDxfGeoref = null;
+        _pendingDxfSource = null;
+      });
+      widget.layers.requestFocus(layer.extent!);
+      _showMsg(
+        'Uniform DXF fit applied from ${pairs.length} control-point pairs '
+        '(scale ${scale.toStringAsFixed(6)}).',
+      );
+    } catch (error) {
+      _showMsg('Could not apply DXF georeference: $error');
+    }
+  }
+
   void _handleMapTap(LatLng tapPoint) {
     if (_addingPoint) {
       _addingPoint = false;
@@ -1333,6 +1701,23 @@ class MapPageState extends State<MapPage> {
       return;
     }
 
+    final activeDxf = _activeDxfGeoref;
+    if (activeDxf != null) {
+      if (activeDxf.dxfControlPairs.length >= 10) {
+        _showMsg('Maximum of 10 control-point pairs reached.');
+        return;
+      }
+      final source = _snapLocalDxfVertex(activeDxf, tapPoint);
+      if (source == null) {
+        _showMsg('Tap within 15 ft of a DXF vertex to snap a source point.');
+        return;
+      }
+      _pendingDxfSource = source;
+      unawaited(_recordDxfControlPair(activeDxf, source));
+      _safeSetState(() {});
+      return;
+    }
+
     if (_movingPointIdx != null) {
       if (widget.projectLocked) {
         _safeSetState(() => _movingPointIdx = null);
@@ -1351,6 +1736,39 @@ class MapPageState extends State<MapPage> {
       _safeSetState(() => _measurePts.add(tapPoint));
       return;
     }
+    if (_tool == 'rubber') {
+      LatLng? point = tapPoint;
+      if (_rubberRecordedPointsOnly) {
+        point = _nearestSavedPoint(tapPoint, 15.0 * 0.3048);
+        if (point == null) {
+          _showMsg('Tap within 15 ft of a recorded point.');
+          return;
+        }
+      }
+      if (_measurePts.length >= 5) {
+        _showMsg('Rubber-Band holds up to 5 points; clear it to start again.');
+        return;
+      }
+      _safeSetState(() => _measurePts.add(point!));
+    }
+  }
+
+  LatLng? _nearestSavedPoint(LatLng point, double toleranceMeters) {
+    LatLng? nearest;
+    var nearestDistance = toleranceMeters;
+    for (final saved in widget.savedPoints) {
+      final distance = SurveyUnits.haversineMeters(
+        point.latitude,
+        point.longitude,
+        saved.latitude,
+        saved.longitude,
+      );
+      if (distance <= nearestDistance) {
+        nearest = saved;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
   }
 
   void _placeGeorefAtCurrentView(MapLayer pending) {
@@ -1475,12 +1893,61 @@ class MapPageState extends State<MapPage> {
   void openImportMenu() => _openImportMenu();
 
   void activateTool(String tool) {
+    if (tool == 'rubber') {
+      unawaited(_chooseRubberBandMode());
+      return;
+    }
     _safeSetState(() {
       _tool = tool;
       _measurePts.clear();
       _drawingFeatureName = null;
       _drawingFeatureRemarks = '';
     });
+  }
+
+  Future<void> _chooseRubberBandMode() async {
+    final mode = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rubber-Band Mode'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.touch_app, color: Colors.cyanAccent),
+              title: const Text('Screen Tap'),
+              subtitle: const Text('Tap anywhere on the map'),
+              onTap: () => Navigator.pop(ctx, false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.gps_fixed, color: Colors.amberAccent),
+              title: const Text('Recorded Points Only'),
+              subtitle: const Text('Snap to saved GNSS/GPS points within 15 ft'),
+              onTap: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || mode == null) return;
+    _safeSetState(() {
+      _tool = 'rubber';
+      _rubberRecordedPointsOnly = mode;
+      _measurePts.clear();
+      _drawingFeatureName = null;
+      _drawingFeatureRemarks = '';
+    });
+    _showMsg(
+      mode
+          ? 'Rubber-Band: recorded points only (15 ft snap)'
+          : 'Rubber-Band: screen tap mode',
+    );
   }
 
   void beginFeatureDrawing({
@@ -1697,6 +2164,20 @@ class MapPageState extends State<MapPage> {
                                   widget.layers.requestFocus(bounds);
                                 },
                               ),
+                            if (layer.isLocalDxf &&
+                                !layer.dxfGeoreferenced &&
+                                !widget.projectLocked)
+                              IconButton(
+                                tooltip: 'Georeference DXF',
+                                icon: const Icon(
+                                  Icons.gps_fixed,
+                                  color: Colors.cyanAccent,
+                                ),
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _startDxfGeoreference(layer);
+                                },
+                              ),
                             if (!widget.projectLocked)
                               IconButton(
                                 tooltip: 'Delete layer',
@@ -1906,6 +2387,23 @@ class MapPageState extends State<MapPage> {
                                       label: const Text(
                                         '2-Point Georeference',
                                       ),
+                                    ),
+                                  ),
+                                if (l.isLocalDxf &&
+                                    !l.dxfGeoreferenced &&
+                                    !widget.projectLocked)
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: TextButton.icon(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _startDxfGeoreference(l);
+                                      },
+                                      icon: const Icon(
+                                        Icons.gps_fixed,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Georeference DXF'),
                                     ),
                                   ),
                                 if (l.kind == LayerKind.image ||
@@ -2380,6 +2878,9 @@ class MapPageState extends State<MapPage> {
         if (widget.layers.pendingGeoref != null) ...[
           const SizedBox(height: 6),
           _georefBanner(widget.layers.pendingGeoref!),
+        ] else if (_activeDxfGeoref != null) ...[
+          const SizedBox(height: 6),
+          _dxfGeoreferencePanel(_activeDxfGeoref!),
         ] else if (_movingPointIdx != null) ...[
           const SizedBox(height: 6),
           _infoBanner(
@@ -2391,11 +2892,73 @@ class MapPageState extends State<MapPage> {
         ] else if (_tool == 'stakeout' && _stakeTarget != null) ...[
           const SizedBox(height: 6),
           _stakeoutBanner(),
-        ] else if (_tool == 'dist' || _tool == 'area') ...[
+        ] else if (_tool == 'dist' ||
+            _tool == 'area' ||
+            _tool == 'rubber') ...[
           const SizedBox(height: 6),
           _measureBanner(),
         ],
       ],
+    );
+  }
+
+  Widget _dxfGeoreferencePanel(MapLayer layer) {
+    final pairs = layer.dxfControlPairs;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 330),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.deepPurple.shade900.withOpacity(0.94),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.cyanAccent),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Georeference DXF • Pairs Added: ${pairs.length} / 10',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+          Text(
+            _pendingDxfSource == null
+                ? 'Tap a DXF vertex (15 ft snap), then choose a saved GNSS point.'
+                : 'Choose the saved GNSS/GPS target for this source vertex.',
+            style: const TextStyle(fontSize: 10, color: Colors.white70),
+          ),
+          if (pairs.isNotEmpty)
+            Wrap(
+              spacing: 4,
+              children: [
+                for (var index = 0; index < pairs.length; index++)
+                  InputChip(
+                    label: Text('Pair ${index + 1}'),
+                    onDeleted: () {
+                      pairs.removeAt(index);
+                      widget.layers.changed();
+                      _safeSetState(() {});
+                    },
+                  ),
+              ],
+            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: _cancelDxfGeoreference,
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 4),
+              ElevatedButton(
+                onPressed: pairs.length < 2
+                    ? null
+                    : () => _applyDxfGeoreference(layer),
+                child: const Text('Apply / Lock DXF'),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -2563,7 +3126,13 @@ class MapPageState extends State<MapPage> {
 
   Widget _measureBanner() {
     String summary;
-    if (_tool == 'area') {
+    if (_tool == 'rubber') {
+      summary = _measurePts.length < 2
+          ? 'Rubber-Band (${_rubberRecordedPointsOnly ? 'Recorded Points' : 'Screen Tap'}): '
+                '${5 - _measurePts.length} points remaining • Feet'
+          : 'Rubber-Band: ${_measurePts.length} points • '
+                '${(_polylineLengthMeters(_measurePts) * 3.280839895).toStringAsFixed(2)} ft';
+    } else if (_tool == 'area') {
       if (_measurePts.length < 3) {
         summary = 'Area Mode: Tap ${3 - _measurePts.length}+ corners on map';
       } else {
@@ -2991,6 +3560,58 @@ class MapPageState extends State<MapPage> {
     return labels;
   }
 
+  Marker _alignedDistanceLabel(LatLng start, LatLng end, Color color) {
+    final latitudeRadians =
+        (start.latitude + end.latitude) * 0.5 * math.pi / 180.0;
+    final dx = (end.longitude - start.longitude) * math.cos(latitudeRadians);
+    final dy = -(end.latitude - start.latitude);
+    var angle = math.atan2(dy, dx) - _currentRotation * math.pi / 180.0;
+    while (angle > math.pi) {
+      angle -= 2 * math.pi;
+    }
+    while (angle < -math.pi) {
+      angle += 2 * math.pi;
+    }
+    if (angle > math.pi / 2) angle -= math.pi;
+    if (angle < -math.pi / 2) angle += math.pi;
+    final feet =
+        SurveyUnits.haversineMeters(
+          start.latitude,
+          start.longitude,
+          end.latitude,
+          end.longitude,
+        ) *
+        3.280839895;
+    return Marker(
+      point: LatLng(
+        (start.latitude + end.latitude) * 0.5,
+        (start.longitude + end.longitude) * 0.5,
+      ),
+      width: 96,
+      height: 22,
+      child: Transform.rotate(
+        angle: angle,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.82),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: color.withOpacity(0.8), width: 0.8),
+          ),
+          child: Text(
+            '${feet.toStringAsFixed(2)} ft',
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 9.5,
+              color: color,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _buildMapLayers() {
     final rover = _roverLatLng;
     final stakeTarget = _stakeTarget;
@@ -2998,16 +3619,13 @@ class MapPageState extends State<MapPage> {
     // Live lines from rover to last 5 saved points when tool == 'rubber'
     final liveLines = <Polyline>[];
     final liveLabels = <Marker>[];
-    if (_tool == 'rubber' && rover != null && widget.savedPoints.isNotEmpty) {
+    if (_tool == 'rubber' &&
+        _measurePts.isEmpty &&
+        rover != null &&
+        widget.savedPoints.isNotEmpty) {
       final start = math.max(0, widget.savedPoints.length - 5);
       for (var i = start; i < widget.savedPoints.length; i++) {
         final pt = widget.savedPoints[i];
-        final d = SurveyUnits.haversineMeters(
-          rover.latitude,
-          rover.longitude,
-          pt.latitude,
-          pt.longitude,
-        );
         liveLines.add(
           Polyline(
             points: [rover, pt],
@@ -3016,30 +3634,26 @@ class MapPageState extends State<MapPage> {
             pattern: StrokePattern.dashed(segments: const [8, 6]),
           ),
         );
-        liveLabels.add(
-          Marker(
-            point: LatLng(
-              (rover.latitude + pt.latitude) * 0.5,
-              (rover.longitude + pt.longitude) * 0.5,
-            ),
-            width: 82,
-            height: 20,
-            rotate: true,
-            child: Container(
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.72),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                '${d.toStringAsFixed(2)}m',
-                style: const TextStyle(
-                  fontSize: 10,
-                  color: Colors.cyanAccent,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
+        liveLabels.add(_alignedDistanceLabel(rover, pt, Colors.cyanAccent));
+      }
+    }
+
+    final rubberLines = <Polyline>[];
+    final rubberLabels = <Marker>[];
+    if (_tool == 'rubber' && _measurePts.length > 1) {
+      rubberLines.add(
+        Polyline(
+          points: _measurePts,
+          color: Colors.cyanAccent,
+          strokeWidth: 3,
+        ),
+      );
+      for (var index = 0; index + 1 < _measurePts.length; index++) {
+        rubberLabels.add(
+          _alignedDistanceLabel(
+            _measurePts[index],
+            _measurePts[index + 1],
+            Colors.cyanAccent,
           ),
         );
       }
@@ -3172,6 +3786,8 @@ class MapPageState extends State<MapPage> {
       // Live lines
       if (liveLines.isNotEmpty) PolylineLayer(polylines: liveLines),
       if (liveLabels.isNotEmpty) MarkerLayer(markers: liveLabels),
+      if (rubberLines.isNotEmpty) PolylineLayer(polylines: rubberLines),
+      if (rubberLabels.isNotEmpty) MarkerLayer(markers: rubberLabels),
 
       // Distance / Area measurement overlays
       if (_tool == 'area' && _measurePts.length >= 3)
