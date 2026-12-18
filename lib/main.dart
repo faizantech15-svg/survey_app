@@ -18,6 +18,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:usb_serial/usb_serial.dart';
 
+import 'bhu_meter.dart';
 import 'map_page.dart';
 import 'nmea.dart';
 import 'units.dart';
@@ -183,6 +184,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   final FlutterTts _tts = FlutterTts();
 
   int _tabIndex = 2;
+  bool _bhuMeterActive = false;
   bool _gridLayout = true;
   bool _speechEnabled = true;
   bool _ttsReady = false;
@@ -240,6 +242,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   GnssFix _fix = GnssFix();
   final Map<String, _SatelliteSignal> _satelliteSignals = {};
+  final Map<String, _SatelliteSignal> _phoneSatelliteSignals = {};
+  final Set<int> _usedSatelliteIds = {};
+  StreamSubscription<dynamic>? _phoneGnssStatusSub;
+  StateSetter? _skyplotDialogSetState;
   final List<String> _recentNmea = [];
   final List<LatLng> _savedPoints = [];
   final List<String> _savedNames = [];
@@ -276,6 +282,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   );
   static const MethodChannel _cameraChannel = MethodChannel('mfplus/camera');
   static const EventChannel _compassChannel = EventChannel('mfplus/compass');
+  static const EventChannel _gnssStatusChannel = EventChannel(
+    'mfplus/gnss_status',
+  );
   late final Stream<double> _compassStream = _compassChannel
       .receiveBroadcastStream()
       .map((value) => (value as num).toDouble());
@@ -796,6 +805,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       return;
     }
 
+    _startAndroidGnssStatus();
     _phoneGpsSub =
         Geolocator.getPositionStream(
           locationSettings: const LocationSettings(
@@ -811,7 +821,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               lon: pos.longitude,
               alt: pos.altitude,
               fixQuality: 1,
-              sats: 12,
+              sats: _phoneSatelliteSignals.values
+                  .where((satellite) => satellite.usedInFix)
+                  .length,
               hdop: 1.0,
               pdop: 1.0,
               hAcc: pos.accuracy,
@@ -824,6 +836,77 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           }
         }, onError: (_) {});
   }
+
+  void _startAndroidGnssStatus() {
+    if (_phoneGnssStatusSub != null) return;
+    _phoneGnssStatusSub = _gnssStatusChannel
+        .receiveBroadcastStream()
+        .listen(
+          _updateAndroidSatelliteSignals,
+          onError: (Object error) {
+            if (!mounted) return;
+            _toast('Phone GNSS satellite status unavailable: $error');
+          },
+        );
+  }
+
+  void _updateAndroidSatelliteSignals(dynamic event) {
+    if (event is! List) return;
+    final updated = <String, _SatelliteSignal>{};
+    for (final entry in event) {
+      if (entry is! Map) continue;
+      final constellation = (entry['constellation'] as num?)?.toInt();
+      final id = (entry['svid'] as num?)?.toInt();
+      final elevation = (entry['elevationDegrees'] as num?)?.toDouble();
+      final azimuth = (entry['azimuthDegrees'] as num?)?.toDouble();
+      final snr = (entry['cn0DbHz'] as num?)?.toDouble();
+      final talker = switch (constellation) {
+        1 => 'G',
+        2 => 'S',
+        3 => 'R',
+        4 => 'J',
+        5 => 'B',
+        6 => 'E',
+        7 => 'I',
+        _ => null,
+      };
+      if (talker == null ||
+          id == null ||
+          elevation == null ||
+          azimuth == null ||
+          snr == null ||
+          !elevation.isFinite ||
+          !azimuth.isFinite ||
+          !snr.isFinite) {
+        continue;
+      }
+      updated['$talker:$id'] = _SatelliteSignal(
+        talker: talker,
+        id: id,
+        elevation: elevation.clamp(0, 90).toDouble(),
+        azimuth: azimuth % 360,
+        snr: snr.clamp(0, 99).toDouble(),
+        usedInFix: entry['usedInFix'] == true,
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _phoneSatelliteSignals
+        ..clear()
+        ..addAll(updated);
+      if (_usingInternalGps) {
+        _fix.sats = updated.values
+            .where((satellite) => satellite.usedInFix)
+            .length;
+      }
+    });
+    _skyplotDialogSetState?.call(() {});
+  }
+
+  List<_SatelliteSignal> get _currentSkyplotSatellites =>
+      (_usingInternalGps ? _phoneSatelliteSignals : _satelliteSignals)
+          .values
+          .toList();
 
   bool _nmeaChecksumOk(String line) {
     final star = line.indexOf('*');
@@ -896,7 +979,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (line.contains('GGA')) _lastGgaPacketTime = receivedAt;
       final updated = _nmea.parseLine(line);
       if (updated == null || !mounted) continue;
-      if (line.contains('GSA')) _lastGsaPacketTime = receivedAt;
+      if (line.contains('GSA')) {
+        _lastGsaPacketTime = receivedAt;
+        _updateUsedSatelliteSignals(line);
+      }
       if (line.contains('GST')) {
         _lastGstPacketTime = updated.hasMeasuredAccuracy ? receivedAt : null;
       }
@@ -918,19 +1004,50 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final id = int.tryParse(fields[i]);
       final elevation = int.tryParse(fields[i + 1]);
       final azimuth = int.tryParse(fields[i + 2]);
-      final snr = int.tryParse(fields[i + 3]);
-      if (id == null || elevation == null || azimuth == null || snr == null) {
+      final snr = int.tryParse(fields[i + 3]) ?? 0;
+      if (id == null || elevation == null || azimuth == null) {
         continue;
       }
       _satelliteSignals['$talker:$id'] = _SatelliteSignal(
         talker: talker,
         id: id,
-        elevation: elevation.clamp(0, 90).toInt(),
-        azimuth: azimuth % 360,
-        snr: snr.clamp(0, 99).toInt(),
+        elevation: elevation.clamp(0, 90).toDouble(),
+        azimuth: (azimuth % 360).toDouble(),
+        snr: snr.clamp(0, 99).toDouble(),
+        usedInFix: _usedSatelliteIds.contains(id),
       );
     }
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      _skyplotDialogSetState?.call(() {});
+    }
+  }
+
+  void _updateUsedSatelliteSignals(String line) {
+    final fields = line.substring(1).split(',');
+    final usedIds = <int>{};
+    for (var index = 3; index <= 14 && index < fields.length; index++) {
+      final id = int.tryParse(fields[index]);
+      if (id != null && id > 0) usedIds.add(id);
+    }
+    _usedSatelliteIds
+      ..clear()
+      ..addAll(usedIds);
+    for (final entry in _satelliteSignals.entries.toList()) {
+      final satellite = entry.value;
+      _satelliteSignals[entry.key] = _SatelliteSignal(
+        talker: satellite.talker,
+        id: satellite.id,
+        elevation: satellite.elevation,
+        azimuth: satellite.azimuth,
+        snr: satellite.snr,
+        usedInFix: usedIds.contains(satellite.id),
+      );
+    }
+    if (mounted) {
+      setState(() {});
+      _skyplotDialogSetState?.call(() {});
+    }
   }
 
   Future<void> _toggleRoverConnection() async {
@@ -4854,6 +4971,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _layers.dispose();
     _watchdogTimer?.cancel();
     _phoneGpsSub?.cancel();
+    _phoneGnssStatusSub?.cancel();
     _usbSub?.cancel();
     _usbPort?.close();
     _btSub?.cancel();
@@ -5345,22 +5463,34 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   );
 
   Future<void> _showSkyplotDialog() async {
-    final lat = _fix.lat;
-    final lon = _fix.lon;
-    final utm = lat == null || lon == null
-        ? null
-        : SurveyUnits.latLonToUtm45N(lat, lon);
-    final age = _currentDiffAgeSeconds;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Skyplot'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          _skyplotDialogSetState = setDialogState;
+          final lat = _fix.lat;
+          final lon = _fix.lon;
+          final satellites = _currentSkyplotSatellites;
+          final usedCount = satellites
+              .where((satellite) => satellite.usedInFix)
+              .length;
+          final utm = lat == null || lon == null
+              ? null
+              : SurveyUnits.latLonToUtm45N(lat, lon);
+          final age = _currentDiffAgeSeconds;
+          return AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+        title: const Text('Skyplot', style: TextStyle(fontSize: 18)),
         content: SizedBox(
-          width: 340,
+          width: 330,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _statusLine(
+                  'Satellites in view / in use',
+                  '${satellites.length} / $usedCount',
+                ),
                 _statusLine(
                   'UTC Time',
                   _fix.utcTime.isEmpty ? '—' : _fix.utcTime,
@@ -5385,7 +5515,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ),
                 _statusLine(
                   'Accuracy',
-                  'H ${_fmtAcc(_fix.hAcc)} m · V ${_fmtAcc(_fix.vAcc)} m',
+                  'H ${_fmtAcc(_fix.hAcc).replaceFirst('m', '')} m · '
+                  'V ${_fmtAcc(_fix.vAcc).replaceFirst('m', '')} m',
                 ),
                 _statusLine(
                   'Age of Differential',
@@ -5393,10 +5524,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
-                  width: 174,
-                  height: 174,
+                  width: 188,
+                  height: 188,
                   child: CustomPaint(
-                    painter: _SkyplotPainter(_satelliteSignals.values.toList()),
+                    painter: _SkyplotPainter(satellites),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -5407,11 +5538,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
-                  height: 55,
+                  height: 74,
                   child: CustomPaint(
-                    painter: _SignalBarsPainter(
-                      _satelliteSignals.values.toList(),
-                    ),
+                    painter: _SignalBarsPainter(satellites),
                     child: const SizedBox.expand(),
                   ),
                 ),
@@ -5430,8 +5559,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             child: const Text('Close'),
           ),
         ],
+          );
+        },
       ),
     );
+    _skyplotDialogSetState = null;
   }
 
   Future<void> _showGnssStatusDialog() async {
@@ -5489,7 +5621,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   'Speed / Bearing',
                   '${_formatLocation(_fix.speedMetersPerSecond, decimals: 2)} m/s / ${_formatLocation(_fix.bearingDegrees, decimals: 1)}°',
                 ),
-                _statusLine('Satellites', '${_fix.sats}'),
+                _statusLine(
+                  'Satellites in view / in use',
+                  '${_currentSkyplotSatellites.length} / '
+                  '${_currentSkyplotSatellites.where((satellite) => satellite.usedInFix).length}',
+                ),
                 _statusLine(
                   'PDOP / HDOP / VDOP',
                   '${_fix.pdop.toStringAsFixed(2)} / ${_fix.hdop.toStringAsFixed(2)} / ${_fix.vdop.toStringAsFixed(2)}',
@@ -5870,6 +6006,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         setState(() => _tabIndex = 2);
         break;
     }
+  }
+
+  void _openBhuMeterMap({required bool satellite}) {
+    if (satellite) {
+      _layers.baseMapMode = 0;
+      _layers.changed();
+    }
+    setState(() {
+      _bhuMeterActive = false;
+      _tabIndex = 2;
+      _mapTool = 'area';
+      _toolNonce++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _mapKey.currentState?.activateTool('area');
+    });
   }
 
   Future<void> _showProjectSettings() async {
@@ -6685,6 +6837,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   @override
   Widget build(BuildContext context) {
     final qColor = _liveFixColor();
+    final skySatellites = _currentSkyplotSatellites;
+    final skySatellitesInUse =
+        skySatellites.where((satellite) => satellite.usedInFix).length;
     final corsColor = _ntripConnected
         ? Colors.greenAccent
         : _ntripWanted
@@ -6692,7 +6847,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         : Colors.redAccent;
 
     return Scaffold(
-      drawer: Drawer(
+      drawer: _bhuMeterActive
+          ? null
+          : Drawer(
         backgroundColor: const Color(0xFF131923),
         child: ListView(
           padding: EdgeInsets.zero,
@@ -6815,12 +6972,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         backgroundColor: const Color(0xFF151C28),
         titleSpacing: 0,
         title: Text(
-          _projectName,
+          _bhuMeterActive ? 'Bhu Meter' : _projectName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
-        actions: [
+        actions: _bhuMeterActive
+            ? const []
+            : [
           IconButton(
             tooltip: 'Layers',
             visualDensity: VisualDensity.compact,
@@ -6882,7 +7041,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ),
           const SizedBox(width: 4),
         ],
-        bottom: _tabIndex == 2
+        bottom: !_bhuMeterActive && _tabIndex == 2
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(34),
                 child: Container(
@@ -6913,7 +7072,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                               const SizedBox(width: 3),
                               Flexible(
                                 child: Text(
-                                  '${_satelliteSignals.length}(${_fix.sats}) ${_fixLabel(_fix.fixQuality)}',
+                                  '${skySatellites.length}($skySatellitesInUse) ${_fixLabel(_fix.fixQuality)}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -6948,64 +7107,87 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               )
             : null,
       ),
-      body: IndexedStack(
-        index: _tabIndex,
-        children: [
-          _buildProjectTab(),
-          _buildCompactDeviceTab(),
-          MapPage(
-            key: _mapKey,
-            fix: _fix,
-            statusColor: _liveFixColor(),
-            projectLocked: _projectLocked,
-            savedPoints: _savedPoints,
-            savedNames: _savedNames,
-            trackPoints: _track,
-            layers: _layers,
-            initialTool: _mapTool,
-            toolNonce: _toolNonce,
-            initialStakeoutIndex: _stakeIndex,
-            customStakeoutTarget: _cogoStakeTarget,
-            customStakeoutLabel: _cogoStakeLabel,
-            onRecordPoint: _recordCurrentPoint,
-            onOpenPointsTab: _openPointsDatabase,
-            onAddManualPoint: _addManualPoint,
-            onMovePoint: _movePoint,
-            onDeletePoint: _deletePoint,
-            onSpeak: _speak,
-            onGeometrySaved: (_) => _persistRecordedGeometryLayers(),
-          ),
-          _buildToolsTab(),
-        ],
-      ),
-      bottomNavigationBar: _tabIndex == 2
-          ? null
-          : BottomNavigationBar(
-              currentIndex: _tabIndex,
-              onTap: (i) => setState(() => _tabIndex = i),
-              type: BottomNavigationBarType.fixed,
-              backgroundColor: const Color(0xFF151C28),
-              selectedItemColor: Colors.cyanAccent,
-              unselectedItemColor: Colors.white60,
-              items: const [
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.folder),
-                  label: 'Project',
+      body: _bhuMeterActive
+          ? BhuMeterPage(onOpenMapMeasurement: _openBhuMeterMap)
+          : IndexedStack(
+              index: _tabIndex,
+              children: [
+                _buildProjectTab(),
+                _buildCompactDeviceTab(),
+                MapPage(
+                  key: _mapKey,
+                  fix: _fix,
+                  statusColor: _liveFixColor(),
+                  projectLocked: _projectLocked,
+                  savedPoints: _savedPoints,
+                  savedNames: _savedNames,
+                  trackPoints: _track,
+                  layers: _layers,
+                  initialTool: _mapTool,
+                  toolNonce: _toolNonce,
+                  initialStakeoutIndex: _stakeIndex,
+                  customStakeoutTarget: _cogoStakeTarget,
+                  customStakeoutLabel: _cogoStakeLabel,
+                  onRecordPoint: _recordCurrentPoint,
+                  onOpenPointsTab: _openPointsDatabase,
+                  onAddManualPoint: _addManualPoint,
+                  onMovePoint: _movePoint,
+                  onDeletePoint: _deletePoint,
+                  onSpeak: _speak,
+                  onGeometrySaved: (_) => _persistRecordedGeometryLayers(),
                 ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.settings_input_antenna),
-                  label: 'Device',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.map),
-                  label: 'Survey',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.handyman),
-                  label: 'Tools',
-                ),
+                _buildToolsTab(),
               ],
             ),
+      bottomNavigationBar: SafeArea(
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: _bhuMeterActive
+                  ? 'Switch to M.F PLUS Survey'
+                  : 'Open Bhu Meter',
+              onPressed: () => setState(
+                () => _bhuMeterActive = !_bhuMeterActive,
+              ),
+              icon: Icon(
+                _bhuMeterActive ? Icons.swap_horiz : Icons.square_foot,
+                color: Colors.cyanAccent,
+              ),
+            ),
+            if (!_bhuMeterActive && _tabIndex != 2)
+              Expanded(
+                child: BottomNavigationBar(
+                  currentIndex: _tabIndex,
+                  onTap: (i) => setState(() => _tabIndex = i),
+                  type: BottomNavigationBarType.fixed,
+                  backgroundColor: const Color(0xFF151C28),
+                  selectedItemColor: Colors.cyanAccent,
+                  unselectedItemColor: Colors.white60,
+                  items: const [
+                    BottomNavigationBarItem(
+                      icon: Icon(Icons.folder),
+                      label: 'Project',
+                    ),
+                    BottomNavigationBarItem(
+                      icon: Icon(Icons.settings_input_antenna),
+                      label: 'Device',
+                    ),
+                    BottomNavigationBarItem(
+                      icon: Icon(Icons.map),
+                      label: 'Survey',
+                    ),
+                    BottomNavigationBarItem(
+                      icon: Icon(Icons.handyman),
+                      label: 'Tools',
+                    ),
+                  ],
+                ),
+              )
+            else
+              const Spacer(),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -7017,13 +7199,29 @@ class _SatelliteSignal {
     required this.elevation,
     required this.azimuth,
     required this.snr,
+    required this.usedInFix,
   });
 
   final String talker;
   final int id;
-  final int elevation;
-  final int azimuth;
-  final int snr;
+  final double elevation;
+  final double azimuth;
+  final double snr;
+  final bool usedInFix;
+
+  String get displayId {
+    final prefix = switch (talker) {
+      'G' || 'GP' || 'GN' => 'G',
+      'R' || 'GL' => 'R',
+      'E' || 'GA' => 'E',
+      'B' || 'GB' || 'BD' => 'B',
+      'J' || 'GQ' => 'J',
+      'I' || 'GI' => 'I',
+      'S' || 'SB' => 'S',
+      _ => talker,
+    };
+    return '$prefix$id';
+  }
 }
 
 class _SkyplotPainter extends CustomPainter {
@@ -7039,8 +7237,22 @@ class _SkyplotPainter extends CustomPainter {
       ..color = Colors.white38
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
-    for (final fraction in [1.0, 0.66, 0.33]) {
+    for (final elevation in [0, 30, 60, 75]) {
+      final fraction = 1 - elevation / 90;
       canvas.drawCircle(center, radius * fraction, grid);
+      if (elevation > 0) {
+        final label = TextPainter(
+          text: TextSpan(
+            text: '${elevation}°',
+            style: const TextStyle(fontSize: 8, color: Colors.white60),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        label.paint(
+          canvas,
+          Offset(center.dx + 3, center.dy - radius * fraction - 9),
+        );
+      }
     }
     canvas.drawLine(
       Offset(center.dx - radius, center.dy),
@@ -7077,12 +7289,26 @@ class _SkyplotPainter extends CustomPainter {
         center.dy - distance * cos(angle),
       );
       final marker = Paint()
-        ..color = satellite.snr >= 35
+        ..color = satellite.usedInFix
+            ? Colors.greenAccent
+            : satellite.snr >= 35
             ? Colors.greenAccent
             : satellite.snr >= 25
                 ? Colors.orangeAccent
                 : Colors.lightBlueAccent;
-      canvas.drawCircle(point, 4, marker);
+      canvas.drawCircle(point, satellite.usedInFix ? 4.5 : 3.5, marker);
+      final id = TextPainter(
+        text: TextSpan(
+          text: satellite.displayId,
+          style: const TextStyle(
+            fontSize: 8,
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      id.paint(canvas, Offset(point.dx + 5, point.dy - id.height / 2));
     }
   }
 
@@ -7103,15 +7329,48 @@ class _SignalBarsPainter extends CustomPainter {
     final barWidth = (size.width - gap * (count - 1)) / count;
     for (var i = 0; i < count; i++) {
       final satellite = satellites.isEmpty ? null : satellites[i];
+      final topLabel = TextPainter(
+        text: TextSpan(
+          text: satellite == null ? '—' : satellite.snr.toStringAsFixed(0),
+          style: const TextStyle(fontSize: 8, color: Colors.white70),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: barWidth);
+      topLabel.paint(
+        canvas,
+        Offset(
+          i * (barWidth + gap) + (barWidth - topLabel.width) / 2,
+          0,
+        ),
+      );
+      final bottomLabel = TextPainter(
+        text: TextSpan(
+          text: satellite?.displayId ?? '',
+          style: const TextStyle(fontSize: 7, color: Colors.white70),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: barWidth);
+      bottomLabel.paint(
+        canvas,
+        Offset(
+          i * (barWidth + gap) + (barWidth - bottomLabel.width) / 2,
+          size.height - bottomLabel.height,
+        ),
+      );
+      final barTop = topLabel.height + 2;
+      final barBottom = size.height - bottomLabel.height - 3;
+      final barHeight = (barBottom - barTop).clamp(0, double.infinity);
       final height = satellite == null
           ? 0.0
-          : (satellite.snr / 60 * (size.height - 6))
-              .clamp(2, size.height - 6)
+          : (satellite.snr / 60 * barHeight)
+              .clamp(2, barHeight)
               .toDouble();
       final paint = Paint()
         ..color = satellite == null
             ? Colors.white24
-            : satellite.snr >= 35
+            : satellite.usedInFix
+                ? Colors.greenAccent
+                : satellite.snr >= 35
                 ? Colors.greenAccent
                 : satellite.snr >= 25
                     ? Colors.orangeAccent
@@ -7119,7 +7378,7 @@ class _SignalBarsPainter extends CustomPainter {
       canvas.drawRect(
         Rect.fromLTWH(
           i * (barWidth + gap),
-          size.height - 3 - height,
+          barBottom - height,
           barWidth,
           height,
         ),
