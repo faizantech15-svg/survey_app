@@ -44,6 +44,10 @@ class MapLayer {
   // Image / PDF
   ImageProvider? image;
   LatLngBounds? imageBounds;
+  LatLng? imageTopLeft;
+  LatLng? imageBottomLeft;
+  LatLng? imageBottomRight;
+  double imageAspectRatio = 1.0;
 
   // MBTiles
   MbtilesSource? tiles;
@@ -529,6 +533,7 @@ Future<void> showImportSheet(
   BuildContext context,
   LayerManager lm, {
   VoidCallback? onLoaded,
+  Future<bool> Function(MapLayer layer)? onNeedsGeoreference,
   LatLngBounds? initialImageBounds,
 }) {
   return showModalBottomSheet<void>(
@@ -542,6 +547,7 @@ Future<void> showImportSheet(
       lm: lm,
       host: context,
       onLoaded: onLoaded,
+      onNeedsGeoreference: onNeedsGeoreference,
       initialImageBounds: initialImageBounds,
     ),
   );
@@ -552,11 +558,13 @@ class _ImportSheet extends StatelessWidget {
     required this.lm,
     required this.host,
     this.onLoaded,
+    this.onNeedsGeoreference,
     this.initialImageBounds,
   });
   final LayerManager lm;
   final BuildContext host;
   final VoidCallback? onLoaded;
+  final Future<bool> Function(MapLayer layer)? onNeedsGeoreference;
   final LatLngBounds? initialImageBounds;
 
   static const _maxPdfBytes = 100 * 1024 * 1024;
@@ -608,55 +616,6 @@ class _ImportSheet extends StatelessWidget {
       }
       throw _ImportStepFailure();
     }
-  }
-
-  Future<({int zone, bool north})?> _askUtm(BuildContext ctx) {
-    final zoneCtrl = TextEditingController(text: '45');
-    var north = true;
-    return showDialog<({int zone, bool north})>(
-      context: ctx,
-      builder: (dctx) => StatefulBuilder(
-        builder: (dctx, setS) => AlertDialog(
-          title: const Text('DXF Coordinate System'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Drawing looks like UTM (metres). Select the zone.',
-                style: TextStyle(fontSize: 13),
-              ),
-              TextField(
-                controller: zoneCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'UTM Zone (1-60)'),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  north ? 'Northern Hemisphere' : 'Southern Hemisphere',
-                ),
-                value: north,
-                onChanged: (v) => setS(() => north = v),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final z = int.tryParse(zoneCtrl.text.trim());
-                if (z == null || z < 1 || z > 60) return;
-                Navigator.pop(dctx, (zone: z, north: north));
-              },
-              child: const Text('OK'),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   Future<int?> _askPage(BuildContext ctx, int count) {
@@ -754,15 +713,38 @@ class _ImportSheet extends StatelessWidget {
       ),
     );
     if (!ctx.mounted) return null;
-    return MapLayer(
-      id: lm.nextId(),
-      name: pageCount > 1 ? '$name (p.$page)' : name,
-      kind: LayerKind.image,
-    )..image = ResizeImage.resizeIfNeeded(
+    final provider = ResizeImage.resizeIfNeeded(
       _maxPdfImageDimension,
       _maxPdfImageDimension,
       MemoryImage(png),
     );
+    final layer = MapLayer(
+      id: lm.nextId(),
+      name: pageCount > 1 ? '$name (p.$page)' : name,
+      kind: LayerKind.image,
+    )..image = provider;
+    layer.imageAspectRatio = await _imageAspectRatio(provider);
+    return layer;
+  }
+
+  Future<double> _imageAspectRatio(ImageProvider provider) {
+    final completer = Completer<double>();
+    final stream = provider.resolve(const ImageConfiguration());
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        stream.removeListener(listener);
+        final width = info.image.width.toDouble();
+        final height = info.image.height.toDouble();
+        completer.complete(height > 0 ? width / height : 1.0);
+      },
+      onError: (Object error, StackTrace? stackTrace) {
+        stream.removeListener(listener);
+        completer.completeError(error, stackTrace);
+      },
+    );
+    stream.addListener(listener);
+    return completer.future;
   }
 
   Future<Uint8List> _renderPdfPageWithFallback(
@@ -964,9 +946,7 @@ class _ImportSheet extends StatelessWidget {
           if (geographic) {
             conv = (o) => LatLng(o.dy, o.dx);
           } else {
-            final z = await _askUtm(ctx);
-            if (z == null) return;
-            conv = (o) => utmToLatLng(o.dx, o.dy, z.zone, z.north);
+            conv = (o) => utmToLatLng(o.dx, o.dy, 45, true);
           }
           final lines = <List<LatLng>>[];
           final pts = <LatLng>[];
@@ -1020,16 +1000,18 @@ class _ImportSheet extends StatelessWidget {
           layer = await _loadPdf(ctx, path, name, messenger);
           if (layer == null) return;
         } else {
-          layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.image)
-            ..image = ResizeImage.resizeIfNeeded(
+          final provider = ResizeImage.resizeIfNeeded(
               _maxImageDimension,
               _maxImageDimension,
               FileImage(File(path)),
             );
+          layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.image)
+            ..image = provider
+            ..imageAspectRatio = await _imageAspectRatio(provider);
         }
         layer!
-          ..imageBounds = initialImageBounds
-          ..extent = initialImageBounds
+          ..imageBounds = null
+          ..extent = null
           ..opacity = 0.85;
       }
     } catch (e) {
@@ -1043,11 +1025,22 @@ class _ImportSheet extends StatelessWidget {
       return;
     }
     if (!ctx.mounted) return;
-    lm.add(layer!);
-    Navigator.of(ctx).pop();
+    final importedLayer = layer;
+    if (importedLayer == null) return;
+    final needsGeoreference = importedLayer.isLocalDxf ||
+        (importedLayer.kind == LayerKind.image &&
+            importedLayer.imageBounds == null);
+    if (needsGeoreference) {
+      Navigator.of(ctx).pop();
+      final georeferenced =
+          await onNeedsGeoreference?.call(importedLayer) ?? false;
+      if (!georeferenced || !host.mounted) return;
+    }
+    lm.add(importedLayer);
+    if (!needsGeoreference && ctx.mounted) Navigator.of(ctx).pop();
     onLoaded?.call();
     messenger.showSnackBar(
-      SnackBar(content: Text('Loaded layer: ${layer.name}')),
+      SnackBar(content: Text('Loaded layer: ${importedLayer.name}')),
     );
   }
 
@@ -1132,6 +1125,787 @@ class _ImportSheet extends StatelessWidget {
       subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => _import(ctx, type),
+    );
+  }
+}
+
+class _GeoreferenceDialog extends StatefulWidget {
+  const _GeoreferenceDialog({
+    required this.layer,
+    required this.savedPoints,
+    required this.savedNames,
+    required this.initialCenter,
+  });
+
+  final MapLayer layer;
+  final List<LatLng> savedPoints;
+  final List<String> savedNames;
+  final LatLng initialCenter;
+
+  @override
+  State<_GeoreferenceDialog> createState() => _GeoreferenceDialogState();
+}
+
+class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
+  final List<DxfControlPair> _pairs = [];
+  String? _error;
+
+  bool get _isDxf => widget.layer.isLocalDxf;
+
+  double get _sourceAspect {
+    if (!_isDxf) return widget.layer.imageAspectRatio;
+    if (widget.layer.dxfSourceLines.isEmpty) return 1;
+    final points = widget.layer.dxfSourceLines.expand((line) => line);
+    final xs = points.map((point) => point.dx).toList();
+    final ys = points.map((point) => point.dy).toList();
+    final width = xs.reduce((a, b) => a > b ? a : b) -
+        xs.reduce((a, b) => a < b ? a : b);
+    final height = ys.reduce((a, b) => a > b ? a : b) -
+        ys.reduce((a, b) => a < b ? a : b);
+    if (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
+      return 1;
+    }
+    return width / height;
+  }
+
+  Offset _sourceAt(Offset normalized) {
+    if (!_isDxf) {
+      return Offset(
+        normalized.dx * _sourceAspect,
+        -normalized.dy,
+      );
+    }
+    final points = widget.layer.dxfSourceLines.expand((line) => line);
+    final xs = points.map((point) => point.dx).toList();
+    final ys = points.map((point) => point.dy).toList();
+    final minX = xs.reduce((a, b) => a < b ? a : b);
+    final maxX = xs.reduce((a, b) => a > b ? a : b);
+    final minY = ys.reduce((a, b) => a < b ? a : b);
+    final maxY = ys.reduce((a, b) => a > b ? a : b);
+    return Offset(
+      minX + normalized.dx * (maxX - minX),
+      maxY - normalized.dy * (maxY - minY),
+    );
+  }
+
+  Future<void> _addControlPoint(Offset source) async {
+    if (_pairs.length >= 10) {
+      setState(() => _error = 'A maximum of 10 control-point pairs is allowed.');
+      return;
+    }
+    final method = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Choose target coordinate'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.satellite_alt, color: Colors.cyanAccent),
+              title: const Text(
+                'From Satellite View (सैटेलाइट नक्शे से चुनें)',
+              ),
+              onTap: () => Navigator.pop(ctx, 'satellite'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_location_alt,
+                  color: Colors.amberAccent),
+              title: const Text(
+                'Enter Coordinates / Saved Point '
+                '(कोऑर्डिनेट लिखें या रिकॉर्ड पॉइंट चुनें)',
+              ),
+              onTap: () => Navigator.pop(ctx, 'coordinates'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || method == null) return;
+    final target = method == 'satellite'
+        ? await _pickSatellitePoint()
+        : await _enterTargetPoint();
+    if (!mounted || target == null) return;
+    setState(() {
+      _pairs.add(DxfControlPair(source: source, target: target));
+      _error = null;
+    });
+  }
+
+  Future<LatLng?> _pickSatellitePoint() => showDialog<LatLng>(
+        context: context,
+        builder: (ctx) => _SatellitePointPicker(
+          initialCenter: widget.initialCenter,
+        ),
+      );
+
+  Future<LatLng?> _enterTargetPoint() async {
+    final easting = TextEditingController();
+    final northing = TextEditingController();
+    final latitude = TextEditingController();
+    final longitude = TextEditingController();
+    var useUtm = true;
+    var errorText = '';
+    try {
+      return await showDialog<LatLng>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Target Coordinate (UTM Zone 45N)'),
+            content: SizedBox(
+              width: 380,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DropdownButtonFormField<bool>(
+                      value: useUtm,
+                      decoration: const InputDecoration(labelText: 'Format'),
+                      items: const [
+                        DropdownMenuItem(
+                          value: true,
+                          child: Text('Easting / Northing — UTM 45N'),
+                        ),
+                        DropdownMenuItem(
+                          value: false,
+                          child: Text('Latitude / Longitude — WGS84'),
+                        ),
+                      ],
+                      onChanged: (value) => setDialogState(() {
+                        useUtm = value ?? true;
+                        errorText = '';
+                      }),
+                    ),
+                    if (useUtm) ...[
+                      TextField(
+                        controller: easting,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'Easting'),
+                      ),
+                      TextField(
+                        controller: northing,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration:
+                            const InputDecoration(labelText: 'Northing'),
+                      ),
+                    ] else ...[
+                      TextField(
+                        controller: latitude,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                          signed: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'Latitude'),
+                      ),
+                      TextField(
+                        controller: longitude,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                          signed: true,
+                        ),
+                        decoration:
+                            const InputDecoration(labelText: 'Longitude'),
+                      ),
+                    ],
+                    if (widget.savedPoints.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Or choose a recorded GNSS/GPS point',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      SizedBox(
+                        height: 150,
+                        child: ListView.builder(
+                          itemCount: widget.savedPoints.length,
+                          itemBuilder: (ctx, index) {
+                            final point = widget.savedPoints[index];
+                            final name = index < widget.savedNames.length
+                                ? widget.savedNames[index]
+                                : 'P${index + 1}';
+                            return ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.gps_fixed, size: 18),
+                              title: Text(name),
+                              subtitle: Text(
+                                '${point.latitude.toStringAsFixed(7)}, '
+                                '${point.longitude.toStringAsFixed(7)}',
+                              ),
+                              onTap: () => Navigator.pop(ctx, point),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    if (errorText.isNotEmpty)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          errorText,
+                          style: const TextStyle(color: Colors.redAccent),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  final LatLng? point;
+                  if (useUtm) {
+                    final e = double.tryParse(easting.text.trim());
+                    final n = double.tryParse(northing.text.trim());
+                    if (e == null ||
+                        n == null ||
+                        !e.isFinite ||
+                        !n.isFinite ||
+                        e < 100000 ||
+                        e > 900000 ||
+                        n < 0 ||
+                        n > 10000000) {
+                      setDialogState(() {
+                        errorText = 'Enter valid UTM Zone 45N coordinates.';
+                      });
+                      return;
+                    }
+                    point = utmToLatLng(e, n, 45, true);
+                  } else {
+                    final lat = double.tryParse(latitude.text.trim());
+                    final lon = double.tryParse(longitude.text.trim());
+                    if (lat == null ||
+                        lon == null ||
+                        !lat.isFinite ||
+                        !lon.isFinite ||
+                        lat.abs() > 90 ||
+                        lon.abs() > 180) {
+                      setDialogState(() {
+                        errorText = 'Enter valid WGS84 latitude and longitude.';
+                      });
+                      return;
+                    }
+                    point = LatLng(lat, lon);
+                  }
+                  Navigator.pop(ctx, point);
+                },
+                child: const Text('Use Coordinates'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      easting.dispose();
+      northing.dispose();
+      latitude.dispose();
+      longitude.dispose();
+    }
+  }
+
+  void _apply() {
+    if (_pairs.length < 2) return;
+    final sourceOrigin = Offset(
+      _pairs.map((pair) => pair.source.dx).reduce((a, b) => a + b) /
+          _pairs.length,
+      _pairs.map((pair) => pair.source.dy).reduce((a, b) => a + b) /
+          _pairs.length,
+    );
+    final targetOrigin = LatLng(
+      _pairs.map((pair) => pair.target.latitude).reduce((a, b) => a + b) /
+          _pairs.length,
+      _pairs.map((pair) => pair.target.longitude).reduce((a, b) => a + b) /
+          _pairs.length,
+    );
+    var denominator = 0.0;
+    var coefficientA = 0.0;
+    var coefficientB = 0.0;
+    for (final pair in _pairs) {
+      final source = pair.source - sourceOrigin;
+      final target = _latLngToLocalMeters(pair.target, targetOrigin);
+      denominator += source.dx * source.dx + source.dy * source.dy;
+      coefficientA += source.dx * target.dx + source.dy * target.dy;
+      coefficientB += source.dx * target.dy - source.dy * target.dx;
+    }
+    if (!denominator.isFinite || denominator <= 1e-12) {
+      setState(() => _error = 'Control points must use distinct source locations.');
+      return;
+    }
+    final a = coefficientA / denominator;
+    final b = coefficientB / denominator;
+    final scale = math.sqrt(a * a + b * b);
+    if (!scale.isFinite || scale <= 1e-12) {
+      setState(() => _error = 'Control points do not define a valid transform.');
+      return;
+    }
+
+    LatLng transform(Offset source) {
+      final centered = source - sourceOrigin;
+      return _localMetersToLatLng(
+        Offset(
+          a * centered.dx - b * centered.dy,
+          b * centered.dx + a * centered.dy,
+        ),
+        targetOrigin,
+      );
+    }
+
+    try {
+      if (_isDxf) {
+        final fittedLines = [
+          for (final line in widget.layer.dxfSourceLines)
+            line.map(transform).toList(),
+        ];
+        final allPoints = fittedLines.expand((line) => line).toList();
+        _validatePoints(allPoints);
+        final color = widget.layer.lines.isNotEmpty
+            ? widget.layer.lines.first.color
+            : Colors.cyanAccent;
+        widget.layer
+          ..lines = [
+            for (final line in fittedLines)
+              if (line.length > 1)
+                Polyline(points: line, color: color, strokeWidth: 2),
+          ]
+          ..extent = LatLngBounds.fromPoints(allPoints)
+          ..dxfGeoreferenced = true;
+        widget.layer.dxfControlPairs
+          ..clear()
+          ..addAll(_pairs);
+      } else {
+        final corners = [
+          transform(const Offset(0, 0)),
+          transform(const Offset(0, -1)),
+          transform(Offset(_sourceAspect, -1)),
+        ];
+        _validatePoints(corners);
+        widget.layer
+          ..imageTopLeft = corners[0]
+          ..imageBottomLeft = corners[1]
+          ..imageBottomRight = corners[2]
+          ..imageBounds = LatLngBounds.fromPoints(corners)
+          ..extent = LatLngBounds.fromPoints(corners);
+        widget.layer.dxfControlPairs
+          ..clear()
+          ..addAll(_pairs);
+      }
+      Navigator.pop(context, true);
+    } catch (error) {
+      setState(() => _error = 'Could not apply georeferencing: $error');
+    }
+  }
+
+  void _validatePoints(List<LatLng> points) {
+    if (points.isEmpty ||
+        points.any(
+          (point) =>
+              !point.latitude.isFinite ||
+              !point.longitude.isFinite ||
+              point.latitude.abs() > 90 ||
+              point.longitude.abs() > 180,
+        )) {
+      throw StateError('Transformed coordinates are outside map limits.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.sizeOf(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.all(14),
+      child: SizedBox(
+        width: math.min(900.0, media.width - 40).toDouble(),
+        height: math.min(760.0, media.height - 40).toDouble(),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Georeference: ${widget.layer.name}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Pinch to zoom and pan. Tap a source point, then choose its real-world location.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: ClipRect(
+                  child: InteractiveViewer(
+                    minScale: 1,
+                    maxScale: 16,
+                    boundaryMargin: const EdgeInsets.all(120),
+                    child: _GeorefSourcePreview(
+                      layer: widget.layer,
+                      aspectRatio: _sourceAspect,
+                      pairs: _pairs,
+                      onTap: (normalized) =>
+                          _addControlPoint(_sourceAt(normalized)),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Text(
+                    'Control points',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('${_pairs.length} / 10'),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: _pairs.length >= 10
+                        ? null
+                        : () => _addControlPoint(const Offset(0.5, 0.5)),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Add pair'),
+                  ),
+                ],
+              ),
+              SizedBox(
+                height: 58,
+                child: _pairs.isEmpty
+                    ? const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text('Tap a point on the plan to add GCP 1.'),
+                      )
+                    : ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          for (var index = 0; index < _pairs.length; index++)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InputChip(
+                                label: Text(
+                                  'GCP ${index + 1}: '
+                                  '${_pairs[index].target.latitude.toStringAsFixed(5)}, '
+                                  '${_pairs[index].target.longitude.toStringAsFixed(5)}',
+                                ),
+                                onDeleted: () => setState(() {
+                                  _pairs.removeAt(index);
+                                  _error = null;
+                                }),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 5),
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(color: Colors.redAccent),
+                  ),
+                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: _pairs.length < 2 ? null : _apply,
+                    icon: const Icon(Icons.add_to_photos),
+                    label: const Text('Apply & Add to Map'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GeorefSourcePreview extends StatelessWidget {
+  const _GeorefSourcePreview({
+    required this.layer,
+    required this.aspectRatio,
+    required this.pairs,
+    required this.onTap,
+  });
+
+  final MapLayer layer;
+  final double aspectRatio;
+  final List<DxfControlPair> pairs;
+  final ValueChanged<Offset> onTap;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          final safeAspect = aspectRatio.isFinite && aspectRatio > 0
+              ? aspectRatio
+              : 1.0;
+          var width = constraints.maxWidth;
+          var height = width / safeAspect;
+          if (height > constraints.maxHeight) {
+            height = constraints.maxHeight;
+            width = height * safeAspect;
+          }
+          return Center(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) => onTap(
+                Offset(
+                  (details.localPosition.dx / width).clamp(0.0, 1.0).toDouble(),
+                  (details.localPosition.dy / height).clamp(0.0, 1.0).toDouble(),
+                ),
+              ),
+              child: SizedBox(
+                width: width,
+                height: height,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (layer.isLocalDxf)
+                      CustomPaint(
+                        painter: _DxfPreviewPainter(layer.dxfSourceLines),
+                      )
+                    else if (layer.image != null)
+                      Image(
+                        image: layer.image!,
+                        fit: BoxFit.fill,
+                        errorBuilder: (_, error, __) => Center(
+                          child: Text('Could not display file: $error'),
+                        ),
+                      ),
+                    CustomPaint(
+                      painter: _GeorefPointPainter(
+                        points: [
+                          for (final pair in pairs)
+                            _sourceNormalized(pair.source, layer, safeAspect),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+  static Offset _sourceNormalized(
+    Offset source,
+    MapLayer layer,
+    double aspectRatio,
+  ) {
+    if (!layer.isLocalDxf) {
+      return Offset(source.dx / aspectRatio, -source.dy);
+    }
+    final points = layer.dxfSourceLines.expand((line) => line);
+    final xs = points.map((point) => point.dx).toList();
+    final ys = points.map((point) => point.dy).toList();
+    final minX = xs.reduce((a, b) => a < b ? a : b);
+    final maxX = xs.reduce((a, b) => a > b ? a : b);
+    final minY = ys.reduce((a, b) => a < b ? a : b);
+    final maxY = ys.reduce((a, b) => a > b ? a : b);
+    final width = maxX - minX;
+    final height = maxY - minY;
+    return Offset(
+      width == 0 ? 0.5 : (source.dx - minX) / width,
+      height == 0 ? 0.5 : (maxY - source.dy) / height,
+    );
+  }
+}
+
+class _DxfPreviewPainter extends CustomPainter {
+  const _DxfPreviewPainter(this.lines);
+  final List<List<Offset>> lines;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawColor(const Color(0xFF202833), BlendMode.src);
+    final points = lines.expand((line) => line).toList();
+    if (points.isEmpty) return;
+    final minX =
+        points.map((point) => point.dx).reduce((a, b) => a < b ? a : b);
+    final maxX =
+        points.map((point) => point.dx).reduce((a, b) => a > b ? a : b);
+    final minY =
+        points.map((point) => point.dy).reduce((a, b) => a < b ? a : b);
+    final maxY =
+        points.map((point) => point.dy).reduce((a, b) => a > b ? a : b);
+    final rangeX = math.max(maxX - minX, 1e-9).toDouble();
+    final rangeY = math.max(maxY - minY, 1e-9).toDouble();
+    final paint = Paint()
+      ..color = Colors.cyanAccent
+      ..strokeWidth = 1.3
+      ..style = PaintingStyle.stroke;
+    for (final line in lines) {
+      if (line.length < 2) continue;
+      final path = Path();
+      for (var index = 0; index < line.length; index++) {
+        final point = Offset(
+          (line[index].dx - minX) / rangeX * size.width,
+          (maxY - line[index].dy) / rangeY * size.height,
+        );
+        if (index == 0) {
+          path.moveTo(point.dx, point.dy);
+        } else {
+          path.lineTo(point.dx, point.dy);
+        }
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DxfPreviewPainter oldDelegate) =>
+      !identical(oldDelegate.lines, lines);
+}
+
+class _GeorefPointPainter extends CustomPainter {
+  const _GeorefPointPainter({required this.points});
+  final List<Offset> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (var index = 0; index < points.length; index++) {
+      final center = Offset(
+        points[index].dx * size.width,
+        points[index].dy * size.height,
+      );
+      canvas.drawCircle(
+        center,
+        9,
+        Paint()
+          ..color = Colors.redAccent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+      final text = TextPainter(
+        text: TextSpan(
+          text: '${index + 1}',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            shadows: [Shadow(color: Colors.black, blurRadius: 3)],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      text.paint(canvas, center + const Offset(8, -8));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _GeorefPointPainter oldDelegate) =>
+      !listEquals(oldDelegate.points, points);
+}
+
+class _SatellitePointPicker extends StatefulWidget {
+  const _SatellitePointPicker({required this.initialCenter});
+  final LatLng initialCenter;
+
+  @override
+  State<_SatellitePointPicker> createState() => _SatellitePointPickerState();
+}
+
+class _SatellitePointPickerState extends State<_SatellitePointPicker> {
+  LatLng? _selectedPoint;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      child: SizedBox(
+        width: math.min(680.0, size.width - 40).toDouble(),
+        height: math.min(680.0, size.height - 40).toDouble(),
+        child: Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'Tap the satellite map to set the target point',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            Expanded(
+              child: FlutterMap(
+                options: MapOptions(
+                  initialCenter: widget.initialCenter,
+                  initialZoom: 17,
+                  maxZoom: 24,
+                  onTap: (_, point) => setState(() => _selectedPoint = point),
+                ),
+                children: [
+                  TileLayer(
+                    urlTemplate:
+                        'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+                    userAgentPackageName: 'com.mfplus.survey',
+                    maxNativeZoom: 19,
+                    maxZoom: 24,
+                  ),
+                  if (_selectedPoint != null)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: _selectedPoint!,
+                          width: 32,
+                          height: 32,
+                          child: const Icon(
+                            Icons.add_location,
+                            color: Colors.redAccent,
+                            size: 30,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: _selectedPoint == null
+                        ? null
+                        : () => Navigator.pop(context, _selectedPoint),
+                    child: const Text('Confirm Point'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1867,10 +2641,30 @@ class MapPageState extends State<MapPage> {
     showImportSheet(
       context,
       widget.layers,
+      onNeedsGeoreference: _openGeoreferencingDialog,
       initialImageBounds: _ready
           ? _map.camera.visibleBounds
           : _approximateCurrentBounds(),
     );
+  }
+
+  Future<bool> _openGeoreferencingDialog(MapLayer layer) async {
+    if (!mounted) return false;
+    if (widget.projectLocked) {
+      _showLockedWarning();
+      return false;
+    }
+    return await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _GeoreferenceDialog(
+            layer: layer,
+            savedPoints: widget.savedPoints,
+            savedNames: widget.savedNames,
+            initialCenter: _roverLatLng ?? _currentCenter,
+          ),
+        ) ??
+        false;
   }
 
   LatLngBounds _approximateCurrentBounds() {
@@ -3324,6 +4118,13 @@ class MapPageState extends State<MapPage> {
             active: _tool == 'area',
           ),
           _speedDialAction(
+            Icons.navigation,
+            'Stakeout Point',
+            _choosePointForStakeout,
+            color: Colors.lightBlueAccent,
+            active: _tool == 'stakeout',
+          ),
+          _speedDialAction(
             Icons.linear_scale,
             'Rubber-Band',
             () => activateTool('rubber'),
@@ -3439,6 +4240,20 @@ class MapPageState extends State<MapPage> {
     }
     final idx = await _choosePoint();
     if (idx != null) widget.onDeletePoint(idx);
+  }
+
+  Future<void> _choosePointForStakeout() async {
+    final idx = await _choosePoint();
+    if (idx == null || idx >= widget.savedPoints.length) return;
+    final name = idx < widget.savedNames.length
+        ? widget.savedNames[idx]
+        : 'P${idx + 1}';
+    _safeSetState(() {
+      _tool = 'stakeout';
+      _stakeIdx = idx;
+      _cogoTarget = null;
+    });
+    widget.onSpeak('Stakeout $name');
   }
 
   Widget _buildZoomCluster() {
@@ -3667,9 +4482,12 @@ class MapPageState extends State<MapPage> {
           OverlayImageLayer(
             overlayImages: [
               RotatedOverlayImage(
-                topLeftCorner: l.imageBounds!.northWest,
-                bottomLeftCorner: l.imageBounds!.southWest,
-                bottomRightCorner: l.imageBounds!.southEast,
+                topLeftCorner:
+                    l.imageTopLeft ?? l.imageBounds!.northWest,
+                bottomLeftCorner:
+                    l.imageBottomLeft ?? l.imageBounds!.southWest,
+                bottomRightCorner:
+                    l.imageBottomRight ?? l.imageBounds!.southEast,
                 imageProvider: l.image!,
                 opacity: l.opacity,
                 gaplessPlayback: true,
