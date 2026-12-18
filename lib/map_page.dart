@@ -1745,12 +1745,16 @@ class MapPageState extends State<MapPage> {
           return;
         }
       }
-      if (_measurePts.length >= 5) {
-        _showMsg('Rubber-Band holds up to 5 points; clear it to start again.');
-        return;
-      }
-      _safeSetState(() => _measurePts.add(point!));
+      _appendRubberPoint(point);
     }
+  }
+
+  void _appendRubberPoint(LatLng point) {
+    if (_measurePts.length >= 5) {
+      _showMsg('Rubber-Band holds up to 5 points; clear it to start again.');
+      return;
+    }
+    _safeSetState(() => _measurePts.add(point));
   }
 
   LatLng? _nearestSavedPoint(LatLng point, double toleranceMeters) {
@@ -1915,14 +1919,16 @@ class MapPageState extends State<MapPage> {
           children: [
             ListTile(
               leading: const Icon(Icons.touch_app, color: Colors.cyanAccent),
-              title: const Text('Screen Tap'),
-              subtitle: const Text('Tap anywhere on the map'),
+              title: const Text('Random Screen Tap (कहीं भी टैप करें)'),
+              subtitle: const Text('Tap anywhere; saved-point snapping is off'),
               onTap: () => Navigator.pop(ctx, false),
             ),
             ListTile(
               leading: const Icon(Icons.gps_fixed, color: Colors.amberAccent),
               title: const Text('Recorded Points Only'),
-              subtitle: const Text('Snap to saved GNSS/GPS points within 15 ft'),
+              subtitle: const Text(
+                'Only saved GNSS/GPS points within 15 ft can be selected',
+              ),
               onTap: () => Navigator.pop(ctx, true),
             ),
           ],
@@ -2798,83 +2804,34 @@ class MapPageState extends State<MapPage> {
   }
 
   Widget _buildTopHud() {
-    final rover = _roverLatLng;
-    String coordLine = 'Waiting for GNSS fix...';
-    if (rover != null) {
-      final utm = SurveyUnits.latLonToUtm45N(rover.latitude, rover.longitude);
-      final altStr = widget.fix.alt != null
-          ? ' | El:${widget.fix.alt!.toStringAsFixed(2)}m'
-          : '';
-      coordLine =
-          'N:${utm[0].toStringAsFixed(3)}  E:${utm[1].toStringAsFixed(3)}$altStr';
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.72),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white24),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      coordLine,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.cyanAccent,
-                      ),
-                    ),
-                    Text(
-                      'Zoom: ${_currentZoom.toStringAsFixed(1)}x  •  Tool: ${_tool.toUpperCase()}',
-                      style:
-                          const TextStyle(fontSize: 10, color: Colors.white70),
-                    ),
-                  ],
-                ),
-              ),
+        if (widget.projectLocked)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.red.shade900.withOpacity(0.9),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.redAccent, width: 1.2),
             ),
-            if (widget.projectLocked) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.red.shade900.withOpacity(0.9),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.redAccent, width: 1.2),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.lock, size: 14, color: Colors.white),
+                SizedBox(width: 4),
+                Text(
+                  'LOCKED',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
                 ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.lock, size: 14, color: Colors.white),
-                    SizedBox(width: 4),
-                    Text(
-                      'LOCKED',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
+              ],
+            ),
+          ),
         if (widget.layers.pendingGeoref != null) ...[
           const SizedBox(height: 6),
           _georefBanner(widget.layers.pendingGeoref!),
@@ -2892,9 +2849,7 @@ class MapPageState extends State<MapPage> {
         ] else if (_tool == 'stakeout' && _stakeTarget != null) ...[
           const SizedBox(height: 6),
           _stakeoutBanner(),
-        ] else if (_tool == 'dist' ||
-            _tool == 'area' ||
-            _tool == 'rubber') ...[
+        ] else if (_tool == 'dist' || _tool == 'area') ...[
           const SizedBox(height: 6),
           _measureBanner(),
         ],
@@ -3255,6 +3210,8 @@ class MapPageState extends State<MapPage> {
     Color color = Colors.white,
     String? badge,
     bool active = false,
+    double size = 40,
+    double iconSize = 20,
   }) {
     return Tooltip(
       message: tip,
@@ -3262,8 +3219,8 @@ class MapPageState extends State<MapPage> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          width: 40,
-          height: 40,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             color: active
                 ? Colors.cyanAccent.withOpacity(0.24)
@@ -3276,7 +3233,7 @@ class MapPageState extends State<MapPage> {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Icon(icon, size: 20, color: color),
+              Icon(icon, size: iconSize, color: color),
               if (badge != null)
                 Positioned(
                   right: 3,
@@ -3352,12 +3309,44 @@ class MapPageState extends State<MapPage> {
             _safeSetState(() => _addingPoint = true);
             _showMsg('Tap the map to add a point');
           }),
+          _speedDialAction(
+            Icons.straighten,
+            'Measure Distance',
+            () => activateTool('dist'),
+            color: _tool == 'dist' ? Colors.cyanAccent : Colors.white,
+            active: _tool == 'dist',
+          ),
+          _speedDialAction(
+            Icons.pentagon_outlined,
+            'Measure Area',
+            () => activateTool('area'),
+            color: _tool == 'area' ? Colors.greenAccent : Colors.white,
+            active: _tool == 'area',
+          ),
+          _speedDialAction(
+            Icons.linear_scale,
+            'Rubber-Band',
+            () => activateTool('rubber'),
+            color: _tool == 'rubber' ? Colors.cyanAccent : Colors.white,
+            active: _tool == 'rubber',
+          ),
+          if (_tool == 'rubber')
+            _speedDialAction(
+              Icons.cleaning_services_outlined,
+              'Stop / Clear Rubber-Band',
+              () => _safeSetState(() {
+                _measurePts.clear();
+                _tool = '';
+              }),
+            ),
         ],
         _floatBtn(
           icon: _menuExpanded ? Icons.remove : Icons.edit,
           tip: _menuExpanded ? 'Close survey tools' : 'Survey tools',
           color: Colors.lightBlueAccent,
           active: _menuExpanded,
+          size: 52,
+          iconSize: 28,
           onTap: () => _safeSetState(() => _menuExpanded = !_menuExpanded),
         ),
       ],
@@ -3367,15 +3356,19 @@ class MapPageState extends State<MapPage> {
   Widget _speedDialAction(
     IconData icon,
     String label,
-    VoidCallback onTap,
-  ) {
+    VoidCallback onTap, {
+    Color color = Colors.white,
+    bool active = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(top: 5),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            constraints: const BoxConstraints(maxWidth: 130),
+            constraints: BoxConstraints(
+              maxWidth: label.startsWith('Stop / Clear') ? 190 : 130,
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
             decoration: BoxDecoration(
               color: Colors.black87,
@@ -3398,7 +3391,8 @@ class MapPageState extends State<MapPage> {
                         label == 'Add Coordinate' ||
                         label == 'Add Point')
                 ? Colors.white38
-                : Colors.white,
+                : color,
+            active: active,
             onTap: onTap,
           ),
         ],
@@ -3474,29 +3468,6 @@ class MapPageState extends State<MapPage> {
     );
   }
 
-  Widget _buildMeasureControls() {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _floatBtn(
-          icon: Icons.straighten,
-          tip: 'Measure distance',
-          color: _tool == 'dist' ? Colors.cyanAccent : Colors.white,
-          active: _tool == 'dist',
-          onTap: () => activateTool('dist'),
-        ),
-        const SizedBox(width: 6),
-        _floatBtn(
-          icon: Icons.pentagon_outlined,
-          tip: 'Measure area',
-          color: _tool == 'area' ? Colors.greenAccent : Colors.white,
-          active: _tool == 'area',
-          onTap: () => activateTool('area'),
-        ),
-      ],
-    );
-  }
-
   Widget _zoomClusterBtn(
     IconData icon,
     String tip,
@@ -3560,7 +3531,7 @@ class MapPageState extends State<MapPage> {
     return labels;
   }
 
-  Marker _alignedDistanceLabel(LatLng start, LatLng end, Color color) {
+  Marker _alignedDistanceLabel(LatLng start, LatLng end) {
     final latitudeRadians =
         (start.latitude + end.latitude) * 0.5 * math.pi / 180.0;
     final dx = (end.longitude - start.longitude) * math.cos(latitudeRadians);
@@ -3574,37 +3545,36 @@ class MapPageState extends State<MapPage> {
     }
     if (angle > math.pi / 2) angle -= math.pi;
     if (angle < -math.pi / 2) angle += math.pi;
-    final feet =
-        SurveyUnits.haversineMeters(
-          start.latitude,
-          start.longitude,
-          end.latitude,
-          end.longitude,
-        ) *
-        3.280839895;
+    final distanceMeters = SurveyUnits.haversineMeters(
+      start.latitude,
+      start.longitude,
+      end.latitude,
+      end.longitude,
+    );
+    final distanceLabel = distanceMeters >= 1000
+        ? '${(distanceMeters / 1000).toStringAsFixed(2)} km'
+        : _formatFeetInches(distanceMeters);
     return Marker(
       point: LatLng(
         (start.latitude + end.latitude) * 0.5,
         (start.longitude + end.longitude) * 0.5,
       ),
-      width: 96,
-      height: 22,
+      width: 132,
+      height: 24,
       child: Transform.rotate(
         angle: angle,
-        child: Container(
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.82),
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: color.withOpacity(0.8), width: 0.8),
-          ),
+        child: Center(
           child: Text(
-            '${feet.toStringAsFixed(2)} ft',
+            distanceLabel,
             maxLines: 1,
             style: TextStyle(
-              fontSize: 9.5,
-              color: color,
+              fontSize: 11,
+              color: Colors.white,
               fontWeight: FontWeight.bold,
+              shadows: const [
+                Shadow(color: Colors.black, blurRadius: 3),
+                Shadow(color: Colors.black, blurRadius: 6),
+              ],
             ),
           ),
         ),
@@ -3612,50 +3582,29 @@ class MapPageState extends State<MapPage> {
     );
   }
 
+  String _formatFeetInches(double meters) {
+    final totalInches = (meters * 39.37007874).round();
+    final feet = totalInches ~/ 12;
+    final inches = totalInches % 12;
+    return '$feet\' $inches"';
+  }
+
   List<Widget> _buildMapLayers() {
     final rover = _roverLatLng;
     final stakeTarget = _stakeTarget;
 
-    // Live lines from rover to last 5 saved points when tool == 'rubber'
-    final liveLines = <Polyline>[];
-    final liveLabels = <Marker>[];
-    if (_tool == 'rubber' &&
-        _measurePts.isEmpty &&
-        rover != null &&
-        widget.savedPoints.isNotEmpty) {
-      final start = math.max(0, widget.savedPoints.length - 5);
-      for (var i = start; i < widget.savedPoints.length; i++) {
-        final pt = widget.savedPoints[i];
-        liveLines.add(
-          Polyline(
-            points: [rover, pt],
-            color: Colors.cyanAccent.withOpacity(0.75),
-            strokeWidth: 1.8,
-            pattern: StrokePattern.dashed(segments: const [8, 6]),
-          ),
-        );
-        liveLabels.add(_alignedDistanceLabel(rover, pt, Colors.cyanAccent));
-      }
-    }
-
     final rubberLines = <Polyline>[];
     final rubberLabels = <Marker>[];
-    if (_tool == 'rubber' && _measurePts.length > 1) {
-      rubberLines.add(
-        Polyline(
-          points: _measurePts,
-          color: Colors.cyanAccent,
-          strokeWidth: 3,
-        ),
-      );
-      for (var index = 0; index + 1 < _measurePts.length; index++) {
-        rubberLabels.add(
-          _alignedDistanceLabel(
-            _measurePts[index],
-            _measurePts[index + 1],
-            Colors.cyanAccent,
+    if (_tool == 'rubber' && rover != null) {
+      for (final point in _measurePts) {
+        rubberLines.add(
+          Polyline(
+            points: [rover, point],
+            color: Colors.cyanAccent,
+            strokeWidth: 2.5,
           ),
         );
+        rubberLabels.add(_alignedDistanceLabel(rover, point));
       }
     }
 
@@ -3783,9 +3732,6 @@ class MapPageState extends State<MapPage> {
           ],
         ),
 
-      // Live lines
-      if (liveLines.isNotEmpty) PolylineLayer(polylines: liveLines),
-      if (liveLabels.isNotEmpty) MarkerLayer(markers: liveLabels),
       if (rubberLines.isNotEmpty) PolylineLayer(polylines: rubberLines),
       if (rubberLabels.isNotEmpty) MarkerLayer(markers: rubberLabels),
 
@@ -3911,54 +3857,57 @@ class MapPageState extends State<MapPage> {
                 width: 76,
                 height: 42,
                 rotate: true,
-                child: GestureDetector(
-                  onTap: () => _openPointActions(i),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
+                child: IgnorePointer(
+                  ignoring: _tool == 'rubber',
+                  child: GestureDetector(
+                    onTap: () => _openPointActions(i),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _stakeIdx == i
+                                ? Colors.orange.shade900
+                                : Colors.black.withOpacity(0.75),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: _stakeIdx == i
+                                  ? Colors.orangeAccent
+                                  : Colors.white30,
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Text(
+                            i < widget.savedNames.length
+                                ? widget.savedNames[i]
+                                : 'P${i + 1}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
                         ),
-                        decoration: BoxDecoration(
-                          color: _stakeIdx == i
-                              ? Colors.orange.shade900
-                              : Colors.black.withOpacity(0.75),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
+                        const SizedBox(height: 2),
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
                             color: _stakeIdx == i
                                 ? Colors.orangeAccent
-                                : Colors.white30,
-                            width: 0.8,
+                                : Colors.yellowAccent,
+                            border: Border.all(color: Colors.black, width: 1.8),
                           ),
                         ),
-                        child: Text(
-                          i < widget.savedNames.length
-                              ? widget.savedNames[i]
-                              : 'P${i + 1}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _stakeIdx == i
-                              ? Colors.orangeAccent
-                              : Colors.yellowAccent,
-                          border: Border.all(color: Colors.black, width: 1.8),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -4121,12 +4070,6 @@ class MapPageState extends State<MapPage> {
           child: _buildZoomCluster(),
         ),
 
-        // Bottom-left measurement shortcuts
-        Positioned(
-          left: 10,
-          bottom: 12,
-          child: _buildMeasureControls(),
-        ),
       ],
     );
   }
