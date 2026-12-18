@@ -518,7 +518,9 @@ class _ImportSheet extends StatelessWidget {
 
   static const _maxPdfBytes = 100 * 1024 * 1024;
   static const _maxImageDimension = 1000;
+  static const _maxPdfImageDimension = 4096;
   static const _pdfPageScanDpi = 12.0;
+  static const _pdfRenderFallbackDimensions = [4096, 3000, 2048];
 
   static const _types = <String, List<String>>{
     'dxf': ['dxf'],
@@ -667,26 +669,26 @@ class _ImportSheet extends StatelessWidget {
       file.readAsBytes,
     );
     if (!ctx.mounted) return null;
-    final pageWidths = await _guardStep<List<int>>(
+    final pageSizes = await _guardStep<List<({int width, int height})>>(
       ctx,
       messenger,
       'PDF page scan',
-      () => _busy<List<int>>(
+      () => _busy<List<({int width, int height})>>(
         ctx,
         () async {
-          final widths = <int>[];
+          final sizes = <({int width, int height})>[];
           await for (final raster in Printing.raster(
             bytes,
             dpi: _pdfPageScanDpi,
           )) {
-            widths.add(raster.width);
+            sizes.add((width: raster.width, height: raster.height));
           }
-          return widths;
+          return sizes;
         },
       ),
     );
     if (!ctx.mounted) return null;
-    final pageCount = pageWidths.length;
+    final pageCount = pageSizes.length;
     if (pageCount == 0) throw 'PDF has no pages.';
     var page = 1;
     if (pageCount > 1) {
@@ -694,38 +696,62 @@ class _ImportSheet extends StatelessWidget {
       if (picked == null || !ctx.mounted) return null;
       page = picked;
     }
-    final scanWidth = pageWidths[page - 1];
-    final renderDpi = (_pdfPageScanDpi *
-            math.min(1.0, _maxImageDimension / math.max(1, scanWidth)))
+    final pageSize = pageSizes[page - 1];
+    final scanMaxDimension = math.max(pageSize.width, pageSize.height);
+    final targetDpi = (_pdfPageScanDpi *
+            _maxPdfImageDimension / math.max(1, scanMaxDimension))
         .toDouble();
-    final raster = await _guardStep(
-      ctx,
-      messenger,
-      'PDF page render',
-      () => _busy<PdfRaster>(
-        ctx,
-        () => Printing.raster(
-          bytes,
-          pages: [page - 1],
-          dpi: renderDpi,
-        ).first,
-      ),
-    );
-    if (!ctx.mounted) return null;
     final png = await _guardStep(
       ctx,
       messenger,
-      'PDF image conversion',
-      () => _busy<Uint8List>(ctx, raster.toPng),
+      'PDF page render',
+      () => _busy<Uint8List>(
+        ctx,
+        () => _renderPdfPageWithFallback(bytes, page - 1, targetDpi),
+      ),
     );
+    if (!ctx.mounted) return null;
     return MapLayer(
       id: lm.nextId(),
       name: pageCount > 1 ? '$name (p.$page)' : name,
       kind: LayerKind.image,
     )..image = ResizeImage.resizeIfNeeded(
-      _maxImageDimension,
-      _maxImageDimension,
+      _maxPdfImageDimension,
+      _maxPdfImageDimension,
       MemoryImage(png),
+    );
+  }
+
+  Future<Uint8List> _renderPdfPageWithFallback(
+    Uint8List bytes,
+    int pageIndex,
+    double targetDpi,
+  ) async {
+    Object? lastError;
+    StackTrace? lastStackTrace;
+    for (final maxDimension in _pdfRenderFallbackDimensions) {
+      try {
+        final dpi = targetDpi * maxDimension / _maxPdfImageDimension;
+        final raster = await Printing.raster(
+          bytes,
+          pages: [pageIndex],
+          dpi: dpi,
+        ).first;
+        return await raster.toPng();
+      } catch (error, stackTrace) {
+        lastError = error;
+        lastStackTrace = stackTrace;
+        debugPrint(
+          'PDF render at $maxDimension px failed; trying a smaller size: '
+          '$error\n$stackTrace',
+        );
+      }
+    }
+    Error.throwWithStackTrace(
+      StateError(
+        'PDF rendering failed at 4096, 3000, and 2048 px: $lastError',
+      ),
+      lastStackTrace ?? StackTrace.current,
     );
   }
 
@@ -1177,7 +1203,7 @@ class MapPageState extends State<MapPage> {
       CameraFit.bounds(
         bounds: bounds,
         padding: const EdgeInsets.all(40),
-        maxZoom: 22.0,
+        maxZoom: 24.0,
       ),
     );
   }
@@ -3077,11 +3103,14 @@ class MapPageState extends State<MapPage> {
             l.imageBounds != null)
           OverlayImageLayer(
             overlayImages: [
-              OverlayImage(
-                bounds: l.imageBounds!,
+              RotatedOverlayImage(
+                topLeftCorner: l.imageBounds!.northWest,
+                bottomLeftCorner: l.imageBounds!.southWest,
+                bottomRightCorner: l.imageBounds!.southEast,
                 imageProvider: l.image!,
                 opacity: l.opacity,
                 gaplessPlayback: true,
+                filterQuality: FilterQuality.none,
               ),
             ],
           ),
