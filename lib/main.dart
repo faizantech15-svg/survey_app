@@ -3921,11 +3921,11 @@ class _SkyplotPainter extends CustomPainter {
       text.paint(canvas, positions[i]);
     }
     for (final satellite in satellites) {
-      final angle = satellite.azimuth * math.pi / 180;
+      final angle = satellite.azimuth * pi / 180;
       final distance = radius * (1 - satellite.elevation / 90);
       final point = Offset(
-        center.dx + distance * math.sin(angle),
-        center.dy - distance * math.cos(angle),
+        center.dx + distance * sin(angle),
+        center.dy - distance * cos(angle),
       );
       final marker = Paint()
         ..color = satellite.snr >= 35
