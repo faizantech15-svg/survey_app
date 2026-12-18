@@ -98,23 +98,61 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CAMERA_CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method != "capture") {
-                    result.notImplemented()
-                } else if (pendingCameraResult != null) {
-                    result.error("CAMERA_BUSY", "A camera request is already active", null)
-                } else {
-                    val intent = Intent("android.media.action.IMAGE_CAPTURE")
-                    if (intent.resolveActivity(packageManager) == null) {
-                        result.error("CAMERA_UNAVAILABLE", "No camera app is available", null)
-                    } else {
-                        pendingCameraResult = result
-                        try {
-                            @Suppress("DEPRECATION")
-                            startActivityForResult(intent, CAMERA_REQUEST_CODE)
-                        } catch (e: Exception) {
-                            pendingCameraResult = null
-                            result.error("CAMERA_FAILED", e.message, null)
+                when (call.method) {
+                    "capture" -> {
+                        if (pendingCameraResult != null) {
+                            result.error(
+                                "CAMERA_BUSY",
+                                "A camera request is already active",
+                                null
+                            )
+                        } else {
+                            val intent = Intent("android.media.action.IMAGE_CAPTURE")
+                            if (intent.resolveActivity(packageManager) == null) {
+                                result.error(
+                                    "CAMERA_UNAVAILABLE",
+                                    "No camera app is available",
+                                    null
+                                )
+                            } else {
+                                pendingCameraResult = result
+                                try {
+                                    @Suppress("DEPRECATION")
+                                    startActivityForResult(intent, CAMERA_REQUEST_CODE)
+                                } catch (e: Exception) {
+                                    pendingCameraResult = null
+                                    result.error("CAMERA_FAILED", e.message, null)
+                                }
+                            }
                         }
+                    }
+
+                    "tagExif" -> {
+                        val path = call.argument<String>("path")
+                        val latitude = call.argument<Double>("latitude")
+                        val longitude = call.argument<Double>("longitude")
+                        if (path == null || latitude == null || longitude == null) {
+                            result.error("EXIF_ARGUMENTS", "Missing photo coordinates", null)
+                        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                            result.success(false)
+                        } else {
+                            try {
+                                val exifClass = Class.forName("android.media.ExifInterface")
+                                val exif = exifClass
+                                    .getConstructor(String::class.java)
+                                    .newInstance(path)
+                                exifClass
+                                    .getMethod("setLatLong", DoubleArray::class.java)
+                                    .invoke(exif, doubleArrayOf(latitude, longitude))
+                                exifClass.getMethod("saveAttributes").invoke(exif)
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("EXIF_TAG_FAILED", e.message, null)
+                            }
+                        }
+                    }
+                    else -> {
+                        result.notImplemented()
                     }
                 }
             }
