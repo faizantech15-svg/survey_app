@@ -48,6 +48,8 @@ class MapLayer {
   LatLng? imageBottomLeft;
   LatLng? imageBottomRight;
   double imageAspectRatio = 1.0;
+  List<List<Offset>> imageSourceTraces = const [];
+  bool showImageVectorTrace = false;
 
   // MBTiles
   MbtilesSource? tiles;
@@ -713,18 +715,159 @@ class _ImportSheet extends StatelessWidget {
       ),
     );
     if (!ctx.mounted) return null;
+    final processedPdf = await _guardStep(
+      ctx,
+      messenger,
+      'PDF transparency and neon processing',
+      () => _makePdfInkTransparent(png),
+    );
     final provider = ResizeImage.resizeIfNeeded(
       _maxPdfImageDimension,
       _maxPdfImageDimension,
-      MemoryImage(png),
+      MemoryImage(processedPdf.png),
     );
     final layer = MapLayer(
       id: lm.nextId(),
       name: pageCount > 1 ? '$name (p.$page)' : name,
       kind: LayerKind.image,
-    )..image = provider;
+    )
+      ..image = provider
+      ..imageSourceTraces = processedPdf.traces;
     layer.imageAspectRatio = await _imageAspectRatio(provider);
     return layer;
+  }
+
+  Future<({Uint8List png, List<List<Offset>> traces})>
+      _makePdfInkTransparent(Uint8List png) async {
+    final codec = await ui.instantiateImageCodec(png);
+    final frame = await codec.getNextFrame();
+    final source = frame.image;
+    try {
+      final data = await source.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null) {
+        throw StateError('Could not read rendered PDF pixels.');
+      }
+      final pixels =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      for (var index = 0; index < pixels.length; index += 4) {
+        final red = pixels[index];
+        final green = pixels[index + 1];
+        final blue = pixels[index + 2];
+        final luminance = (red * 299 + green * 587 + blue * 114) ~/ 1000;
+        final ink = 255 - luminance;
+        pixels[index] = 255;
+        pixels[index + 1] = 255;
+        pixels[index + 2] = 0;
+        pixels[index + 3] =
+            ink < 18 ? 0 : (pixels[index + 3] * ink ~/ 255);
+      }
+      final traces = _traceRasterInk(
+        pixels,
+        source.width,
+        source.height,
+      );
+      final decoded = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        pixels,
+        source.width,
+        source.height,
+        ui.PixelFormat.rgba8888,
+        decoded.complete,
+        rowBytes: source.width * 4,
+      );
+      final neonImage = await decoded.future;
+      try {
+        final encoded =
+            await neonImage.toByteData(format: ui.ImageByteFormat.png);
+        if (encoded == null) {
+          throw StateError('Could not encode transparent neon PDF image.');
+        }
+        return (
+          png: encoded.buffer.asUint8List(
+            encoded.offsetInBytes,
+            encoded.lengthInBytes,
+          ),
+          traces: traces,
+        );
+      } finally {
+        neonImage.dispose();
+      }
+    } finally {
+      source.dispose();
+      codec.dispose();
+    }
+  }
+
+  List<List<Offset>> _traceRasterInk(
+    Uint8List rgba,
+    int width,
+    int height,
+  ) {
+    const rowStep = 2;
+    const maxCenterShift = 6.0;
+    const minRunWidth = 2;
+    final completed = <List<Offset>>[];
+    var active = <List<Offset>>[];
+
+    for (var y = 0; y < height; y += rowStep) {
+      final runs = <({int start, int end})>[];
+      var x = 0;
+      while (x < width) {
+        while (x < width && rgba[(y * width + x) * 4 + 3] < 48) {
+          x++;
+        }
+        final start = x;
+        while (x < width && rgba[(y * width + x) * 4 + 3] >= 48) {
+          x++;
+        }
+        if (x - start >= minRunWidth) runs.add((start: start, end: x - 1));
+      }
+
+      final matched = <int>{};
+      final activeByX = <int, List<int>>{};
+      for (var index = 0; index < active.length; index++) {
+        final bucket = active[index].last.dx.floor();
+        activeByX.putIfAbsent(bucket, () => []).add(index);
+      }
+      final nextActive = <List<Offset>>[];
+      for (final run in runs) {
+        final center = (run.start + run.end) / 2;
+        var bestIndex = -1;
+        var bestDistance = maxCenterShift;
+        for (var bucket = center.floor() - maxCenterShift.toInt();
+            bucket <= center.floor() + maxCenterShift.toInt();
+            bucket++) {
+          for (final index in activeByX[bucket] ?? const <int>[]) {
+            if (matched.contains(index)) continue;
+            final distance = (active[index].last.dx - center).abs();
+            if (distance <= bestDistance) {
+              bestDistance = distance;
+              bestIndex = index;
+            }
+          }
+        }
+        final trace = bestIndex < 0
+            ? <Offset>[]
+            : active[bestIndex];
+        if (bestIndex >= 0) matched.add(bestIndex);
+        trace.add(Offset(center, y.toDouble()));
+        nextActive.add(trace);
+      }
+      for (var index = 0; index < active.length; index++) {
+        if (!matched.contains(index) && active[index].length > 1) {
+          completed.add(active[index]);
+        }
+      }
+      active = nextActive;
+    }
+    completed.addAll(active.where((trace) => trace.length > 1));
+    return [
+      for (final trace in completed)
+        [
+          for (final point in trace)
+            Offset(point.dx / width, point.dy / height),
+        ],
+    ];
   }
 
   Future<double> _imageAspectRatio(ImageProvider provider) {
@@ -1149,6 +1292,7 @@ class _GeoreferenceDialog extends StatefulWidget {
 class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
   final List<DxfControlPair> _pairs = [];
   String? _error;
+  bool _showVectorTrace = false;
 
   bool get _isDxf => widget.layer.isLocalDxf;
 
@@ -1493,12 +1637,35 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
           transform(Offset(_sourceAspect, -1)),
         ];
         _validatePoints(corners);
+        final fittedTraces = _showVectorTrace
+            ? [
+                for (final trace in widget.layer.imageSourceTraces)
+                  trace.map(
+                    (point) => transform(
+                      Offset(point.dx * _sourceAspect, -point.dy),
+                    ),
+                  ).toList(),
+              ]
+            : <List<LatLng>>[];
+        if (fittedTraces.isNotEmpty) {
+          _validatePoints(fittedTraces.expand((trace) => trace).toList());
+        }
         widget.layer
           ..imageTopLeft = corners[0]
           ..imageBottomLeft = corners[1]
           ..imageBottomRight = corners[2]
           ..imageBounds = LatLngBounds.fromPoints(corners)
-          ..extent = LatLngBounds.fromPoints(corners);
+          ..extent = LatLngBounds.fromPoints(corners)
+          ..showImageVectorTrace = _showVectorTrace
+          ..lines = [
+            for (final trace in fittedTraces)
+              if (trace.length > 1)
+                Polyline(
+                  points: trace,
+                  color: const Color(0xFFFFFF00),
+                  strokeWidth: 2.0,
+                ),
+          ];
         widget.layer.dxfControlPairs
           ..clear()
           ..addAll(_pairs);
@@ -1549,12 +1716,26 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                 'Pinch to zoom and pan. Tap a source point, then choose its real-world location.',
                 style: TextStyle(fontSize: 12),
               ),
+              if (!_isDxf && widget.layer.imageSourceTraces.isNotEmpty)
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text(
+                    'Overlay approximate neon vector traces',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: _showVectorTrace,
+                  onChanged: (value) => setState(
+                    () => _showVectorTrace = value ?? false,
+                  ),
+                ),
               const SizedBox(height: 8),
               Expanded(
                 child: ClipRect(
                   child: InteractiveViewer(
-                    minScale: 1,
-                    maxScale: 16,
+                    minScale: 0.5,
+                    maxScale: 40.0,
                     boundaryMargin: const EdgeInsets.all(120),
                     child: _GeorefSourcePreview(
                       layer: widget.layer,
@@ -1689,11 +1870,15 @@ class _GeorefSourcePreview extends StatelessWidget {
                         painter: _DxfPreviewPainter(layer.dxfSourceLines),
                       )
                     else if (layer.image != null)
-                      Image(
-                        image: layer.image!,
-                        fit: BoxFit.fill,
-                        errorBuilder: (_, error, __) => Center(
-                          child: Text('Could not display file: $error'),
+                      ColoredBox(
+                        color: const Color(0xFF101820),
+                        child: Image(
+                          image: layer.image!,
+                          fit: BoxFit.fill,
+                          filterQuality: FilterQuality.none,
+                          errorBuilder: (_, error, __) => Center(
+                            child: Text('Could not display file: $error'),
+                          ),
                         ),
                       ),
                     CustomPaint(
@@ -4495,6 +4680,13 @@ class MapPageState extends State<MapPage> {
               ),
             ],
           ),
+
+      for (final l in widget.layers.layers)
+        if (l.visible &&
+            l.showImageVectorTrace &&
+            l.kind == LayerKind.image &&
+            l.lines.isNotEmpty)
+          PolylineLayer(polylines: l.lines),
 
       if (widget.layers.showPhotos)
         MarkerLayer(
