@@ -1,16 +1,17 @@
+import 'package:latlong2/latlong.dart' hide Path;
+import 'dart:ui' as ui;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart' hide Path;
 import 'package:printing/printing.dart' show Printing, PdfRaster;
 import 'package:sqflite/sqflite.dart';
 import 'package:xml/xml.dart';
@@ -728,65 +729,6 @@ _Geo _parseKml(String text) {
   return out;
 }
 
-Map<String, Object?> _parseDxfIsolate(Uint8List bytes) {
-  final data = parseDxf(utf8.decode(bytes, allowMalformed: true));
-  return {
-    'lines': [
-      for (final line in data.lines)
-        [
-          for (final point in line) [point.dx, point.dy],
-        ],
-    ],
-    'texts': [
-      for (final text in data.texts)
-        [text.position.dx, text.position.dy, text.text],
-    ],
-    'minX': data.minX,
-    'minY': data.minY,
-    'maxX': data.maxX,
-    'maxY': data.maxY,
-    'segmentIndex': data.segmentIndex.toTransfer(),
-    'textIndex': data.textIndex.toTransfer(),
-  };
-}
-
-DxfData _decodeDxfTransfer(Map<String, Object?> data) {
-  final lines = <List<Offset>>[
-    for (final rawLine in data['lines']! as List)
-      <Offset>[
-        for (final rawPoint in rawLine as List)
-          Offset(
-            (rawPoint as List)[0] as double,
-            (rawPoint as List)[1] as double,
-          ),
-      ],
-  ];
-  final texts = <DxfText>[
-    for (final rawText in data['texts']! as List)
-      DxfText(
-        Offset(
-          (rawText as List)[0] as double,
-          (rawText as List)[1] as double,
-        ),
-        (rawText as List)[2] as String,
-      ),
-  ];
-  return DxfData(
-    lines,
-    data['minX']! as double,
-    data['minY']! as double,
-    data['maxX']! as double,
-    data['maxY']! as double,
-    texts,
-    VectorSegmentIndex.fromTransfer(
-      data['segmentIndex']! as Map<String, Object?>,
-    ),
-    SpatialBoundsIndex.fromTransfer(
-      data['textIndex']! as Map<String, Object?>,
-    ),
-  );
-}
-
 Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
   final extension = input['extension']! as String;
   final bytes = input['bytes']! as Uint8List;
@@ -941,7 +883,7 @@ MapLayer _vectorLayer(
   final layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.vector);
   layer.lines = [
     for (final l in lines)
-      if (l.length > 1) Polyline(points: l, strokeWidth: 1.5, color: color),
+      if (l.length > 1) Polyline(points: l, strokeWidth: 1.2, color: color),
   ];
   layer.polygons = [
     for (final p in polys)
@@ -1058,6 +1000,7 @@ class _ImportSheet extends StatelessWidget {
   static const _maxPdfImageDimension = 4096;
   static const _pdfPageScanDpi = 12.0;
   static const _pdfRenderFallbackDimensions = [4096, 3000, 2048];
+  static const Color _pdfInkColor = Color(0xFFFFFF00);
 
   static const _types = <String, List<String>>{
     'dxf': ['dxf'],
@@ -1233,15 +1176,18 @@ class _ImportSheet extends StatelessWidget {
       }
       final pixels =
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final inkRed = _pdfInkColor.red;
+      final inkGreen = _pdfInkColor.green;
+      final inkBlue = _pdfInkColor.blue;
       for (var index = 0; index < pixels.length; index += 4) {
         final red = pixels[index];
         final green = pixels[index + 1];
         final blue = pixels[index + 2];
         final luminance = (red * 299 + green * 587 + blue * 114) ~/ 1000;
         final ink = 255 - luminance;
-        pixels[index] = 255;
-        pixels[index + 1] = 255;
-        pixels[index + 2] = 0;
+        pixels[index] = inkRed;
+        pixels[index + 1] = inkGreen;
+        pixels[index + 2] = inkBlue;
         pixels[index + 3] =
             ink < 18 ? 0 : (pixels[index + 3] * ink ~/ 255);
       }
@@ -1464,6 +1410,8 @@ class _ImportSheet extends StatelessWidget {
       displayLines,
       const [],
       const [],
+      indexedSegments: dxf.segmentIndex,
+      indexedPolygons: SpatialBoundsIndex.fromBounds(Float64List(0)),
     );
     final vertices = <Offset>{};
     for (final line in dxf.lines) {
@@ -1483,6 +1431,11 @@ class _ImportSheet extends StatelessWidget {
         for (final text in dxf.texts)
           MapTextLabel(point: previewPoint(text.position), text: text.text),
       ];
+    // Reuse the source-space R-tree; it was built inside the DXF isolate.
+    layer.installPrebuiltIndexes(
+      segments: dxf.segmentIndex,
+      polygons: SpatialBoundsIndex.fromBounds(Float64List(0)),
+    );
     return layer;
   }
 
@@ -1538,11 +1491,11 @@ class _ImportSheet extends StatelessWidget {
                 'AutoCAD Binary DXF\r\n') {
           throw 'Binary DXF is not supported. Save as ASCII DXF.';
         }
-        final parsedDxf = await _busy(
+        final text = utf8.decode(bytes, allowMalformed: true);
+        final dxf = await _busy(
           ctx,
-          () => compute(_parseDxfIsolate, bytes),
+          () => parseDxfIsolate(text),
         );
-        final dxf = _decodeDxfTransfer(parsedDxf);
         if (!ctx.mounted) return;
         if (!dxf.minX.isFinite ||
             !dxf.maxX.isFinite ||
@@ -1583,30 +1536,37 @@ class _ImportSheet extends StatelessWidget {
           } else {
             conv = (o) => utmToLatLng(o.dx, o.dy, 45, true);
           }
-          final lines = <List<LatLng>>[];
+          final lines = dxf.convertedLines.isNotEmpty
+              ? dxf.convertedLines
+              : <List<LatLng>>[
+                  for (final l in dxf.lines)
+                    <LatLng>[
+                      for (final o in l)
+                        if (o.dx.isFinite && o.dy.isFinite)
+                          conv(o),
+                    ],
+                ];
+          final drawableLines = <List<LatLng>>[];
           final pts = <LatLng>[];
-          for (final l in dxf.lines) {
-            final converted = <LatLng>[];
-            for (final o in l) {
-              if (!o.dx.isFinite || !o.dy.isFinite) continue;
-              final ll = conv(o);
-              if (ll.latitude.isFinite &&
-                  ll.longitude.isFinite &&
-                  ll.latitude.abs() <= 90 &&
-                  ll.longitude.abs() <= 180) {
-                converted.add(ll);
-              }
-            }
-            if (converted.isEmpty) continue;
-            if (converted.length == 2 && converted[0] == converted[1]) {
-              pts.add(converted[0]);
-            } else if (converted.length == 1) {
-              pts.add(converted[0]);
+          for (final line in lines) {
+            if (line.isEmpty) continue;
+            if (line.length == 1 ||
+                (line.length == 2 && line[0] == line[1])) {
+              pts.add(line.first);
             } else {
-              lines.add(converted);
+              drawableLines.add(line);
             }
           }
-          layer = _vectorLayer(lm, name, lines, const [], pts)
+          layer = _vectorLayer(
+            lm,
+            name,
+            drawableLines,
+            const [],
+            pts,
+            indexedSegments: dxf.convertedSegmentIndex,
+            indexedPolygons:
+                SpatialBoundsIndex.fromBounds(Float64List(0)),
+          )
             ..textLabels = [
               for (final text in dxf.texts)
                 MapTextLabel(point: conv(text.position), text: text.text),

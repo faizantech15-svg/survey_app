@@ -72,11 +72,12 @@ class NmeaParser {
         _current.lon = lon;
       }
       _current.fixQuality = q;
-      final gsaSatCount =
-          _gsaInUseByConstellation.values.fold<int>(
-        0,
-        (count, ids) => count + ids.length,
-      );
+      final gsaSatIds = <int>{
+        for (final constellation in const ['GP', 'GL', 'GA', 'GB', 'GN'])
+          if (_gsaInUseByConstellation[constellation] != null)
+            ..._gsaInUseByConstellation[constellation]!,
+      };
+      final gsaSatCount = gsaSatIds.length;
       if (gsaSatCount == 0) {
         _current.sats = sats;
       } else {
@@ -92,7 +93,17 @@ class NmeaParser {
           ? diffAge
           : null;
 
-      if (!_hasGst) _estimateAccuracyFromQuality();
+      if (!_hasGst) {
+        _estimateAccuracyFromQuality();
+        if (q == 4) {
+          // LG290P fallback: no GST yet.
+          final hFactor =
+              hdop.isFinite && hdop > 0 && hdop < 50 ? hdop : 1.0;
+          _current.hAcc = 0.012 * hFactor;
+          _current.vAcc = 0.020 * hFactor;
+          _current.hasMeasuredAccuracy = true;
+        }
+      }
       return _snapshot();
     } else if (type.endsWith('GSA') && parts.length >= 18) {
       final pdop = double.tryParse(parts[15]);
@@ -117,10 +128,11 @@ class NmeaParser {
         }
       }
       _gsaInUseByConstellation[constellation] = constellationIds;
-      _current.sats = _gsaInUseByConstellation.values.fold<int>(
-        0,
-        (count, ids) => count + ids.length,
-      );
+      _current.sats = <int>{
+        for (final constellation in const ['GP', 'GL', 'GA', 'GB', 'GN'])
+          if (_gsaInUseByConstellation[constellation] != null)
+            ..._gsaInUseByConstellation[constellation]!,
+      }.length;
       _current.pdop = pdop != null && pdop.isFinite ? pdop : 99.9;
       _current.hdop = hdop != null && hdop.isFinite ? hdop : 99.9;
       _current.vdop = vdop != null && vdop.isFinite ? vdop : 99.9;
@@ -183,18 +195,23 @@ class NmeaParser {
     if (_current.fixQuality == 4) {
       _current.hAcc = 0.012 * hFactor;
       _current.vAcc = 0.020 * hFactor;
+      _current.hasMeasuredAccuracy = true;
     } else if (_current.fixQuality == 5) {
       _current.hAcc = 0.22 * hFactor;
       _current.vAcc = 0.35 * hFactor;
+      _current.hasMeasuredAccuracy = false;
     } else if (_current.fixQuality == 2) {
       _current.hAcc = 0.60 * hFactor;
       _current.vAcc = 1.00 * hFactor;
+      _current.hasMeasuredAccuracy = false;
     } else if (_current.fixQuality == 1) {
       _current.hAcc = 1.80 * hFactor;
       _current.vAcc = 2.80 * hFactor;
+      _current.hasMeasuredAccuracy = false;
     } else {
       _current.hAcc = 99.9;
       _current.vAcc = 99.9;
+      _current.hasMeasuredAccuracy = false;
     }
   }
 

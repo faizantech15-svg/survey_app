@@ -1,6 +1,11 @@
 import 'dart:math';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui';
+
+import 'package:latlong2/latlong.dart';
+
+import 'utm.dart';
 
 class DxfData {
   final List<List<Offset>> lines;
@@ -8,6 +13,8 @@ class DxfData {
   final List<DxfText> texts;
   final VectorSegmentIndex segmentIndex;
   final SpatialBoundsIndex textIndex;
+  final List<List<LatLng>> convertedLines;
+  final VectorSegmentIndex? convertedSegmentIndex;
 
   DxfData(
     this.lines,
@@ -18,12 +25,70 @@ class DxfData {
     this.texts = const [],
     VectorSegmentIndex? segmentIndex,
     SpatialBoundsIndex? textIndex,
-  ])  : segmentIndex = segmentIndex ?? VectorSegmentIndex.fromPaths(lines),
+  ], {
+    this.convertedLines = const [],
+    this.convertedSegmentIndex,
+  })  : segmentIndex = segmentIndex ?? VectorSegmentIndex.fromPaths(lines),
         textIndex = textIndex ??
             SpatialBoundsIndex.fromPoints([
               for (final text in texts)
                 [text.position.dx, text.position.dy],
             ]);
+
+  factory DxfData.fromTransfer(Map<String, Object?> data) {
+    final flatLines = data['lines']! as List;
+    final lines = <List<Offset>>[];
+    for (final raw in flatLines) {
+      final values = raw as Float64List;
+      final line = <Offset>[];
+      for (var i = 0; i + 1 < values.length; i += 2) {
+        line.add(Offset(values[i], values[i + 1]));
+      }
+      lines.add(line);
+    }
+    final texts = <DxfText>[
+      for (final raw in data['texts']! as List)
+        DxfText(
+          Offset(
+            (raw as List<Object>)[0] as double,
+            (raw as List<Object>)[1] as double,
+          ),
+          (raw as List<Object>)[2] as String,
+        ),
+    ];
+    final convertedLines = <List<LatLng>>[];
+    final rawConverted = data['convertedLines'] as List?;
+    if (rawConverted != null) {
+      for (final raw in rawConverted) {
+        final values = raw as Float64List;
+        final line = <LatLng>[];
+        for (var i = 0; i + 1 < values.length; i += 2) {
+          line.add(LatLng(values[i + 1], values[i]));
+        }
+        convertedLines.add(line);
+      }
+    }
+    final convertedSegmentIndexData =
+        data['convertedSegmentIndex'] as Map<String, Object?>?;
+    return DxfData(
+      lines,
+      data['minX']! as double,
+      data['minY']! as double,
+      data['maxX']! as double,
+      data['maxY']! as double,
+      texts,
+      VectorSegmentIndex.fromTransfer(
+        data['segmentIndex']! as Map<String, Object?>,
+      ),
+      SpatialBoundsIndex.fromTransfer(
+        data['textIndex']! as Map<String, Object?>,
+      ),
+      convertedLines: convertedLines,
+      convertedSegmentIndex: convertedSegmentIndexData == null
+          ? null
+          : VectorSegmentIndex.fromTransfer(convertedSegmentIndexData),
+    );
+  }
 }
 
 class DxfText {
@@ -380,7 +445,7 @@ class VectorSegmentIndex {
 
 /// ASCII DXF: LINE, LWPOLYLINE, POLYLINE/VERTEX, CIRCLE, ARC, POINT,
 /// TEXT and MTEXT. Blocks/INSERT, hatch, binary DXF and DWG are unsupported.
-DxfData parseDxf(String text) {
+DxfData _parseDxfSync(String text) {
   final raw = text.split(RegExp(r'\r?\n'));
   final lines = <List<Offset>>[];
   final texts = <DxfText>[];
@@ -514,6 +579,102 @@ DxfData parseDxf(String text) {
   }
   return DxfData(lines, minX, minY, maxX, maxY, texts);
 }
+
+// Public synchronous API remains available for callers that need it.
+DxfData parseDxf(String text) => _parseDxfSync(text);
+
+Map<String, Object?> _parseDxfToTransfer(String text) {
+  final data = _parseDxfSync(text);
+  final geographicRange =
+      data.minX >= -180 &&
+      data.maxX <= 180 &&
+      data.minY >= -90 &&
+      data.maxY <= 90;
+  final utmLike =
+      data.minX >= 100000 &&
+      data.maxX <= 900000 &&
+      data.minY >= 0 &&
+      data.maxY <= 10000000;
+
+  LatLng convert(Offset point) {
+    if (geographicRange) return LatLng(point.dy, point.dx);
+    if (utmLike) return utmToLatLng(point.dx, point.dy, 45, true);
+    return LatLng(point.dy, point.dx);
+  }
+
+  final convertedLines = <Float64List>[];
+  final convertedLatLngPaths = <List<LatLng>>[];
+  for (final line in data.lines) {
+    final flat = Float64List(line.length * 2);
+    final converted = <LatLng>[];
+    var offset = 0;
+    for (final point in line) {
+      final latLng = convert(point);
+      if (!latLng.latitude.isFinite ||
+          !latLng.longitude.isFinite ||
+          latLng.latitude.abs() > 90 ||
+          latLng.longitude.abs() > 180) {
+        continue;
+      }
+      flat[offset++] = latLng.longitude;
+      flat[offset++] = latLng.latitude;
+      converted.add(latLng);
+    }
+    if (offset == 0) continue;
+    convertedLines.add(Float64List.view(
+      flat.buffer,
+      flat.offsetInBytes,
+      offset,
+    ));
+    convertedLatLngPaths.add(converted);
+  }
+
+  var convertedSegmentCount = 0;
+  for (final path in convertedLatLngPaths) {
+    if (path.length > 1) convertedSegmentCount += path.length - 1;
+  }
+  final convertedVertices = Float64List(convertedSegmentCount * 4);
+  var convertedVertexOffset = 0;
+  for (final path in convertedLatLngPaths) {
+    for (var index = 1; index < path.length; index++) {
+      convertedVertices[convertedVertexOffset++] = path[index - 1].longitude;
+      convertedVertices[convertedVertexOffset++] = path[index - 1].latitude;
+      convertedVertices[convertedVertexOffset++] = path[index].longitude;
+      convertedVertices[convertedVertexOffset++] = path[index].latitude;
+    }
+  }
+  final convertedSegmentIndex =
+      VectorSegmentIndex.fromSegments(convertedVertices).toTransfer();
+  return {
+    'lines': [
+      for (final line in data.lines)
+        (() {
+          final flat = Float64List(line.length * 2);
+          var offset = 0;
+          for (final point in line) {
+            flat[offset++] = point.dx;
+            flat[offset++] = point.dy;
+          }
+          return flat;
+        })(),
+    ],
+    'texts': [
+      for (final text in data.texts)
+        <Object>[text.position.dx, text.position.dy, text.text],
+    ],
+    'segmentIndex': data.segmentIndex.toTransfer(),
+    'textIndex': data.textIndex.toTransfer(),
+    'minX': data.minX,
+    'minY': data.minY,
+    'maxX': data.maxX,
+    'maxY': data.maxY,
+    'convertedLines': convertedLines,
+    'convertedSegmentIndex': convertedSegmentIndex,
+  };
+}
+
+Future<DxfData> parseDxfIsolate(String text) =>
+    Isolate.run(() => _parseDxfToTransfer(text)).then(DxfData.fromTransfer);
 
 String _cleanDxfText(String value) => value
     .replaceAll(r'\P', ' ')

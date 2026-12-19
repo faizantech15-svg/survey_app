@@ -1,8 +1,9 @@
+import 'dart:math';
+import 'dart:math' as math;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -247,7 +248,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   GnssFix _fix = GnssFix();
   final Map<String, _SatelliteSignal> _satelliteSignals = {};
   final Map<String, _SatelliteSignal> _phoneSatelliteSignals = {};
-  final Set<int> _usedSatelliteIds = {};
+  final Map<String, Set<int>> _usedSatellitesByTalker = {};
   StreamSubscription<dynamic>? _phoneGnssStatusSub;
   StateSetter? _skyplotDialogSetState;
   final List<String> _recentNmea = [];
@@ -880,13 +881,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _startWatchdog() {
     _watchdogTimer?.cancel();
-    _watchdogTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+    _watchdogTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
       if (!mounted) return;
       final now = DateTime.now();
       if (_roverConnected && _lastRoverPacketTime != null) {
         final missingFor =
             now.difference(_lastRoverPacketTime!).inMilliseconds;
-        if (missingFor >= 1500 && !_usingInternalGps) {
+        if (missingFor >= 1200 && !_usingInternalGps) {
           final reason = _connMode == 'USB'
               ? 'USB Disconnected'
               : 'Bluetooth Disconnected';
@@ -1183,11 +1184,23 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _updateSatelliteSignals(String line) {
     final fields = line.substring(1).split(',');
-    final talker = fields.first.length >= 2
+    final talkerId = fields.first.length >= 2
         ? fields.first.substring(0, 2)
         : fields.first;
+    // Map NMEA talker IDs to the skyplot constellation prefixes.
+    final prefix = switch (talkerId) {
+      'GP' => 'G',
+      'GL' => 'R',
+      'GA' => 'E',
+      'GB' => 'B',
+      'GQ' => 'J',
+      'GI' => 'I',
+      'GS' => 'S',
+      'GN' => 'G',
+      _ => talkerId.substring(0, 1),
+    };
     if (fields.length > 2 && fields[2] == '1') {
-      _satelliteSignals.removeWhere((_, signal) => signal.talker == talker);
+      _satelliteSignals.removeWhere((_, signal) => signal.talker == prefix);
     }
     for (var i = 4; i + 3 < fields.length; i += 4) {
       final id = int.tryParse(fields[i]);
@@ -1197,13 +1210,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (id == null || elevation == null || azimuth == null) {
         continue;
       }
-      _satelliteSignals['$talker:$id'] = _SatelliteSignal(
-        talker: talker,
+      _satelliteSignals['$prefix:$id'] = _SatelliteSignal(
+        talker: prefix,
         id: id,
         elevation: elevation.clamp(0, 90).toDouble(),
         azimuth: (azimuth % 360).toDouble(),
         snr: snr.clamp(0, 99).toDouble(),
-        usedInFix: _usedSatelliteIds.contains(id),
+        usedInFix:
+            _usedSatellitesByTalker[prefix]?.contains(id) ?? false,
       );
     }
     if (mounted) {
@@ -1214,12 +1228,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _updateUsedSatelliteSignals(String line) {
     final fields = line.substring(1).split(',');
+    final talkerId = fields.first.length >= 2
+        ? fields.first.substring(0, 2)
+        : fields.first;
+    final prefix = switch (talkerId) {
+      'GP' => 'G',
+      'GL' => 'R',
+      'GA' => 'E',
+      'GB' => 'B',
+      'GQ' => 'J',
+      'GI' => 'I',
+      'GS' => 'S',
+      'GN' => 'G',
+      _ => talkerId.substring(0, 1),
+    };
     final usedIds = <int>{};
     for (var index = 3; index <= 14 && index < fields.length; index++) {
       final id = int.tryParse(fields[index]);
       if (id != null && id > 0) usedIds.add(id);
     }
-    _usedSatelliteIds.addAll(usedIds);
+    _usedSatellitesByTalker[prefix] = usedIds;
     for (final entry in _satelliteSignals.entries.toList()) {
       final satellite = entry.value;
       _satelliteSignals[entry.key] = _SatelliteSignal(
@@ -1228,7 +1256,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         elevation: satellite.elevation,
         azimuth: satellite.azimuth,
         snr: satellite.snr,
-        usedInFix: usedIds.contains(satellite.id),
+        usedInFix:
+            _usedSatellitesByTalker[satellite.talker]?.contains(satellite.id) ??
+            false,
       );
     }
     if (mounted) {
@@ -2532,10 +2562,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: extensions,
-        withData: true,
+        withData: false,
       );
       if (result == null || result.files.isEmpty) return null;
       final file = result.files.single;
+      // withData:false -> bytes is null, path is used.
       if (file.bytes != null) return utf8.decode(file.bytes!);
       final path = file.path;
       if (path == null) throw StateError('Selected file has no readable path');
@@ -3031,10 +3062,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }),
       _drawerAction(Icons.format_list_bulleted, 'Feature List', _showFeatureList),
     ]),
-    _drawerSection(Icons.draw, 'UI Mode', [
-      _drawerAction(Icons.map_outlined, 'Map Mode', _showUiModeDialog),
-      _drawerAction(Icons.gesture, 'Drawing Mode', () => _setDrawingMode(true)),
-    ]),
     _drawerSection(Icons.settings_input_antenna, 'Instruments', [
       _drawerAction(Icons.sensors, 'External GNSS Connection', _showGnssConnectionDialog),
       _drawerAction(Icons.info_outline, 'GNSS Status', _showGnssStatusDialog),
@@ -3044,34 +3071,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     ]),
     _drawerSection(Icons.fiber_manual_record, 'Record', [
       _drawerAction(Icons.add_location_alt, 'Feature', _showFeatureDialog),
-      _drawerAction(Icons.route, 'Track', _showTrackDialog),
-      _drawerAction(Icons.photo_camera, 'Photo', _captureGeotaggedPhoto),
     ]),
     _drawerSection(Icons.file_open, 'Import', [
-      _drawerAction(Icons.file_open, 'Import Project (CSV / JSON)', _importProjectFile),
-      _drawerAction(Icons.file_download, 'Import Template', _importTemplate),
+      _drawerAction(Icons.file_open, 'Import Project / CSV', _importProjectFile),
       _drawerAction(Icons.layers, 'Import Layer', _openImportSheet),
-      _drawerAction(Icons.table_chart, 'Import CSV', _importProjectFile),
     ]),
-    _drawerSection(Icons.share, 'Share Project & Templates', [
-      _drawerAction(Icons.cloud_upload, 'Upload to FTP', _showFtpUploadDialog),
+    _drawerSection(Icons.share, 'Export / Share', [
       _drawerAction(Icons.share, 'Share Project', _shareProject),
       _drawerAction(Icons.save_alt, 'Export Project', _showExportProjectDialog),
-      _drawerAction(Icons.bookmark_add, 'Save Template', _saveTemplate),
-      _drawerAction(
-        Icons.ios_share,
-        'Share Template',
-        () async {
-          await _saveTemplate();
-          await _exportTemplate(share: true);
-        },
-      ),
-      _drawerAction(Icons.file_upload, 'Export Template', _exportTemplate),
     ]),
     _drawerSection(Icons.more_horiz, 'Other', [
-      _drawerAction(Icons.explore, 'Compass', _showCompassDialog),
       _drawerAction(Icons.settings, 'Settings', _showSettingsDialog),
-      _drawerAction(Icons.info_outline, 'About', _showAboutDialog),
     ]),
   ];
 
@@ -5170,7 +5180,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         databaseReady: true,
       ),
     );
-    for (final finding in findings) {
+    final Set<String> _seen = {};
+    final dedupedFindings = <_SupervisorFinding>[
+      for (final finding in dedupedFindings)
+        if (_seen.add(finding.title)) finding,
+    ];
+    for (final finding in dedupedFindings) {
       if (finding.autoFixType == _SupervisorAutoFix.usbReconnect) {
         finding.autoFix = () async {
           if (_connMode == 'USB') await _connectUsb();
@@ -5217,7 +5232,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           height: 440,
           child: ListView(
             children: [
-              for (final finding in findings)
+              for (final finding in dedupedFindings)
                 Card(
                   color: finding.critical
                       ? const Color(0xFF4A1F25)
@@ -7863,7 +7878,7 @@ class _SkyplotPainter extends CustomPainter {
       ..color = Colors.white38
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
-    for (final elevation in [0, 30, 60, 75]) {
+    for (final elevation in const [0, 30, 60]) {
       final fraction = 1 - elevation / 90;
       canvas.drawCircle(center, radius * fraction, grid);
       if (elevation > 0) {
