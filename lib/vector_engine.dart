@@ -3044,7 +3044,7 @@ class _CompactVectorPainter extends CustomPainter {
         camera.rotation != cache.cacheRotation) {
       return false;
     }
-    if ((zoom - cache.cacheZoom).abs() > 1.8) return false;
+    if ((zoom - cache.cacheZoom).abs() > 2.8) return false;
     return vis.south >= cb.south &&
         vis.north <= cb.north &&
         vis.west >= cb.west &&
@@ -3052,7 +3052,7 @@ class _CompactVectorPainter extends CustomPainter {
   }
 
   void _rebuild(LatLngBounds vis, Size size, double zoom, VectorLodTier tier) {
-    const bufferFrac = 0.85;
+    const bufferFrac = 1.15;
     final padLat = math.max(0.0, vis.north - vis.south) * bufferFrac;
     final padLon = math.max(0.0, vis.east - vis.west) * bufferFrac;
     final qSouth = (vis.south - padLat).clamp(-89.99, 89.99).toDouble();
@@ -3329,7 +3329,7 @@ class _CompactVectorPainter extends CustomPainter {
 
       canvas.save();
       if (tx != 0.0 || ty != 0.0) canvas.translate(tx, ty);
-      if (cache.picture != null && (purePan || (zoom - cache.cacheZoom).abs() <= 1.8)) {
+      if (cache.picture != null && (purePan || (zoom - cache.cacheZoom).abs() <= 2.8)) {
         if (!purePan && s != 1.0) canvas.scale(s, s);
         canvas.drawPicture(cache.picture!);
       } else {

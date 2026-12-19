@@ -591,19 +591,30 @@ Future<void> showImportSheet(
   Future<bool> Function(MapLayer layer)? onNeedsGeoreference,
   LatLngBounds? initialImageBounds,
 }) {
-  return showModalBottomSheet<void>(
+  return showDialog<void>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: SurveyTheme.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-    ),
-    builder: (ctx) => _ImportSheet(
-      lm: lm,
-      host: context,
-      onLoaded: onLoaded,
-      onNeedsGeoreference: onNeedsGeoreference,
-      initialImageBounds: initialImageBounds,
+    barrierColor: Colors.black26,
+    builder: (ctx) => Align(
+      alignment: Alignment.topRight,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 108, right: 12, left: 48),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 310),
+          child: Material(
+            color: SurveyTheme.surface,
+            elevation: 12,
+            borderRadius: BorderRadius.circular(18),
+            clipBehavior: Clip.antiAlias,
+            child: _ImportSheet(
+              lm: lm,
+              host: context,
+              onLoaded: onLoaded,
+              onNeedsGeoreference: onNeedsGeoreference,
+              initialImageBounds: initialImageBounds,
+            ),
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -1218,33 +1229,6 @@ class _ImportSheet extends StatelessWidget {
               subtitle: 'UTM 45N, WGS84, or Local (auto 2-Point Georef)',
               exts: const {'dxf', 'dwg'},
               label: 'CAD',
-            ),
-            _tile(
-              context,
-              icon: Icons.polyline,
-              color: SurveyTheme.fixedGreen,
-              title: 'KML / KMZ & GeoJSON',
-              subtitle: 'Zero-lag streaming multi-LOD cadastral engine',
-              exts: const {'kml', 'kmz', 'geojson', 'json'},
-              label: 'Vector',
-            ),
-            _tile(
-              context,
-              icon: Icons.picture_as_pdf,
-              color: SurveyTheme.alertRed,
-              title: 'PDF / Image Plan',
-              subtitle: 'Auto GeoPDF or instant 2-Point Georeference',
-              exts: const {'pdf', 'jpg', 'jpeg', 'png'},
-              label: 'PDF/Image',
-            ),
-            _tile(
-              context,
-              icon: Icons.grid_on,
-              color: SurveyTheme.blueAccent,
-              title: 'Offline MBTiles',
-              subtitle: 'SQLite raster map tiles (auto-zoom to bounds)',
-              exts: const {'mbtiles'},
-              label: 'MBTiles',
             ),
           ],
         ),
