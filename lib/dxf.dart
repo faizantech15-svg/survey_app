@@ -4,14 +4,30 @@ import 'dart:ui';
 class DxfData {
   final List<List<Offset>> lines;
   final double minX, minY, maxX, maxY;
-  DxfData(this.lines, this.minX, this.minY, this.maxX, this.maxY);
+  final List<DxfText> texts;
+  DxfData(
+    this.lines,
+    this.minX,
+    this.minY,
+    this.maxX,
+    this.maxY, [
+    this.texts = const [],
+  ]);
 }
 
-/// ASCII DXF: LINE, LWPOLYLINE, POLYLINE/VERTEX, CIRCLE, ARC, POINT.
-/// (Blocks/INSERT, text, hatch, binary DXF and DWG are not supported.)
+class DxfText {
+  const DxfText(this.position, this.text);
+
+  final Offset position;
+  final String text;
+}
+
+/// ASCII DXF: LINE, LWPOLYLINE, POLYLINE/VERTEX, CIRCLE, ARC, POINT,
+/// TEXT and MTEXT. Blocks/INSERT, hatch, binary DXF and DWG are unsupported.
 DxfData parseDxf(String text) {
   final raw = text.split(RegExp(r'\r?\n'));
   final lines = <List<Offset>>[];
+  final texts = <DxfText>[];
   var inEnt = false;
   var type = '';
   var g = <List<String>>[];
@@ -68,6 +84,15 @@ DxfData parseDxf(String text) {
     } else if (type == 'POINT') {
       final x = f(10), y = f(20);
       if (x != null && y != null) lines.add([Offset(x, y), Offset(x, y)]);
+    } else if (type == 'TEXT' || type == 'MTEXT') {
+      final x = f(10), y = f(20);
+      final value = g
+          .where((entry) => entry[0] == '1' || entry[0] == '3')
+          .map((entry) => entry[1])
+          .join();
+      if (x != null && y != null && value.trim().isNotEmpty) {
+        texts.add(DxfText(Offset(x, y), _cleanDxfText(value)));
+      }
     } else if (type == 'POLYLINE') {
       poly = [];
       polyClosed = ((f(70) ?? 0).toInt() & 1) == 1;
@@ -104,7 +129,9 @@ DxfData parseDxf(String text) {
   }
   flush();
 
-  if (lines.isEmpty) throw 'DXF me koi supported entity nahi mili';
+  if (lines.isEmpty && texts.isEmpty) {
+    throw 'DXF me koi supported entity nahi mili';
+  }
   var minX = double.infinity, minY = double.infinity;
   var maxX = -double.infinity, maxY = -double.infinity;
   for (final l in lines) {
@@ -113,5 +140,21 @@ DxfData parseDxf(String text) {
       minY = min(minY, p.dy); maxY = max(maxY, p.dy);
     }
   }
-  return DxfData(lines, minX, minY, maxX, maxY);
+  for (final label in texts) {
+    minX = min(minX, label.position.dx);
+    maxX = max(maxX, label.position.dx);
+    minY = min(minY, label.position.dy);
+    maxY = max(maxY, label.position.dy);
+  }
+  return DxfData(lines, minX, minY, maxX, maxY, texts);
 }
+
+String _cleanDxfText(String value) => value
+    .replaceAll(r'\P', ' ')
+    .replaceAll(r'\~', ' ')
+    .replaceAll(RegExp(r'\\[A-Za-z][^;]*;'), '')
+    .replaceAll(RegExp(r'[{}]'), '')
+    .replaceAll('%%d', '°')
+    .replaceAll('%%p', '±')
+    .replaceAll('%%c', 'Ø')
+    .trim();

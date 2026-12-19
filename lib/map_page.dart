@@ -40,6 +40,7 @@ class MapLayer {
   List<Polyline> lines = const [];
   List<Polygon> polygons = const [];
   List<CircleMarker> dots = const [];
+  List<MapTextLabel> textLabels = const [];
 
   // Image / PDF
   ImageProvider? image;
@@ -62,11 +63,19 @@ class MapLayer {
   bool isLocalDxf = false;
   bool dxfGeoreferenced = false;
   List<List<Offset>> dxfSourceLines = const [];
+  List<DxfText> dxfSourceTexts = const [];
   List<Offset> dxfSourceVertices = const [];
   final List<DxfControlPair> dxfControlPairs = [];
   LatLng? dxfPreviewCenter;
   double dxfPreviewMetersPerUnit = 1.0;
   Offset dxfSourceCenter = Offset.zero;
+}
+
+class MapTextLabel {
+  const MapTextLabel({required this.point, required this.text});
+
+  final LatLng point;
+  final String text;
 }
 
 class DxfControlPair {
@@ -436,7 +445,108 @@ _Geo _parseKml(String text) {
   return out;
 }
 
-DxfData _parseDxfIsolate(String text) => parseDxf(text);
+Map<String, Object?> _parseDxfIsolate(Uint8List bytes) {
+  final data = parseDxf(utf8.decode(bytes, allowMalformed: true));
+  return {
+    'lines': [
+      for (final line in data.lines)
+        [
+          for (final point in line) [point.dx, point.dy],
+        ],
+    ],
+    'texts': [
+      for (final text in data.texts)
+        [text.position.dx, text.position.dy, text.text],
+    ],
+    'minX': data.minX,
+    'minY': data.minY,
+    'maxX': data.maxX,
+    'maxY': data.maxY,
+  };
+}
+
+DxfData _decodeDxfTransfer(Map<String, Object?> data) {
+  final lines = <List<Offset>>[
+    for (final rawLine in data['lines']! as List)
+      <Offset>[
+        for (final rawPoint in rawLine as List)
+          Offset(
+            (rawPoint as List)[0] as double,
+            (rawPoint as List)[1] as double,
+          ),
+      ],
+  ];
+  final texts = <DxfText>[
+    for (final rawText in data['texts']! as List)
+      DxfText(
+        Offset(
+          (rawText as List)[0] as double,
+          (rawText as List)[1] as double,
+        ),
+        (rawText as List)[2] as String,
+      ),
+  ];
+  return DxfData(
+    lines,
+    data['minX']! as double,
+    data['minY']! as double,
+    data['maxX']! as double,
+    data['maxY']! as double,
+    texts,
+  );
+}
+
+Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
+  final extension = input['extension']! as String;
+  final bytes = input['bytes']! as Uint8List;
+  final text = utf8.decode(bytes, allowMalformed: true);
+  final geo = extension == 'kml' ? _parseKml(text) : _parseGeoJson(text);
+
+  List<List<List<double>>> serializeLines(List<List<LatLng>> lines) => [
+        for (final line in lines)
+          [
+            for (final point in line) [point.latitude, point.longitude],
+          ],
+      ];
+
+  return {
+    'lines': serializeLines(geo.lines),
+    'polygons': [
+      for (final polygon in geo.polys) serializeLines(polygon),
+    ],
+    'points': [
+      for (final point in geo.pts) [point.latitude, point.longitude],
+    ],
+  };
+}
+
+_Geo _decodeGeoTransfer(Map<String, Object?> data) {
+  List<List<LatLng>> decodeLines(List<dynamic> rawLines) => [
+        for (final rawLine in rawLines)
+          [
+            for (final rawPoint in rawLine as List)
+              LatLng(
+                (rawPoint as List)[0] as double,
+                (rawPoint as List)[1] as double,
+              ),
+          ],
+      ];
+
+  final geo = _Geo()
+    ..lines.addAll(decodeLines(data['lines']! as List))
+    ..polys.addAll([
+      for (final rawPolygon in data['polygons']! as List)
+        decodeLines(rawPolygon as List),
+    ])
+    ..pts.addAll([
+      for (final rawPoint in data['points']! as List)
+        LatLng(
+          (rawPoint as List)[0] as double,
+          (rawPoint as List)[1] as double,
+        ),
+    ]);
+  return geo;
+}
 
 const _palette = <Color>[
   Color(0xFFFFEA00),
@@ -988,10 +1098,15 @@ class _ImportSheet extends StatelessWidget {
     layer
       ..isLocalDxf = true
       ..dxfSourceLines = dxf.lines
+      ..dxfSourceTexts = dxf.texts
       ..dxfSourceVertices = vertices.toList(growable: false)
       ..dxfPreviewCenter = center
       ..dxfPreviewMetersPerUnit = metersPerUnit
-      ..dxfSourceCenter = sourceCenter;
+      ..dxfSourceCenter = sourceCenter
+      ..textLabels = [
+        for (final text in dxf.texts)
+          MapTextLabel(point: previewPoint(text.position), text: text.text),
+      ];
     return layer;
   }
 
@@ -1047,10 +1162,11 @@ class _ImportSheet extends StatelessWidget {
                 'AutoCAD Binary DXF\r\n') {
           throw 'Binary DXF is not supported. Save as ASCII DXF.';
         }
-        final dxf = await _busy(ctx, () async {
-          final text = utf8.decode(bytes, allowMalformed: true);
-          return compute(_parseDxfIsolate, text);
-        });
+        final parsedDxf = await _busy(
+          ctx,
+          () => compute(_parseDxfIsolate, bytes),
+        );
+        final dxf = _decodeDxfTransfer(parsedDxf);
         if (!ctx.mounted) return;
         if (!dxf.minX.isFinite ||
             !dxf.maxX.isFinite ||
@@ -1114,17 +1230,26 @@ class _ImportSheet extends StatelessWidget {
               lines.add(converted);
             }
           }
-          layer = _vectorLayer(lm, name, lines, const [], pts);
+          layer = _vectorLayer(lm, name, lines, const [], pts)
+            ..textLabels = [
+              for (final text in dxf.texts)
+                MapTextLabel(point: conv(text.position), text: text.text),
+            ];
         }
       } else if (type == 'vector') {
-        layer = await _busy(ctx, () async {
-          final text = utf8.decode(
-            await File(path).readAsBytes(),
-            allowMalformed: true,
-          );
-          final g = ext == 'kml' ? _parseKml(text) : _parseGeoJson(text);
-          return _vectorLayer(lm, name, g.lines, g.polys, g.pts);
-        });
+        final parsed = await _busy(
+          ctx,
+          () async => compute(
+            _parseVectorFileIsolate,
+            {
+              'extension': ext,
+              'bytes': await File(path).readAsBytes(),
+            },
+          ),
+        );
+        if (!ctx.mounted) return;
+        final geo = _decodeGeoTransfer(parsed);
+        layer = _vectorLayer(lm, name, geo.lines, geo.polys, geo.pts);
       } else if (type == 'mbtiles') {
         layer = await _busy(ctx, () async {
           final src = await MbtilesSource.open(path);
@@ -1291,10 +1416,36 @@ class _GeoreferenceDialog extends StatefulWidget {
 
 class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
   final List<DxfControlPair> _pairs = [];
+  final TransformationController _transformationController =
+      TransformationController();
+  final GlobalKey _viewerKey = GlobalKey();
   String? _error;
   bool _showVectorTrace = false;
 
   bool get _isDxf => widget.layer.isLocalDxf;
+
+  @override
+  void dispose() {
+    _transformationController.dispose();
+    super.dispose();
+  }
+
+  void _zoomBy(double factor) {
+    final currentScale =
+        _transformationController.value.getMaxScaleOnAxis();
+    final targetScale = (currentScale * factor).clamp(0.2, 500.0).toDouble();
+    if (targetScale == currentScale) return;
+    final renderObject = _viewerKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return;
+    final focus = renderObject.size.center(Offset.zero);
+    final scaleBy = targetScale / currentScale;
+    final matrix = Matrix4.identity()
+      ..translate(focus.dx, focus.dy)
+      ..scale(scaleBy)
+      ..translate(-focus.dx, -focus.dy);
+    _transformationController.value =
+        matrix..multiply(_transformationController.value);
+  }
 
   double get _sourceAspect {
     if (!_isDxf) return widget.layer.imageAspectRatio;
@@ -1626,6 +1777,10 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                 Polyline(points: line, color: color, strokeWidth: 2),
           ]
           ..extent = LatLngBounds.fromPoints(allPoints)
+          ..textLabels = [
+            for (final text in widget.layer.dxfSourceTexts)
+              MapTextLabel(point: transform(text.position), text: text.text),
+          ]
           ..dxfGeoreferenced = true;
         widget.layer.dxfControlPairs
           ..clear()
@@ -1733,17 +1888,54 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
               const SizedBox(height: 8),
               Expanded(
                 child: ClipRect(
-                  child: InteractiveViewer(
-                    minScale: 0.5,
-                    maxScale: 40.0,
-                    boundaryMargin: const EdgeInsets.all(120),
-                    child: _GeorefSourcePreview(
-                      layer: widget.layer,
-                      aspectRatio: _sourceAspect,
-                      pairs: _pairs,
-                      onTap: (normalized) =>
-                          _addControlPoint(_sourceAt(normalized)),
-                    ),
+                  child: Stack(
+                    key: _viewerKey,
+                    children: [
+                      Positioned.fill(
+                        child: InteractiveViewer(
+                          transformationController:
+                              _transformationController,
+                          minScale: 0.2,
+                          maxScale: 500.0,
+                          boundaryMargin: const EdgeInsets.all(100000),
+                          child: _GeorefSourcePreview(
+                            layer: widget.layer,
+                            aspectRatio: _sourceAspect,
+                            pairs: _pairs,
+                            transformationController:
+                                _transformationController,
+                            viewerKey: _viewerKey,
+                            onTap: (normalized) =>
+                                _addControlPoint(_sourceAt(normalized)),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: Material(
+                          color: Colors.black87,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Zoom in',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _zoomBy(1.5),
+                                icon: const Icon(Icons.add),
+                              ),
+                              IconButton(
+                                tooltip: 'Zoom out',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _zoomBy(1 / 1.5),
+                                icon: const Icon(Icons.remove),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -1830,12 +2022,16 @@ class _GeorefSourcePreview extends StatelessWidget {
     required this.layer,
     required this.aspectRatio,
     required this.pairs,
+    required this.transformationController,
+    required this.viewerKey,
     required this.onTap,
   });
 
   final MapLayer layer;
   final double aspectRatio;
   final List<DxfControlPair> pairs;
+  final TransformationController transformationController;
+  final GlobalKey viewerKey;
   final ValueChanged<Offset> onTap;
 
   @override
@@ -1853,12 +2049,27 @@ class _GeorefSourcePreview extends StatelessWidget {
           return Center(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTapUp: (details) => onTap(
-                Offset(
-                  (details.localPosition.dx / width).clamp(0.0, 1.0).toDouble(),
-                  (details.localPosition.dy / height).clamp(0.0, 1.0).toDouble(),
-                ),
-              ),
+              onTapUp: (details) {
+                final renderObject =
+                    viewerKey.currentContext?.findRenderObject();
+                if (renderObject is! RenderBox || !renderObject.hasSize) return;
+                final viewportPosition =
+                    renderObject.globalToLocal(details.globalPosition);
+                final scenePosition =
+                    transformationController.toScene(viewportPosition);
+                final left = (constraints.maxWidth - width) / 2;
+                final top = (constraints.maxHeight - height) / 2;
+                onTap(
+                  Offset(
+                    ((scenePosition.dx - left) / width)
+                        .clamp(0.0, 1.0)
+                        .toDouble(),
+                    ((scenePosition.dy - top) / height)
+                        .clamp(0.0, 1.0)
+                        .toDouble(),
+                  ),
+                );
+              },
               child: SizedBox(
                 width: width,
                 height: height,
@@ -1866,19 +2077,27 @@ class _GeorefSourcePreview extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     if (layer.isLocalDxf)
-                      CustomPaint(
-                        painter: _DxfPreviewPainter(layer.dxfSourceLines),
+                      Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CustomPaint(
+                            painter: _DxfPreviewPainter(layer.dxfSourceLines),
+                          ),
+                          CustomPaint(
+                            painter: _DxfTextPreviewPainter(
+                              layer.dxfSourceLines,
+                              layer.dxfSourceTexts,
+                            ),
+                          ),
+                        ],
                       )
                     else if (layer.image != null)
-                      ColoredBox(
-                        color: const Color(0xFF101820),
-                        child: Image(
-                          image: layer.image!,
-                          fit: BoxFit.fill,
-                          filterQuality: FilterQuality.none,
-                          errorBuilder: (_, error, __) => Center(
-                            child: Text('Could not display file: $error'),
-                          ),
+                      Image(
+                        image: layer.image!,
+                        fit: BoxFit.fill,
+                        filterQuality: FilterQuality.none,
+                        errorBuilder: (_, error, __) => Center(
+                          child: Text('Could not display file: $error'),
                         ),
                       ),
                     CustomPaint(
@@ -1921,13 +2140,66 @@ class _GeorefSourcePreview extends StatelessWidget {
   }
 }
 
+class _DxfTextPreviewPainter extends CustomPainter {
+  const _DxfTextPreviewPainter(this.lines, this.texts);
+
+  final List<List<Offset>> lines;
+  final List<DxfText> texts;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (lines.isEmpty || texts.isEmpty) return;
+    var minX = double.infinity;
+    var maxX = double.negativeInfinity;
+    var minY = double.infinity;
+    var maxY = double.negativeInfinity;
+    for (final line in lines) {
+      for (final point in line) {
+        minX = math.min(minX, point.dx);
+        maxX = math.max(maxX, point.dx);
+        minY = math.min(minY, point.dy);
+        maxY = math.max(maxY, point.dy);
+      }
+    }
+    final rangeX = math.max(maxX - minX, 1e-9).toDouble();
+    final rangeY = math.max(maxY - minY, 1e-9).toDouble();
+    for (final text in texts) {
+      final position = Offset(
+        (text.position.dx - minX) / rangeX * size.width,
+        (maxY - text.position.dy) / rangeY * size.height,
+      );
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text.text,
+          style: const TextStyle(
+            color: Colors.yellowAccent,
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            shadows: [
+              Shadow(color: Colors.black, blurRadius: 2),
+            ],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '\u2026',
+      )..layout(maxWidth: 120);
+      painter.paint(canvas, position);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DxfTextPreviewPainter oldDelegate) =>
+      !identical(oldDelegate.lines, lines) ||
+      !identical(oldDelegate.texts, texts);
+}
+
 class _DxfPreviewPainter extends CustomPainter {
   const _DxfPreviewPainter(this.lines);
   final List<List<Offset>> lines;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawColor(const Color(0xFF202833), BlendMode.src);
     final points = lines.expand((line) => line).toList();
     if (points.isEmpty) return;
     final minX =
@@ -2606,6 +2878,16 @@ class MapPageState extends State<MapPage> {
       ];
       layer
         ..extent = LatLngBounds.fromPoints(allPoints)
+        ..textLabels = [
+          for (final text in layer.dxfSourceTexts)
+            MapTextLabel(
+              point: _localMetersToLatLng(
+                transform(text.position),
+                targetOrigin,
+              ),
+              text: text.text,
+            ),
+        ]
         ..dxfGeoreferenced = true;
       _safeSetState(() {
         _activeDxfGeoref = null;
@@ -4849,9 +5131,61 @@ class MapPageState extends State<MapPage> {
     return '$feet\' $inches"';
   }
 
+  Iterable<Marker> _visibleDxfTextMarkers(LatLngBounds bounds) sync* {
+    var count = 0;
+    for (final layer in widget.layers.layers) {
+      if (!layer.visible ||
+          layer.kind != LayerKind.vector ||
+          (layer.isLocalDxf && !layer.dxfGeoreferenced)) {
+        continue;
+      }
+      for (final label in layer.textLabels) {
+        if (label.point.latitude > bounds.north ||
+            label.point.latitude < bounds.south ||
+            label.point.longitude > bounds.east ||
+            label.point.longitude < bounds.west) {
+          continue;
+        }
+        yield Marker(
+          point: label.point,
+          width: 100,
+          height: 22,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.42),
+                borderRadius: BorderRadius.circular(3),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Center(
+                  child: Text(
+                    label.text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
+                      shadows: [
+                        Shadow(color: Colors.black, blurRadius: 2),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        if (++count >= 500) return;
+      }
+    }
+  }
+
   List<Widget> _buildMapLayers() {
     final rover = _roverLatLng;
     final stakeTarget = _stakeTarget;
+    final visibleBounds = _ready ? _map.camera.visibleBounds : null;
 
     final rubberLines = <Polyline>[];
     final rubberLabels = <Marker>[];
@@ -4948,7 +5282,10 @@ class MapPageState extends State<MapPage> {
             l.showImageVectorTrace &&
             l.kind == LayerKind.image &&
             l.lines.isNotEmpty)
-          PolylineLayer(polylines: l.lines),
+          PolylineLayer(
+            polylines: l.lines,
+            simplificationTolerance: _currentZoom < 16 ? 0.8 : 0.3,
+          ),
 
       if (widget.layers.showPhotos)
         MarkerLayer(
@@ -4987,10 +5324,23 @@ class MapPageState extends State<MapPage> {
       // Imported Vectors (DXF / KML / GeoJSON)
       for (final l in widget.layers.layers)
         if (l.visible && l.kind == LayerKind.vector) ...[
-          if (l.polygons.isNotEmpty) PolygonLayer(polygons: l.polygons),
-          if (l.lines.isNotEmpty) PolylineLayer(polylines: l.lines),
+          if (l.polygons.isNotEmpty)
+            PolygonLayer(
+              polygons: l.polygons,
+              simplificationTolerance: _currentZoom < 16 ? 0.8 : 0.3,
+            ),
+          if (l.lines.isNotEmpty)
+            PolylineLayer(
+              polylines: l.lines,
+              simplificationTolerance: _currentZoom < 16 ? 0.8 : 0.3,
+            ),
           if (l.dots.isNotEmpty) CircleLayer(circles: l.dots),
         ],
+
+      if (visibleBounds != null && _currentZoom >= 18)
+        MarkerLayer(
+          markers: _visibleDxfTextMarkers(visibleBounds).toList(),
+        ),
 
       // Track recording line
       if (widget.layers.showTracks && widget.trackPoints.length > 1)
