@@ -1,10 +1,14 @@
 import 'dart:math';
+import 'dart:typed_data';
 import 'dart:ui';
 
 class DxfData {
   final List<List<Offset>> lines;
   final double minX, minY, maxX, maxY;
   final List<DxfText> texts;
+  final VectorSegmentIndex segmentIndex;
+  final SpatialBoundsIndex textIndex;
+
   DxfData(
     this.lines,
     this.minX,
@@ -12,7 +16,14 @@ class DxfData {
     this.maxX,
     this.maxY, [
     this.texts = const [],
-  ]);
+    VectorSegmentIndex? segmentIndex,
+    SpatialBoundsIndex? textIndex,
+  ])  : segmentIndex = segmentIndex ?? VectorSegmentIndex.fromPaths(lines),
+        textIndex = textIndex ??
+            SpatialBoundsIndex.fromPoints([
+              for (final text in texts)
+                [text.position.dx, text.position.dy],
+            ]);
 }
 
 class DxfText {
@@ -20,6 +31,351 @@ class DxfText {
 
   final Offset position;
   final String text;
+}
+
+class _RTreeNode {
+  const _RTreeNode({
+    required this.minX,
+    required this.minY,
+    required this.maxX,
+    required this.maxY,
+    required this.children,
+    required this.isLeaf,
+  });
+
+  final double minX;
+  final double minY;
+  final double maxX;
+  final double maxY;
+  final List<int> children;
+  final bool isLeaf;
+}
+
+class SpatialBoundsIndex {
+  SpatialBoundsIndex._(this._bounds, this._nodes, this._root);
+
+  static const int _fanout = 16;
+  final Float64List _bounds;
+  final List<_RTreeNode> _nodes;
+  final int? _root;
+
+  factory SpatialBoundsIndex.fromBounds(Float64List bounds) {
+    final itemCount = bounds.length ~/ 4;
+    final validIds = <int>[
+      for (var id = 0; id < itemCount; id++)
+        if (_validBox(bounds, id)) id,
+    ];
+    if (validIds.isEmpty) {
+      return SpatialBoundsIndex._(bounds, const [], null);
+    }
+
+    final nodes = <_RTreeNode>[];
+    var level = _makeLeaves(validIds, bounds, nodes);
+    var axis = 0;
+    while (level.length > 1) {
+      level.sort(
+        (a, b) => _center(nodes[a], axis).compareTo(_center(nodes[b], axis)),
+      );
+      final next = <int>[];
+      for (var offset = 0; offset < level.length; offset += _fanout) {
+        final children = level.skip(offset).take(_fanout).toList();
+        next.add(_appendParent(nodes, children));
+      }
+      level = next;
+      axis ^= 1;
+    }
+    return SpatialBoundsIndex._(bounds, nodes, level.single);
+  }
+
+  factory SpatialBoundsIndex.fromPoints(Iterable<List<double>> points) {
+    final bounds = <double>[];
+    for (final point in points) {
+      if (point.length < 2 ||
+          !point[0].isFinite ||
+          !point[1].isFinite) {
+        bounds.addAll([double.nan, double.nan, double.nan, double.nan]);
+      } else {
+        bounds.addAll([point[0], point[1], point[0], point[1]]);
+      }
+    }
+    return SpatialBoundsIndex.fromBounds(Float64List.fromList(bounds));
+  }
+
+  factory SpatialBoundsIndex.fromTransfer(Map<String, Object?> data) {
+    final bounds = data['bounds']! as Float64List;
+    final nodeBounds = data['nodeBounds']! as Float64List;
+    final starts = data['starts']! as Int32List;
+    final counts = data['counts']! as Int32List;
+    final leafFlags = data['leafFlags']! as Uint8List;
+    final children = data['children']! as Int32List;
+    final nodes = <_RTreeNode>[];
+    for (var index = 0; index < starts.length; index++) {
+      final boundsOffset = index * 4;
+      final start = starts[index];
+      final childEnd = start + counts[index];
+      nodes.add(
+        _RTreeNode(
+          minX: nodeBounds[boundsOffset],
+          minY: nodeBounds[boundsOffset + 1],
+          maxX: nodeBounds[boundsOffset + 2],
+          maxY: nodeBounds[boundsOffset + 3],
+          children: children.sublist(start, childEnd),
+          isLeaf: leafFlags[index] == 1,
+        ),
+      );
+    }
+    final root = data['root']! as int;
+    return SpatialBoundsIndex._(bounds, nodes, root < 0 ? null : root);
+  }
+
+  Map<String, Object?> toTransfer() {
+    final nodeBounds = Float64List(_nodes.length * 4);
+    final starts = Int32List(_nodes.length);
+    final counts = Int32List(_nodes.length);
+    final leafFlags = Uint8List(_nodes.length);
+    final children = <int>[];
+    for (var index = 0; index < _nodes.length; index++) {
+      final node = _nodes[index];
+      final offset = index * 4;
+      nodeBounds[offset] = node.minX;
+      nodeBounds[offset + 1] = node.minY;
+      nodeBounds[offset + 2] = node.maxX;
+      nodeBounds[offset + 3] = node.maxY;
+      starts[index] = children.length;
+      counts[index] = node.children.length;
+      leafFlags[index] = node.isLeaf ? 1 : 0;
+      children.addAll(node.children);
+    }
+    return {
+      'bounds': _bounds,
+      'nodeBounds': nodeBounds,
+      'starts': starts,
+      'counts': counts,
+      'leafFlags': leafFlags,
+      'children': Int32List.fromList(children),
+      'root': _root ?? -1,
+    };
+  }
+
+  static List<int> _makeLeaves(
+    List<int> ids,
+    Float64List bounds,
+    List<_RTreeNode> nodes,
+  ) {
+    ids.sort((a, b) => _centerOf(bounds, a, 0).compareTo(_centerOf(bounds, b, 0)));
+    final leaves = <int>[];
+    for (var offset = 0; offset < ids.length; offset += _fanout) {
+      final children = ids.skip(offset).take(_fanout).toList();
+      var minX = double.infinity;
+      var minY = double.infinity;
+      var maxX = double.negativeInfinity;
+      var maxY = double.negativeInfinity;
+      for (final id in children) {
+        final base = id * 4;
+        minX = min(minX, bounds[base]);
+        minY = min(minY, bounds[base + 1]);
+        maxX = max(maxX, bounds[base + 2]);
+        maxY = max(maxY, bounds[base + 3]);
+      }
+      nodes.add(
+        _RTreeNode(
+          minX: minX,
+          minY: minY,
+          maxX: maxX,
+          maxY: maxY,
+          children: children,
+          isLeaf: true,
+        ),
+      );
+      leaves.add(nodes.length - 1);
+    }
+    return leaves;
+  }
+
+  static int _appendParent(List<_RTreeNode> nodes, List<int> children) {
+    var minX = double.infinity;
+    var minY = double.infinity;
+    var maxX = double.negativeInfinity;
+    var maxY = double.negativeInfinity;
+    for (final childId in children) {
+      final child = nodes[childId];
+      minX = min(minX, child.minX);
+      minY = min(minY, child.minY);
+      maxX = max(maxX, child.maxX);
+      maxY = max(maxY, child.maxY);
+    }
+    nodes.add(
+      _RTreeNode(
+        minX: minX,
+        minY: minY,
+        maxX: maxX,
+        maxY: maxY,
+        children: children,
+        isLeaf: false,
+      ),
+    );
+    return nodes.length - 1;
+  }
+
+  static double _center(_RTreeNode node, int axis) =>
+      axis == 0 ? node.minX + (node.maxX - node.minX) / 2 : node.minY + (node.maxY - node.minY) / 2;
+
+  static double _centerOf(Float64List bounds, int id, int axis) {
+    final base = id * 4;
+    final minValue = bounds[base + axis];
+    final maxValue = bounds[base + axis + 2];
+    return minValue + (maxValue - minValue) / 2;
+  }
+
+  static bool _validBox(Float64List bounds, int id) {
+    final base = id * 4;
+    return bounds[base].isFinite &&
+        bounds[base + 1].isFinite &&
+        bounds[base + 2].isFinite &&
+        bounds[base + 3].isFinite &&
+        bounds[base] <= bounds[base + 2] &&
+        bounds[base + 1] <= bounds[base + 3];
+  }
+
+  List<int> query(double minX, double minY, double maxX, double maxY) {
+    final root = _root;
+    if (root == null ||
+        !minX.isFinite ||
+        !minY.isFinite ||
+        !maxX.isFinite ||
+        !maxY.isFinite ||
+        minX > maxX ||
+        minY > maxY) {
+      return const [];
+    }
+    final matches = <int>[];
+    final pending = <int>[root];
+    while (pending.isNotEmpty) {
+      final node = _nodes[pending.removeLast()];
+      if (!_overlaps(node.minX, node.minY, node.maxX, node.maxY,
+          minX, minY, maxX, maxY)) {
+        continue;
+      }
+      if (node.isLeaf) {
+        for (final id in node.children) {
+          final base = id * 4;
+          if (_overlaps(
+            _bounds[base],
+            _bounds[base + 1],
+            _bounds[base + 2],
+            _bounds[base + 3],
+            minX,
+            minY,
+            maxX,
+            maxY,
+          )) {
+            matches.add(id);
+          }
+        }
+      } else {
+        pending.addAll(node.children);
+      }
+    }
+    return matches;
+  }
+
+  static bool _overlaps(
+    double aMinX,
+    double aMinY,
+    double aMaxX,
+    double aMaxY,
+    double bMinX,
+    double bMinY,
+    double bMaxX,
+    double bMaxY,
+  ) =>
+      aMinX <= bMaxX &&
+      aMaxX >= bMinX &&
+      aMinY <= bMaxY &&
+      aMaxY >= bMinY;
+}
+
+class VectorSegmentIndex {
+  VectorSegmentIndex._(this.vertices, this.spatialIndex);
+
+  final Float64List vertices;
+  final SpatialBoundsIndex spatialIndex;
+
+  int get segmentCount => vertices.length ~/ 4;
+
+  factory VectorSegmentIndex.fromPaths(Iterable<List<Offset>> paths) {
+    var segmentCount = 0;
+    for (final path in paths) {
+      for (var index = 1; index < path.length; index++) {
+        final first = path[index - 1];
+        final second = path[index];
+        if (!first.dx.isFinite ||
+            !first.dy.isFinite ||
+            !second.dx.isFinite ||
+            !second.dy.isFinite) {
+          continue;
+        }
+        segmentCount++;
+      }
+    }
+    final vertices = Float64List(segmentCount * 4);
+    var offset = 0;
+    for (final path in paths) {
+      for (var index = 1; index < path.length; index++) {
+        final first = path[index - 1];
+        final second = path[index];
+        if (!first.dx.isFinite ||
+            !first.dy.isFinite ||
+            !second.dx.isFinite ||
+            !second.dy.isFinite) {
+          continue;
+        }
+        vertices[offset++] = first.dx;
+        vertices[offset++] = first.dy;
+        vertices[offset++] = second.dx;
+        vertices[offset++] = second.dy;
+      }
+    }
+    return VectorSegmentIndex.fromSegments(vertices);
+  }
+
+  factory VectorSegmentIndex.fromSegments(Float64List vertices) {
+    final safeVertices =
+        vertices.length % 4 == 0 ? vertices : Float64List(0);
+    final bounds = Float64List(safeVertices.length);
+    for (var offset = 0; offset + 3 < safeVertices.length; offset += 4) {
+      final x1 = safeVertices[offset];
+      final y1 = safeVertices[offset + 1];
+      final x2 = safeVertices[offset + 2];
+      final y2 = safeVertices[offset + 3];
+      if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
+        bounds[offset] = double.nan;
+        bounds[offset + 1] = double.nan;
+        bounds[offset + 2] = double.nan;
+        bounds[offset + 3] = double.nan;
+        continue;
+      }
+      bounds[offset] = min(x1, x2);
+      bounds[offset + 1] = min(y1, y2);
+      bounds[offset + 2] = max(x1, x2);
+      bounds[offset + 3] = max(y1, y2);
+    }
+    return VectorSegmentIndex._(
+      safeVertices,
+      SpatialBoundsIndex.fromBounds(bounds),
+    );
+  }
+
+  factory VectorSegmentIndex.fromTransfer(Map<String, Object?> data) =>
+      VectorSegmentIndex._(
+        data['vertices']! as Float64List,
+        SpatialBoundsIndex.fromTransfer(data['spatialIndex']! as Map<String, Object?>),
+      );
+
+  Map<String, Object?> toTransfer() => {
+        'vertices': vertices,
+        'spatialIndex': spatialIndex.toTransfer(),
+      };
 }
 
 /// ASCII DXF: LINE, LWPOLYLINE, POLYLINE/VERTEX, CIRCLE, ARC, POINT,
@@ -36,7 +392,10 @@ DxfData parseDxf(String text) {
 
   double? f(int c) {
     for (final e in g) {
-      if (int.tryParse(e[0]) == c) return double.tryParse(e[1]);
+      if (int.tryParse(e[0]) == c) {
+        final value = double.tryParse(e[1]);
+        return value != null && value.isFinite ? value : null;
+      }
     }
     return null;
   }
@@ -67,7 +426,7 @@ DxfData parseDxf(String text) {
         if (c == 10) x = double.tryParse(e[1]);
         if (c == 20 && x != null) {
           final y = double.tryParse(e[1]);
-          if (y != null) pts.add(Offset(x, y));
+          if (y != null && x.isFinite && y.isFinite) pts.add(Offset(x, y));
         }
         if (c == 70) closed = ((int.tryParse(e[1]) ?? 0) & 1) == 1;
       }
@@ -75,10 +434,17 @@ DxfData parseDxf(String text) {
       if (pts.length > 1) lines.add(pts);
     } else if (type == 'CIRCLE') {
       final x = f(10), y = f(20), r = f(40);
-      if (x != null && y != null && r != null) lines.add(arc(x, y, r, 0, 360));
+      if (x != null && y != null && r != null && r > 0) {
+        lines.add(arc(x, y, r, 0, 360));
+      }
     } else if (type == 'ARC') {
       final x = f(10), y = f(20), r = f(40), a0 = f(50), a1 = f(51);
-      if (x != null && y != null && r != null && a0 != null && a1 != null) {
+      if (x != null &&
+          y != null &&
+          r != null &&
+          r > 0 &&
+          a0 != null &&
+          a1 != null) {
         lines.add(arc(x, y, r, a0, a1));
       }
     } else if (type == 'POINT') {

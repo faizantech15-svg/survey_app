@@ -7694,12 +7694,12 @@ class AppSupervisorEngine {
     }
 
     findings.add(_SupervisorFinding(
-      title: 'QGIS Vector Engine / CAD Performance',
-      hindiAdvice: 'QGIS Vector Engine सक्रिय है (${s.vectorLayerCount} सक्रिय लेयर / '
+      title: 'QGIS R-Tree + GPU Vector Engine / CAD Performance',
+      hindiAdvice: 'QGIS R-Tree + GPU Vector Engine सक्रिय है (${s.vectorLayerCount} सक्रिय लेयर / '
           '${s.vectorSegmentCount} सेगमेंट); '
           '${s.vectorCullingActive ? 'viewport bounding-box culling चालू है' : 'viewport culling बंद है'}। '
           '${s.vectorSegmentCount >= 50000 || s.lowPowerVectorThrottleActive ? 'भारी डेटा/Low-Power स्थिति के कारण render throttle सक्रिय है; ' : ''}'
-          'यह 60 FPS लक्ष्य हेतु रेंडरिंग का काम घटाता है। '
+          'R-Tree viewport culling और raw-vertex batching 60–120 FPS लक्ष्य हेतु रेंडरिंग का काम घटाते हैं; वास्तविक FPS डिवाइस/डेटा पर निर्भर है। '
           '${s.incompleteGeoreferenceCount > 0 ? 'Ungeoreferenced CAD/image लेयर को पहले नियंत्रण बिंदुओं से Georeference करें, फिर Apply करें।' : 'लेयर स्वास्थ्य सामान्य है।'}',
       critical: !s.vectorCullingActive ||
           (s.vectorSegmentCount >= 50000 &&

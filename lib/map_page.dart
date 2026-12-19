@@ -69,25 +69,30 @@ class MapLayer {
   LatLng? dxfPreviewCenter;
   double dxfPreviewMetersPerUnit = 1.0;
   Offset dxfSourceCenter = Offset.zero;
+  VectorSegmentIndex? dxfSegmentIndex;
+  SpatialBoundsIndex? dxfTextIndex;
 
   List<Polyline>? _lineBoundsSource;
   List<LatLngBounds?> _lineBoundsCache = const [];
+  List<Polyline>? _vectorLinesSource;
   List<Polygon>? _polygonBoundsSource;
   List<LatLngBounds?> _polygonBoundsCache = const [];
-  List<Polyline>? _segmentLinesSource;
-  List<Polygon>? _segmentPolygonsSource;
+  List<Polygon>? _vectorPolygonsSource;
+  VectorSegmentIndex? _vectorSegmentIndex;
+  SpatialBoundsIndex? _polygonIndex;
+  SpatialBoundsIndex? _labelIndex;
+  List<MapTextLabel>? _labelIndexSource;
   List<List<Offset>>? _segmentDxfSource;
   bool? _segmentDxfGeoreferenced;
   int _segmentCountCache = 0;
 
   void indexVectorBounds() {
-    if (!identical(_lineBoundsSource, lines)) {
+    if (!identical(_lineBoundsSource, lines) ||
+        !identical(_polygonBoundsSource, polygons)) {
       _lineBoundsSource = lines;
       _lineBoundsCache = [
         for (final line in lines) _boundsForLatLngs(line.points),
       ];
-    }
-    if (!identical(_polygonBoundsSource, polygons)) {
       _polygonBoundsSource = polygons;
       _polygonBoundsCache = [
         for (final polygon in polygons)
@@ -97,7 +102,80 @@ class MapLayer {
               ...hole,
           ]),
       ];
+      final paths = <List<LatLng>>[
+        for (final line in lines) line.points,
+        for (final polygon in polygons)
+          _closedRing(polygon.points),
+        for (final polygon in polygons)
+          for (final hole in polygon.holePointsList ?? const <List<LatLng>>[])
+            _closedRing(hole),
+      ];
+      _vectorSegmentIndex = VectorSegmentIndex.fromSegments(
+        _flattenLatLngSegments(paths),
+      );
+      final polygonBounds = Float64List(polygons.length * 4);
+      for (var index = 0; index < polygons.length; index++) {
+        final polygon = polygons[index];
+        final offset = index * 4;
+        final bounds = _boundsForLatLngs([
+          ...polygon.points,
+          for (final hole in polygon.holePointsList ?? const <List<LatLng>>[])
+            ...hole,
+        ]);
+        if (bounds == null) {
+          polygonBounds[offset] = double.nan;
+          polygonBounds[offset + 1] = double.nan;
+          polygonBounds[offset + 2] = double.nan;
+          polygonBounds[offset + 3] = double.nan;
+        } else {
+          polygonBounds[offset] = bounds.west;
+          polygonBounds[offset + 1] = bounds.south;
+          polygonBounds[offset + 2] = bounds.east;
+          polygonBounds[offset + 3] = bounds.north;
+        }
+      }
+      _polygonIndex = SpatialBoundsIndex.fromBounds(
+        polygonBounds,
+      );
     }
+    if (!identical(_labelIndexSource, textLabels)) {
+      _labelIndexSource = textLabels;
+      _labelIndex = SpatialBoundsIndex.fromPoints([
+        for (final label in textLabels)
+          [label.point.longitude, label.point.latitude],
+      ]);
+    }
+  }
+
+  void installPrebuiltIndexes({
+    required VectorSegmentIndex segments,
+    required SpatialBoundsIndex polygons,
+  }) {
+    _vectorLinesSource = lines;
+    _vectorPolygonsSource = this.polygons;
+    _lineBoundsSource = lines;
+    _lineBoundsCache = List<LatLngBounds?>.filled(lines.length, null);
+    _polygonBoundsSource = this.polygons;
+    _polygonBoundsCache =
+        List<LatLngBounds?>.filled(this.polygons.length, null);
+    _vectorSegmentIndex = segments;
+    _polygonIndex = polygons;
+    _labelIndexSource = null;
+  }
+
+  VectorSegmentIndex get vectorSegmentIndex {
+    indexVectorBounds();
+    return _vectorSegmentIndex ?? VectorSegmentIndex.fromSegments(Float64List(0));
+  }
+
+  SpatialBoundsIndex get polygonIndex {
+    indexVectorBounds();
+    return _polygonIndex ?? SpatialBoundsIndex.fromBounds(Float64List(0));
+  }
+
+  SpatialBoundsIndex get labelIndex {
+    indexVectorBounds();
+    return _labelIndex ?? SpatialBoundsIndex.fromBounds(Float64List(0));
   }
 
   List<LatLngBounds?> get lineBounds {
@@ -111,36 +189,17 @@ class MapLayer {
   }
 
   int get vectorSegmentCount {
-    if (!identical(_segmentLinesSource, lines) ||
-        !identical(_segmentPolygonsSource, polygons) ||
+    if (!identical(_vectorLinesSource, lines) ||
+        !identical(_vectorPolygonsSource, polygons) ||
         !identical(_segmentDxfSource, dxfSourceLines) ||
         _segmentDxfGeoreferenced != dxfGeoreferenced) {
-      _segmentLinesSource = lines;
-      _segmentPolygonsSource = polygons;
+      _vectorLinesSource = lines;
+      _vectorPolygonsSource = polygons;
       _segmentDxfSource = dxfSourceLines;
       _segmentDxfGeoreferenced = dxfGeoreferenced;
-      _segmentCountCache = lines.fold<int>(
-            0,
-            (total, line) =>
-                total + math.max(0, line.points.length - 1).toInt(),
-          ) +
-          polygons.fold<int>(
-            0,
-            (total, polygon) =>
-                total +
-                polygon.points.length +
-                (polygon.holePointsList ?? const <List<LatLng>>[])
-                    .fold<int>(
-                      0,
-                      (holeTotal, hole) => holeTotal + hole.length,
-                    ),
-          ) +
+      _segmentCountCache = vectorSegmentIndex.segmentCount +
           (isLocalDxf && !dxfGeoreferenced
-              ? dxfSourceLines.fold<int>(
-                  0,
-                  (total, line) =>
-                      total + math.max(0, line.length - 1).toInt(),
-                )
+              ? (dxfSegmentIndex?.segmentCount ?? 0)
               : 0);
     }
     return _segmentCountCache;
@@ -159,15 +218,56 @@ class MapLayer {
 
   List<Polygon> visiblePolygons(LatLngBounds? bounds) {
     if (bounds == null) return polygons;
-    final indexedBounds = polygonBounds;
+    final visibleIds = polygonIndex.query(
+      bounds.west,
+      bounds.south,
+      bounds.east,
+      bounds.north,
+    ).toSet();
     return [
       for (var index = 0; index < polygons.length; index++)
-        if (indexedBounds[index] != null &&
-            _boundsOverlap(indexedBounds[index]!, bounds))
-          polygons[index],
+        if (visibleIds.contains(index)) polygons[index],
     ];
   }
 }
+
+Float64List _flattenLatLngSegments(Iterable<List<LatLng>> paths) {
+  var segmentCount = 0;
+  for (final path in paths) {
+    for (var index = 1; index < path.length; index++) {
+      final first = path[index - 1];
+      final second = path[index];
+      if (first.latitude.isFinite &&
+          first.longitude.isFinite &&
+          second.latitude.isFinite &&
+          second.longitude.isFinite) {
+        segmentCount++;
+      }
+    }
+  }
+  final coordinates = Float64List(segmentCount * 4);
+  var offset = 0;
+  for (final path in paths) {
+    for (var index = 1; index < path.length; index++) {
+      final first = path[index - 1];
+      final second = path[index];
+      if (!first.latitude.isFinite ||
+          !first.longitude.isFinite ||
+          !second.latitude.isFinite ||
+          !second.longitude.isFinite) {
+        continue;
+      }
+      coordinates[offset++] = first.longitude;
+      coordinates[offset++] = first.latitude;
+      coordinates[offset++] = second.longitude;
+      coordinates[offset++] = second.latitude;
+    }
+  }
+  return coordinates;
+}
+
+List<LatLng> _closedRing(List<LatLng> ring) =>
+    ring.length > 2 && ring.first != ring.last ? [...ring, ring.first] : ring;
 
 LatLngBounds? _boundsForLatLngs(Iterable<LatLng> points) {
   var south = double.infinity;
@@ -505,6 +605,8 @@ class _Geo {
   final List<List<LatLng>> lines = [];
   final List<List<List<LatLng>>> polys = []; // [outer, hole1, hole2...]
   final List<LatLng> pts = [];
+  VectorSegmentIndex? segmentIndex;
+  SpatialBoundsIndex? polygonIndex;
 }
 
 LatLng _lonLat(dynamic c) {
@@ -643,6 +745,8 @@ Map<String, Object?> _parseDxfIsolate(Uint8List bytes) {
     'minY': data.minY,
     'maxX': data.maxX,
     'maxY': data.maxY,
+    'segmentIndex': data.segmentIndex.toTransfer(),
+    'textIndex': data.textIndex.toTransfer(),
   };
 }
 
@@ -674,6 +778,12 @@ DxfData _decodeDxfTransfer(Map<String, Object?> data) {
     data['maxX']! as double,
     data['maxY']! as double,
     texts,
+    VectorSegmentIndex.fromTransfer(
+      data['segmentIndex']! as Map<String, Object?>,
+    ),
+    SpatialBoundsIndex.fromTransfer(
+      data['textIndex']! as Map<String, Object?>,
+    ),
   );
 }
 
@@ -682,6 +792,43 @@ Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
   final bytes = input['bytes']! as Uint8List;
   final text = utf8.decode(bytes, allowMalformed: true);
   final geo = extension == 'kml' ? _parseKml(text) : _parseGeoJson(text);
+  final vectorPaths = <List<LatLng>>[
+    ...geo.lines,
+    for (final polygon in geo.polys)
+      for (final ring in polygon) _closedRing(ring),
+  ];
+  final vectorIndex = VectorSegmentIndex.fromSegments(
+    _flattenLatLngSegments(vectorPaths),
+  );
+  final polygonBounds = Float64List(geo.polys.length * 4);
+  for (var polygonIndex = 0;
+      polygonIndex < geo.polys.length;
+      polygonIndex++) {
+    final polygon = geo.polys[polygonIndex];
+    final offset = polygonIndex * 4;
+    final points = polygon.expand((ring) => ring);
+    var west = double.infinity;
+    var east = double.negativeInfinity;
+    var south = double.infinity;
+    var north = double.negativeInfinity;
+    for (final point in points) {
+      west = math.min(west, point.longitude);
+      east = math.max(east, point.longitude);
+      south = math.min(south, point.latitude);
+      north = math.max(north, point.latitude);
+    }
+    if (west.isFinite && east.isFinite && south.isFinite && north.isFinite) {
+      polygonBounds[offset] = west;
+      polygonBounds[offset + 1] = south;
+      polygonBounds[offset + 2] = east;
+      polygonBounds[offset + 3] = north;
+    } else {
+      polygonBounds[offset] = double.nan;
+      polygonBounds[offset + 1] = double.nan;
+      polygonBounds[offset + 2] = double.nan;
+      polygonBounds[offset + 3] = double.nan;
+    }
+  }
 
   List<List<List<double>>> serializeLines(List<List<LatLng>> lines) => [
         for (final line in lines)
@@ -698,6 +845,10 @@ Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
     'points': [
       for (final point in geo.pts) [point.latitude, point.longitude],
     ],
+    'segmentIndex': vectorIndex.toTransfer(),
+    'polygonIndex': SpatialBoundsIndex.fromBounds(
+      polygonBounds,
+    ).toTransfer(),
   };
 }
 
@@ -726,6 +877,13 @@ _Geo _decodeGeoTransfer(Map<String, Object?> data) {
           (rawPoint as List)[1] as double,
         ),
     ]);
+  geo
+    ..segmentIndex = VectorSegmentIndex.fromTransfer(
+    data['segmentIndex']! as Map<String, Object?>,
+    )
+    ..polygonIndex = SpatialBoundsIndex.fromTransfer(
+    data['polygonIndex']! as Map<String, Object?>,
+    );
   return geo;
 }
 
@@ -743,25 +901,41 @@ MapLayer _vectorLayer(
   String name,
   List<List<LatLng>> lines,
   List<List<List<LatLng>>> polys,
-  List<LatLng> pts,
-) {
-  final all = <LatLng>[
-    for (final l in lines) ...l,
-    for (final p in polys)
-      for (final ring in p) ...ring,
-    ...pts,
-  ];
-  if (all.isEmpty) throw 'No drawable geometry found in file.';
-  if (all.any(
-    (point) =>
-        !point.latitude.isFinite ||
+  List<LatLng> pts, {
+  VectorSegmentIndex? indexedSegments,
+  SpatialBoundsIndex? indexedPolygons,
+}) {
+  var hasCoordinates = false;
+  Iterable<LatLng> allPoints() sync* {
+    for (final line in lines) {
+      for (final point in line) {
+        hasCoordinates = true;
+        yield point;
+      }
+    }
+    for (final polygon in polys) {
+      for (final ring in polygon) {
+        for (final point in ring) {
+          hasCoordinates = true;
+          yield point;
+        }
+      }
+    }
+    for (final point in pts) {
+      hasCoordinates = true;
+      yield point;
+    }
+  }
+  for (final point in allPoints()) {
+    if (!point.latitude.isFinite ||
         !point.longitude.isFinite ||
         point.latitude.abs() > 90 ||
-        point.longitude.abs() > 180,
-  )) {
-    throw 'Vector file contains invalid coordinates.';
+        point.longitude.abs() > 180) {
+      throw 'Vector file contains invalid coordinates.';
+    }
   }
-  final extent = _boundsForLatLngs(all);
+  if (!hasCoordinates) throw 'No drawable geometry found in file.';
+  final extent = _boundsForLatLngs(allPoints());
   if (extent == null) throw 'Vector file has no valid coordinates.';
   final color = _palette[lm.layers.length % _palette.length];
   final layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.vector);
@@ -791,7 +965,14 @@ MapLayer _vectorLayer(
       ),
   ];
   layer.extent = extent;
-  layer.indexVectorBounds();
+  if (indexedSegments != null && indexedPolygons != null) {
+    layer.installPrebuiltIndexes(
+      segments: indexedSegments,
+      polygons: indexedPolygons,
+    );
+  } else {
+    layer.indexVectorBounds();
+  }
   return layer;
 }
 
@@ -1291,7 +1472,9 @@ class _ImportSheet extends StatelessWidget {
     layer
       ..isLocalDxf = true
       ..dxfSourceLines = dxf.lines
+      ..dxfSegmentIndex = dxf.segmentIndex
       ..dxfSourceTexts = dxf.texts
+      ..dxfTextIndex = dxf.textIndex
       ..dxfSourceVertices = vertices.toList(growable: false)
       ..dxfPreviewCenter = center
       ..dxfPreviewMetersPerUnit = metersPerUnit
@@ -1442,7 +1625,15 @@ class _ImportSheet extends StatelessWidget {
         );
         if (!ctx.mounted) return;
         final geo = _decodeGeoTransfer(parsed);
-        layer = _vectorLayer(lm, name, geo.lines, geo.polys, geo.pts);
+        layer = _vectorLayer(
+          lm,
+          name,
+          geo.lines,
+          geo.polys,
+          geo.pts,
+          indexedSegments: geo.segmentIndex,
+          indexedPolygons: geo.polygonIndex,
+        );
       } else if (type == 'mbtiles') {
         layer = await _busy(ctx, () async {
           final src = await MbtilesSource.open(path);
@@ -1626,7 +1817,9 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
   void _zoomBy(double factor) {
     final currentScale =
         _transformationController.value.getMaxScaleOnAxis();
+    if (!currentScale.isFinite || currentScale <= 0) return;
     final targetScale = (currentScale * factor).clamp(0.2, 1000.0).toDouble();
+    if (!targetScale.isFinite) return;
     if (targetScale == currentScale) return;
     final renderObject = _viewerKey.currentContext?.findRenderObject();
     if (renderObject is! RenderBox || !renderObject.hasSize) return;
@@ -2275,7 +2468,11 @@ class _GeorefSourcePreview extends StatelessWidget {
                         children: [
                           CustomPaint(
                             painter: _DxfPreviewPainter(
-                              layer.dxfSourceLines,
+                              layer.dxfSegmentIndex ??
+                                  VectorSegmentIndex.fromPaths(
+                                    layer.dxfSourceLines,
+                                  ),
+                              lines: layer.dxfSourceLines,
                               transformationController:
                                   transformationController,
                               viewerKey: viewerKey,
@@ -2285,6 +2482,14 @@ class _GeorefSourcePreview extends StatelessWidget {
                             painter: _DxfTextPreviewPainter(
                               layer.dxfSourceLines,
                               layer.dxfSourceTexts,
+                              textIndex: layer.dxfTextIndex ??
+                                  SpatialBoundsIndex.fromPoints([
+                                    for (final text in layer.dxfSourceTexts)
+                                      [
+                                        text.position.dx,
+                                        text.position.dy,
+                                      ],
+                                  ]),
                               transformationController:
                                   transformationController,
                               viewerKey: viewerKey,
@@ -2355,12 +2560,6 @@ Rect? _finiteOffsetBounds(Iterable<Offset> points) {
   return bounds.width.isFinite && bounds.height.isFinite ? bounds : null;
 }
 
-bool _rectIntersects(Rect first, Rect second) =>
-    first.left <= second.right &&
-    first.right >= second.left &&
-    first.top <= second.bottom &&
-    first.bottom >= second.top;
-
 Rect _previewVisibleRect(
   TransformationController controller,
   GlobalKey viewerKey,
@@ -2375,13 +2574,47 @@ Rect _previewVisibleRect(
   final second = controller.toScene(
     Offset(viewportSize.width, viewportSize.height),
   );
+  if (!first.dx.isFinite ||
+    !first.dy.isFinite ||
+    !second.dx.isFinite ||
+    !second.dy.isFinite) {
+  return Offset.zero & fallbackSize;
+  }
   return Rect.fromPoints(first, second);
+}
+
+Rect? _previewSourceRect(Rect visible, Size size, Rect sourceBounds) {
+  if (!size.width.isFinite ||
+      !size.height.isFinite ||
+      size.width <= 0 ||
+      size.height <= 0) {
+    return null;
+  }
+  final rangeX = sourceBounds.width;
+  final rangeY = sourceBounds.height;
+  final firstX = sourceBounds.left + visible.left / size.width * rangeX;
+  final secondX = sourceBounds.left + visible.right / size.width * rangeX;
+  final firstY = sourceBounds.bottom - visible.top / size.height * rangeY;
+  final secondY = sourceBounds.bottom - visible.bottom / size.height * rangeY;
+  final result = Rect.fromLTRB(
+    math.min(firstX, secondX),
+    math.min(firstY, secondY),
+    math.max(firstX, secondX),
+    math.max(firstY, secondY),
+  );
+  return result.left.isFinite &&
+          result.top.isFinite &&
+          result.right.isFinite &&
+          result.bottom.isFinite
+      ? result
+      : null;
 }
 
 class _DxfTextPreviewPainter extends CustomPainter {
   _DxfTextPreviewPainter(
     this.lines,
     this.texts, {
+    required this.textIndex,
     required this.transformationController,
     required this.viewerKey,
   })  : _sourceBounds = _finiteOffsetBounds(lines.expand((line) => line)),
@@ -2389,6 +2622,7 @@ class _DxfTextPreviewPainter extends CustomPainter {
 
   final List<List<Offset>> lines;
   final List<DxfText> texts;
+  final SpatialBoundsIndex textIndex;
   final TransformationController transformationController;
   final GlobalKey viewerKey;
   final Rect? _sourceBounds;
@@ -2408,8 +2642,18 @@ class _DxfTextPreviewPainter extends CustomPainter {
     );
     final scale = transformationController.value.getMaxScaleOnAxis();
     if (!scale.isFinite || scale < 3.5) return;
+    final visibleSource = _previewSourceRect(visible, size, bounds);
+    if (visibleSource == null) return;
     var count = 0;
-    for (final text in texts) {
+    final visibleTextIds = textIndex.query(
+      visibleSource.left,
+      visibleSource.top,
+      visibleSource.right,
+      visibleSource.bottom,
+    );
+    for (final textId in visibleTextIds) {
+      if (textId >= texts.length) continue;
+      final text = texts[textId];
       if (!text.position.dx.isFinite || !text.position.dy.isFinite) continue;
       final position = Offset(
         (text.position.dx - bounds.left) / rangeX * size.width,
@@ -2442,25 +2686,24 @@ class _DxfTextPreviewPainter extends CustomPainter {
   bool shouldRepaint(covariant _DxfTextPreviewPainter oldDelegate) =>
       !identical(oldDelegate.lines, lines) ||
       !identical(oldDelegate.texts, texts) ||
+      !identical(oldDelegate.textIndex, textIndex) ||
       oldDelegate.transformationController != transformationController;
 }
 
 class _DxfPreviewPainter extends CustomPainter {
   _DxfPreviewPainter(
-    this.lines, {
+    this.segmentIndex, {
+    required this.lines,
     required this.transformationController,
     required this.viewerKey,
   })  : _sourceBounds = _finiteOffsetBounds(lines.expand((line) => line)),
-        _lineBounds = [
-          for (final line in lines) _finiteOffsetBounds(line),
-        ],
         super(repaint: transformationController);
 
+  final VectorSegmentIndex segmentIndex;
   final List<List<Offset>> lines;
   final TransformationController transformationController;
   final GlobalKey viewerKey;
   final Rect? _sourceBounds;
-  final List<Rect?> _lineBounds;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2476,50 +2719,206 @@ class _DxfPreviewPainter extends CustomPainter {
       viewerKey,
       size,
     );
-    final path = Path();
-    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-      final line = lines[lineIndex];
-      final sourceBounds = _lineBounds[lineIndex];
-      if (line.length < 2 || sourceBounds == null) continue;
-      final lineBounds = Rect.fromLTRB(
-        (sourceBounds.left - bounds.left) / rangeX * size.width,
-        (bounds.bottom - sourceBounds.bottom) / rangeY * size.height,
-        (sourceBounds.right - bounds.left) / rangeX * size.width,
-        (bounds.bottom - sourceBounds.top) / rangeY * size.height,
-      );
-      if (!_rectIntersects(lineBounds, visible)) {
+    final visibleSource = _previewSourceRect(visible, size, bounds);
+    if (visibleSource == null) return;
+    final segmentIds = segmentIndex.spatialIndex.query(
+      visibleSource.left,
+      visibleSource.top,
+      visibleSource.right,
+      visibleSource.bottom,
+    );
+    final rawPoints = Float32List(segmentIds.length * 4);
+    var pointOffset = 0;
+    for (final segmentId in segmentIds) {
+      final sourceOffset = segmentId * 4;
+      final x1 = segmentIndex.vertices[sourceOffset];
+      final y1 = segmentIndex.vertices[sourceOffset + 1];
+      final x2 = segmentIndex.vertices[sourceOffset + 2];
+      final y2 = segmentIndex.vertices[sourceOffset + 3];
+      final screenX1 = (x1 - bounds.left) / rangeX * size.width;
+      final screenY1 = (bounds.bottom - y1) / rangeY * size.height;
+      final screenX2 = (x2 - bounds.left) / rangeX * size.width;
+      final screenY2 = (bounds.bottom - y2) / rangeY * size.height;
+      if (!screenX1.isFinite ||
+          !screenY1.isFinite ||
+          !screenX2.isFinite ||
+          !screenY2.isFinite) {
         continue;
       }
-      var hasSegment = false;
-      for (var index = 0; index < line.length; index++) {
-        final source = line[index];
-        if (!source.dx.isFinite || !source.dy.isFinite) {
-          hasSegment = false;
-          continue;
-        }
-        final point = Offset(
-          (source.dx - bounds.left) / rangeX * size.width,
-          (bounds.bottom - source.dy) / rangeY * size.height,
-        );
-        if (!hasSegment) {
-          path.moveTo(point.dx, point.dy);
-          hasSegment = true;
-        } else {
-          path.lineTo(point.dx, point.dy);
-        }
-      }
+      rawPoints[pointOffset++] = screenX1;
+      rawPoints[pointOffset++] = screenY1;
+      rawPoints[pointOffset++] = screenX2;
+      rawPoints[pointOffset++] = screenY2;
     }
     final paint = Paint()
       ..color = Colors.cyanAccent
       ..strokeWidth = (1.1 / scale).clamp(0.001, 1.5).toDouble()
       ..style = PaintingStyle.stroke;
-    canvas.drawPath(path, paint);
+    if (pointOffset > 0) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.sublistView(rawPoints, 0, pointOffset),
+        paint,
+      );
+    }
   }
 
   @override
   bool shouldRepaint(covariant _DxfPreviewPainter oldDelegate) =>
+      !identical(oldDelegate.segmentIndex, segmentIndex) ||
       !identical(oldDelegate.lines, lines) ||
       oldDelegate.transformationController != transformationController;
+}
+
+class _GpuSpatialVectorLayer extends StatelessWidget {
+  const _GpuSpatialVectorLayer({
+    required this.layer,
+    required this.lowPowerMode,
+  });
+
+  final MapLayer layer;
+  final bool lowPowerMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
+    return CustomPaint(
+      size: Size.infinite,
+      painter: _GpuSpatialVectorPainter(
+        camera: camera,
+        layer: layer,
+        lowPowerMode: lowPowerMode,
+      ),
+    );
+  }
+}
+
+class _GpuSpatialVectorPainter extends CustomPainter {
+  _GpuSpatialVectorPainter({
+    required this.camera,
+    required this.layer,
+    required this.lowPowerMode,
+  })  : segmentIndex = layer.vectorSegmentIndex,
+        polygonIndex = layer.polygonIndex,
+        polygons = layer.polygons;
+
+  final MapCamera camera;
+  final MapLayer layer;
+  final bool lowPowerMode;
+  final VectorSegmentIndex segmentIndex;
+  final SpatialBoundsIndex polygonIndex;
+  final List<Polygon> polygons;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final visible = _bufferBounds(camera.visibleBounds, 0.1);
+    if (visible == null) return;
+    final segmentIds = segmentIndex.spatialIndex.query(
+      visible.west,
+      visible.south,
+      visible.east,
+      visible.north,
+    );
+    final rawPoints = Float32List(segmentIds.length * 4);
+    var pointOffset = 0;
+    final minSegmentPixels = lowPowerMode ? 1.5 : 1.0;
+    for (final segmentId in segmentIds) {
+      final offset = segmentId * 4;
+      final x1 = segmentIndex.vertices[offset];
+      final y1 = segmentIndex.vertices[offset + 1];
+      final x2 = segmentIndex.vertices[offset + 2];
+      final y2 = segmentIndex.vertices[offset + 3];
+      if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
+        continue;
+      }
+      final first = camera.latLngToScreenPoint(LatLng(y1, x1));
+      final second = camera.latLngToScreenPoint(LatLng(y2, x2));
+      if (!first.x.isFinite ||
+          !first.y.isFinite ||
+          !second.x.isFinite ||
+          !second.y.isFinite) {
+        continue;
+      }
+      final dx = second.x - first.x;
+      final dy = second.y - first.y;
+      if (camera.zoom < 16 && dx * dx + dy * dy < minSegmentPixels * minSegmentPixels) {
+        continue;
+      }
+      rawPoints[pointOffset++] = first.x;
+      rawPoints[pointOffset++] = first.y;
+      rawPoints[pointOffset++] = second.x;
+      rawPoints[pointOffset++] = second.y;
+    }
+
+    final fillColor = polygons.isNotEmpty ? polygons.first.color : null;
+    if (fillColor != null && fillColor.opacity > 0) {
+      final polygonIds = polygonIndex.query(
+        visible.west,
+        visible.south,
+        visible.east,
+        visible.north,
+      );
+      for (final polygonId in polygonIds) {
+        if (polygonId >= polygons.length) continue;
+        final polygon = polygons[polygonId];
+        final path = Path()..fillType = PathFillType.evenOdd;
+        final outer = _projectRing(polygon.points, camera);
+        if (outer.length < 3) continue;
+        path.addPolygon(outer, true);
+        for (final hole in polygon.holePointsList ?? const <List<LatLng>>[]) {
+          final projectedHole = _projectRing(hole, camera);
+          if (projectedHole.length >= 3) path.addPolygon(projectedHole, true);
+        }
+        final color = polygon.color;
+        if (color != null) {
+          canvas.drawPath(path, Paint()..color = color);
+        }
+      }
+    }
+
+    if (pointOffset > 0) {
+      final color = layer.lines.isNotEmpty
+          ? layer.lines.first.color
+          : polygons.isNotEmpty
+              ? polygons.first.borderColor
+              : Colors.cyanAccent;
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.sublistView(rawPoints, 0, pointOffset),
+        Paint()
+          ..color = color
+          ..strokeWidth = 1.2
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke,
+      );
+    }
+
+  }
+
+  List<Offset> _projectRing(List<LatLng> ring, MapCamera camera) {
+    final projected = <Offset>[];
+    for (final coordinate in ring) {
+      if (!coordinate.latitude.isFinite ||
+          !coordinate.longitude.isFinite ||
+          coordinate.latitude.abs() > 90 ||
+          coordinate.longitude.abs() > 180) {
+        continue;
+      }
+      final point = camera.latLngToScreenPoint(coordinate);
+      if (point.x.isFinite && point.y.isFinite) {
+        projected.add(Offset(point.x, point.y));
+      }
+    }
+    return projected;
+  }
+
+  @override
+  bool shouldRepaint(covariant _GpuSpatialVectorPainter oldDelegate) =>
+      oldDelegate.camera != camera ||
+      oldDelegate.lowPowerMode != lowPowerMode ||
+      !identical(oldDelegate.segmentIndex, segmentIndex) ||
+      !identical(oldDelegate.polygonIndex, polygonIndex) ||
+      !identical(oldDelegate.polygons, polygons);
 }
 
 class _GeorefPointPainter extends CustomPainter {
@@ -5423,7 +5822,7 @@ class MapPageState extends State<MapPage> {
     return '$feet\' $inches"';
   }
 
-  Iterable<Marker> _visibleDxfTextMarkers(LatLngBounds bounds) sync* {
+  Iterable<Marker> _visibleVectorTextMarkers(LatLngBounds bounds) sync* {
     var count = 0;
     for (final layer in widget.layers.layers) {
       if (!layer.visible ||
@@ -5431,13 +5830,14 @@ class MapPageState extends State<MapPage> {
           (layer.isLocalDxf && !layer.dxfGeoreferenced)) {
         continue;
       }
-      for (final label in layer.textLabels) {
-        if (label.point.latitude > bounds.north ||
-            label.point.latitude < bounds.south ||
-            label.point.longitude > bounds.east ||
-            label.point.longitude < bounds.west) {
-          continue;
-        }
+      for (final labelId in layer.labelIndex.query(
+        bounds.west,
+        bounds.south,
+        bounds.east,
+        bounds.north,
+      )) {
+        if (labelId >= layer.textLabels.length) continue;
+        final label = layer.textLabels[labelId];
         yield Marker(
           point: label.point,
           width: 100,
@@ -5459,9 +5859,7 @@ class MapPageState extends State<MapPage> {
                       color: Colors.white70,
                       fontSize: 10,
                       fontWeight: FontWeight.w500,
-                      shadows: [
-                        Shadow(color: Colors.black, blurRadius: 2),
-                      ],
+                      shadows: [Shadow(color: Colors.black, blurRadius: 2)],
                     ),
                   ),
                 ),
@@ -5469,7 +5867,7 @@ class MapPageState extends State<MapPage> {
             ),
           ),
         );
-        if (++count >= 80) return;
+        if (++count >= 60) return;
       }
     }
   }
@@ -5478,12 +5876,6 @@ class MapPageState extends State<MapPage> {
     final rover = _roverLatLng;
     final stakeTarget = _stakeTarget;
     final visibleBounds = _ready ? _map.camera.visibleBounds : null;
-    final cullingBounds = _bufferBounds(visibleBounds, 0.15);
-    final throttleVectors =
-        widget.lowPowerMode || widget.layers.lowPowerVectorThrottleActive;
-    final vectorTolerance = throttleVectors
-        ? (_currentZoom < 16 ? 1.0 : 0.6)
-        : (_currentZoom < 16 ? 0.8 : 0.3);
 
     final rubberLines = <Polyline>[];
     final rubberLabels = <Marker>[];
@@ -5513,27 +5905,14 @@ class MapPageState extends State<MapPage> {
     final vectorLayers = <Widget>[];
     for (final layer in widget.layers.layers) {
       if (!layer.visible || layer.kind != LayerKind.vector) continue;
-      final visiblePolygons = layer.visiblePolygons(cullingBounds);
-      final visibleLines = layer.visibleLines(cullingBounds);
-      if (visiblePolygons.isNotEmpty) {
-        vectorLayers.add(
-          PolygonLayer(
-            polygons: visiblePolygons,
-            simplificationTolerance: vectorTolerance,
-          ),
-        );
-      }
-      if (visibleLines.isNotEmpty) {
-        vectorLayers.add(
-          PolylineLayer(
-            polylines: visibleLines,
-            simplificationTolerance: vectorTolerance,
-          ),
-        );
-      }
-      if (layer.dots.isNotEmpty) {
-        vectorLayers.add(CircleLayer(circles: layer.dots));
-      }
+      vectorLayers.add(
+        _GpuSpatialVectorLayer(
+          layer: layer,
+          lowPowerMode:
+              widget.lowPowerMode || widget.layers.lowPowerVectorThrottleActive,
+        ),
+      );
+      if (layer.dots.isNotEmpty) vectorLayers.add(CircleLayer(circles: layer.dots));
     }
 
     return [
@@ -5650,7 +6029,7 @@ class MapPageState extends State<MapPage> {
 
       if (visibleBounds != null && _currentZoom >= 18.5)
         MarkerLayer(
-          markers: _visibleDxfTextMarkers(visibleBounds).toList(),
+          markers: _visibleVectorTextMarkers(visibleBounds).toList(),
         ),
 
       // Track recording line
