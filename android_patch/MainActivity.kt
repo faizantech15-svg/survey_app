@@ -3,6 +3,8 @@ package __PACKAGE__
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.hardware.Sensor
@@ -13,6 +15,7 @@ import android.location.GnssStatus
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.hardware.usb.UsbManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -30,6 +33,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         const val CAMERA_CHANNEL = "mfplus/camera"
         const val COMPASS_CHANNEL = "mfplus/compass"
         const val GNSS_STATUS_CHANNEL = "mfplus/gnss_status"
+        const val USB_DEVICE_CHANNEL = "mfplus/usb_device"
         private const val CAMERA_REQUEST_CODE = 4102
     }
 
@@ -38,6 +42,17 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var locationManager: LocationManager? = null
     private var gnssStatusCallback: GnssStatus.Callback? = null
+    private var usbEvents: EventChannel.EventSink? = null
+    private val usbDetachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_DETACHED ->
+                    usbEvents?.success("usb_detached")
+                UsbManager.ACTION_USB_DEVICE_ATTACHED ->
+                    usbEvents?.success("usb_attached")
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -76,6 +91,15 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     }
 
                     "isRunning" -> result.success(SurveyForegroundService.isRunning)
+
+                    "getBatteryLevel" -> {
+                        val batteryManager =
+                            getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                        val level = batteryManager.getIntProperty(
+                            android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY
+                        )
+                        result.success(level)
+                    }
 
                     "isIgnoringBatteryOptimizations" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -193,6 +217,41 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 }
             })
 
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, USB_DEVICE_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    usbEvents = events
+                    val filter = IntentFilter().apply {
+                        addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                        addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        registerReceiver(
+                            usbDetachReceiver,
+                            filter,
+                            Context.RECEIVER_NOT_EXPORTED
+                        )
+                    } else {
+                        @Suppress("UnspecifiedRegisterReceiverFlag")
+                        registerReceiver(usbDetachReceiver, filter)
+                    }
+                    val usbManager =
+                        getSystemService(Context.USB_SERVICE) as UsbManager
+                    events?.success(
+                        if (usbManager.deviceList.isEmpty()) "usb_detached"
+                        else "usb_attached"
+                    )
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    try {
+                        unregisterReceiver(usbDetachReceiver)
+                    } catch (_: IllegalArgumentException) {
+                    }
+                    usbEvents = null
+                }
+            })
+
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, GNSS_STATUS_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -304,6 +363,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
         compassEvents = null
+        try {
+            unregisterReceiver(usbDetachReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
+        usbEvents = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             gnssStatusCallback?.let { locationManager?.unregisterGnssStatusCallback(it) }
         }
