@@ -5140,6 +5140,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         gnssFresh: _isRecentReceiverValue(_lastRoverPacketTime),
         rtKFixed: _isRtkFixed,
         satelliteCount: _fix.sats,
+        satelliteUsedCount: _currentSkyplotSatellites
+            .where((satellite) => satellite.usedInFix)
+            .length,
         pdop: _fix.pdop,
         ntripWanted: _ntripWanted,
         ntripConnected: _ntripConnected,
@@ -5151,6 +5154,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         savedPointCount: _savedPoints.length,
         stakeoutActive: _stakeIndex != null || _cogoStakeTarget != null,
         layerCount: _layers.layers.length,
+        vectorLayerCount: _layers.activeVectorLayerCount,
+        vectorSegmentCount: _layers.activeVectorSegmentCount,
+        vectorCullingActive: _layers.vectorViewportCullingActive,
+        lowPowerVectorThrottleActive:
+            _lowPowerMode || _layers.lowPowerVectorThrottleActive,
         incompleteGeoreferenceCount: _layers.layers
             .where(
               (layer) =>
@@ -7496,6 +7504,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   fix: _fix,
                   statusColor: _liveFixColor(),
                   projectLocked: _projectLocked,
+                  lowPowerMode: _lowPowerMode,
                   savedPoints: _savedPoints,
                   savedNames: _savedNames,
                   trackPoints: _track,
@@ -7582,6 +7591,7 @@ class AppSupervisorSnapshot {
     required this.gnssFresh,
     required this.rtKFixed,
     required this.satelliteCount,
+    required this.satelliteUsedCount,
     required this.pdop,
     required this.ntripWanted,
     required this.ntripConnected,
@@ -7593,6 +7603,10 @@ class AppSupervisorSnapshot {
     required this.savedPointCount,
     required this.stakeoutActive,
     required this.layerCount,
+    required this.vectorLayerCount,
+    required this.vectorSegmentCount,
+    required this.vectorCullingActive,
+    required this.lowPowerVectorThrottleActive,
     required this.incompleteGeoreferenceCount,
     required this.ttsReady,
     required this.databaseReady,
@@ -7606,6 +7620,7 @@ class AppSupervisorSnapshot {
   final bool gnssFresh;
   final bool rtKFixed;
   final int satelliteCount;
+  final int satelliteUsedCount;
   final double pdop;
   final bool ntripWanted;
   final bool ntripConnected;
@@ -7617,6 +7632,10 @@ class AppSupervisorSnapshot {
   final int savedPointCount;
   final bool stakeoutActive;
   final int layerCount;
+  final int vectorLayerCount;
+  final int vectorSegmentCount;
+  final bool vectorCullingActive;
+  final bool lowPowerVectorThrottleActive;
   final int incompleteGeoreferenceCount;
   final bool ttsReady;
   final bool databaseReady;
@@ -7665,12 +7684,27 @@ class AppSupervisorEngine {
       findings.add(_SupervisorFinding(
         title: 'Hardware / GNSS',
         hindiAdvice:
-            s.rtKFixed
-                ? 'रोवर डेटा समय पर है और RTK Fixed स्थिति ठीक है। ${s.satelliteCount} सक्रिय satellites, PDOP ${s.pdop.toStringAsFixed(1)}।'
-                : 'रोवर डेटा आ रहा है; RTK अभी Fixed नहीं है। satellites ${s.satelliteCount}, PDOP ${s.pdop.toStringAsFixed(1)}—CORS और खुला आकाश जाँचें.',
+            '${s.usbConnected ? 'USB' : s.bluetoothConnected ? 'Bluetooth' : 'Phone GPS'} लिंक; '
+            '${s.rtKFixed ? 'RTK Fixed' : 'RTK Float/अन्य'}। '
+            'Satellites: ${s.satelliteUsedCount} in use / ${s.satelliteCount} रिपोर्टेड, '
+            'PDOP ${s.pdop.toStringAsFixed(1)}.'
+            '${s.rtKFixed ? '' : ' Fixed के लिए CORS और खुला आकाश जाँचें.'}',
         critical: false,
       ));
     }
+
+    findings.add(_SupervisorFinding(
+      title: 'QGIS Vector Engine / CAD Performance',
+      hindiAdvice: 'QGIS Vector Engine सक्रिय है (${s.vectorLayerCount} सक्रिय लेयर / '
+          '${s.vectorSegmentCount} सेगमेंट); '
+          '${s.vectorCullingActive ? 'viewport bounding-box culling चालू है' : 'viewport culling बंद है'}। '
+          '${s.vectorSegmentCount >= 50000 || s.lowPowerVectorThrottleActive ? 'भारी डेटा/Low-Power स्थिति के कारण render throttle सक्रिय है; ' : ''}'
+          'यह 60 FPS लक्ष्य हेतु रेंडरिंग का काम घटाता है। '
+          '${s.incompleteGeoreferenceCount > 0 ? 'Ungeoreferenced CAD/image लेयर को पहले नियंत्रण बिंदुओं से Georeference करें, फिर Apply करें।' : 'लेयर स्वास्थ्य सामान्य है।'}',
+      critical: !s.vectorCullingActive ||
+          (s.vectorSegmentCount >= 50000 &&
+              !s.lowPowerVectorThrottleActive),
+    ));
 
     if (s.ntripWanted) {
       findings.add(

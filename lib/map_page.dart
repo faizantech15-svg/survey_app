@@ -69,7 +69,176 @@ class MapLayer {
   LatLng? dxfPreviewCenter;
   double dxfPreviewMetersPerUnit = 1.0;
   Offset dxfSourceCenter = Offset.zero;
+
+  List<Polyline>? _lineBoundsSource;
+  List<LatLngBounds?> _lineBoundsCache = const [];
+  List<Polygon>? _polygonBoundsSource;
+  List<LatLngBounds?> _polygonBoundsCache = const [];
+  List<Polyline>? _segmentLinesSource;
+  List<Polygon>? _segmentPolygonsSource;
+  List<List<Offset>>? _segmentDxfSource;
+  bool? _segmentDxfGeoreferenced;
+  int _segmentCountCache = 0;
+
+  void indexVectorBounds() {
+    if (!identical(_lineBoundsSource, lines)) {
+      _lineBoundsSource = lines;
+      _lineBoundsCache = [
+        for (final line in lines) _boundsForLatLngs(line.points),
+      ];
+    }
+    if (!identical(_polygonBoundsSource, polygons)) {
+      _polygonBoundsSource = polygons;
+      _polygonBoundsCache = [
+        for (final polygon in polygons)
+          _boundsForLatLngs([
+            ...polygon.points,
+            for (final hole in polygon.holePointsList ?? const <List<LatLng>>[])
+              ...hole,
+          ]),
+      ];
+    }
+  }
+
+  List<LatLngBounds?> get lineBounds {
+    indexVectorBounds();
+    return _lineBoundsCache;
+  }
+
+  List<LatLngBounds?> get polygonBounds {
+    indexVectorBounds();
+    return _polygonBoundsCache;
+  }
+
+  int get vectorSegmentCount {
+    if (!identical(_segmentLinesSource, lines) ||
+        !identical(_segmentPolygonsSource, polygons) ||
+        !identical(_segmentDxfSource, dxfSourceLines) ||
+        _segmentDxfGeoreferenced != dxfGeoreferenced) {
+      _segmentLinesSource = lines;
+      _segmentPolygonsSource = polygons;
+      _segmentDxfSource = dxfSourceLines;
+      _segmentDxfGeoreferenced = dxfGeoreferenced;
+      _segmentCountCache = lines.fold<int>(
+            0,
+            (total, line) =>
+                total + math.max(0, line.points.length - 1).toInt(),
+          ) +
+          polygons.fold<int>(
+            0,
+            (total, polygon) =>
+                total +
+                polygon.points.length +
+                (polygon.holePointsList ?? const <List<LatLng>>[])
+                    .fold<int>(
+                      0,
+                      (holeTotal, hole) => holeTotal + hole.length,
+                    ),
+          ) +
+          (isLocalDxf && !dxfGeoreferenced
+              ? dxfSourceLines.fold<int>(
+                  0,
+                  (total, line) =>
+                      total + math.max(0, line.length - 1).toInt(),
+                )
+              : 0);
+    }
+    return _segmentCountCache;
+  }
+
+  List<Polyline> visibleLines(LatLngBounds? bounds) {
+    if (bounds == null) return lines;
+    final indexedBounds = lineBounds;
+    return [
+      for (var index = 0; index < lines.length; index++)
+        if (indexedBounds[index] != null &&
+            _boundsOverlap(indexedBounds[index]!, bounds))
+          lines[index],
+    ];
+  }
+
+  List<Polygon> visiblePolygons(LatLngBounds? bounds) {
+    if (bounds == null) return polygons;
+    final indexedBounds = polygonBounds;
+    return [
+      for (var index = 0; index < polygons.length; index++)
+        if (indexedBounds[index] != null &&
+            _boundsOverlap(indexedBounds[index]!, bounds))
+          polygons[index],
+    ];
+  }
 }
+
+LatLngBounds? _boundsForLatLngs(Iterable<LatLng> points) {
+  var south = double.infinity;
+  var north = double.negativeInfinity;
+  var west = double.infinity;
+  var east = double.negativeInfinity;
+  for (final point in points) {
+    final lat = point.latitude;
+    final lon = point.longitude;
+    if (!lat.isFinite ||
+        !lon.isFinite ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180) {
+      continue;
+    }
+    south = math.min(south, lat);
+    north = math.max(north, lat);
+    west = math.min(west, lon);
+    east = math.max(east, lon);
+  }
+  if (!south.isFinite || !north.isFinite || !west.isFinite || !east.isFinite) {
+    return null;
+  }
+  return LatLngBounds(LatLng(south, west), LatLng(north, east));
+}
+
+double? _finiteMean(Iterable<double> values) {
+  var total = 0.0;
+  var count = 0;
+  for (final value in values) {
+    if (!value.isFinite) return null;
+    total += value;
+    if (!total.isFinite) return null;
+    count++;
+  }
+  if (count == 0) return null;
+  final mean = total / count;
+  return mean.isFinite ? mean : null;
+}
+
+LatLngBounds? _bufferBounds(LatLngBounds? bounds, double fraction) {
+  if (bounds == null ||
+      !bounds.north.isFinite ||
+      !bounds.south.isFinite ||
+      !bounds.east.isFinite ||
+      !bounds.west.isFinite) {
+    return null;
+  }
+  final latPadding =
+      math.max(0.0, bounds.north - bounds.south).toDouble() * fraction;
+  final lonPadding =
+      math.max(0.0, bounds.east - bounds.west).toDouble() * fraction;
+  return LatLngBounds(
+    LatLng(
+      (bounds.south - latPadding).clamp(-90.0, 90.0).toDouble(),
+      (bounds.west - lonPadding).clamp(-180.0, 180.0).toDouble(),
+    ),
+    LatLng(
+      (bounds.north + latPadding).clamp(-90.0, 90.0).toDouble(),
+      (bounds.east + lonPadding).clamp(-180.0, 180.0).toDouble(),
+    ),
+  );
+}
+
+bool _boundsOverlap(LatLngBounds a, LatLngBounds b) =>
+    a.south <= b.north &&
+    a.north >= b.south &&
+    a.west <= b.east &&
+    a.east >= b.west;
 
 class MapTextLabel {
   const MapTextLabel({required this.point, required this.text});
@@ -97,6 +266,18 @@ class LayerManager extends ChangeNotifier {
   int _seq = 0;
 
   int nextId() => ++_seq;
+
+  int get activeVectorLayerCount => layers
+      .where((layer) => layer.visible && layer.kind == LayerKind.vector)
+      .length;
+
+  int get activeVectorSegmentCount => layers
+      .where((layer) => layer.visible && layer.kind == LayerKind.vector)
+      .fold<int>(0, (total, layer) => total + layer.vectorSegmentCount);
+
+  bool get vectorViewportCullingActive => true;
+
+  bool get lowPowerVectorThrottleActive => activeVectorSegmentCount >= 50000;
 
   void add(MapLayer l, {bool zoom = true}) {
     layers.add(l);
@@ -567,15 +748,26 @@ MapLayer _vectorLayer(
   final all = <LatLng>[
     for (final l in lines) ...l,
     for (final p in polys)
-      if (p.isNotEmpty) ...p.first,
+      for (final ring in p) ...ring,
     ...pts,
   ];
   if (all.isEmpty) throw 'No drawable geometry found in file.';
+  if (all.any(
+    (point) =>
+        !point.latitude.isFinite ||
+        !point.longitude.isFinite ||
+        point.latitude.abs() > 90 ||
+        point.longitude.abs() > 180,
+  )) {
+    throw 'Vector file contains invalid coordinates.';
+  }
+  final extent = _boundsForLatLngs(all);
+  if (extent == null) throw 'Vector file has no valid coordinates.';
   final color = _palette[lm.layers.length % _palette.length];
   final layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.vector);
   layer.lines = [
     for (final l in lines)
-      if (l.length > 1) Polyline(points: l, strokeWidth: 2, color: color),
+      if (l.length > 1) Polyline(points: l, strokeWidth: 1.5, color: color),
   ];
   layer.polygons = [
     for (final p in polys)
@@ -585,7 +777,7 @@ MapLayer _vectorLayer(
           holePointsList: p.length > 1 ? p.sublist(1) : null,
           color: color.withOpacity(0.18),
           borderColor: color,
-          borderStrokeWidth: 2,
+          borderStrokeWidth: 1.5,
         ),
   ];
   layer.dots = [
@@ -598,7 +790,8 @@ MapLayer _vectorLayer(
         borderStrokeWidth: 1,
       ),
   ];
-  layer.extent = LatLngBounds.fromPoints(all);
+  layer.extent = extent;
+  layer.indexVectorBounds();
   return layer;
 }
 
@@ -1433,7 +1626,7 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
   void _zoomBy(double factor) {
     final currentScale =
         _transformationController.value.getMaxScaleOnAxis();
-    final targetScale = (currentScale * factor).clamp(0.2, 500.0).toDouble();
+    final targetScale = (currentScale * factor).clamp(0.2, 1000.0).toDouble();
     if (targetScale == currentScale) return;
     final renderObject = _viewerKey.currentContext?.findRenderObject();
     if (renderObject is! RenderBox || !renderObject.hasSize) return;
@@ -1449,18 +1642,14 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
 
   double get _sourceAspect {
     if (!_isDxf) return widget.layer.imageAspectRatio;
-    if (widget.layer.dxfSourceLines.isEmpty) return 1;
-    final points = widget.layer.dxfSourceLines.expand((line) => line);
-    final xs = points.map((point) => point.dx).toList();
-    final ys = points.map((point) => point.dy).toList();
-    final width = xs.reduce((a, b) => a > b ? a : b) -
-        xs.reduce((a, b) => a < b ? a : b);
-    final height = ys.reduce((a, b) => a > b ? a : b) -
-        ys.reduce((a, b) => a < b ? a : b);
-    if (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
+    final bounds = _finiteOffsetBounds(
+      widget.layer.dxfSourceLines.expand((line) => line),
+    );
+    if (bounds == null || bounds.width <= 0 || bounds.height <= 0) {
       return 1;
     }
-    return width / height;
+    final aspect = bounds.width / bounds.height;
+    return aspect.isFinite && aspect > 0 ? aspect : 1;
   }
 
   Offset _sourceAt(Offset normalized) {
@@ -1470,16 +1659,13 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
         -normalized.dy,
       );
     }
-    final points = widget.layer.dxfSourceLines.expand((line) => line);
-    final xs = points.map((point) => point.dx).toList();
-    final ys = points.map((point) => point.dy).toList();
-    final minX = xs.reduce((a, b) => a < b ? a : b);
-    final maxX = xs.reduce((a, b) => a > b ? a : b);
-    final minY = ys.reduce((a, b) => a < b ? a : b);
-    final maxY = ys.reduce((a, b) => a > b ? a : b);
+    final bounds = _finiteOffsetBounds(
+      widget.layer.dxfSourceLines.expand((line) => line),
+    );
+    if (bounds == null) return const Offset(0.5, 0.5);
     return Offset(
-      minX + normalized.dx * (maxX - minX),
-      maxY - normalized.dy * (maxY - minY),
+      bounds.left + normalized.dx * bounds.width,
+      bounds.bottom - normalized.dy * bounds.height,
     );
   }
 
@@ -1714,18 +1900,24 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
 
   void _apply() {
     if (_pairs.length < 2) return;
+    final sourceX = _finiteMean(_pairs.map((pair) => pair.source.dx));
+    final sourceY = _finiteMean(_pairs.map((pair) => pair.source.dy));
+    final targetLatitude =
+        _finiteMean(_pairs.map((pair) => pair.target.latitude));
+    final targetLongitude =
+        _finiteMean(_pairs.map((pair) => pair.target.longitude));
+    if (sourceX == null ||
+        sourceY == null ||
+        targetLatitude == null ||
+        targetLongitude == null) {
+      setState(() => _error = 'Control points contain invalid coordinates.');
+      return;
+    }
     final sourceOrigin = Offset(
-      _pairs.map((pair) => pair.source.dx).reduce((a, b) => a + b) /
-          _pairs.length,
-      _pairs.map((pair) => pair.source.dy).reduce((a, b) => a + b) /
-          _pairs.length,
+      sourceX,
+      sourceY,
     );
-    final targetOrigin = LatLng(
-      _pairs.map((pair) => pair.target.latitude).reduce((a, b) => a + b) /
-          _pairs.length,
-      _pairs.map((pair) => pair.target.longitude).reduce((a, b) => a + b) /
-          _pairs.length,
-    );
+    final targetOrigin = LatLng(targetLatitude, targetLongitude);
     var denominator = 0.0;
     var coefficientA = 0.0;
     var coefficientB = 0.0;
@@ -1774,7 +1966,7 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
           ..lines = [
             for (final line in fittedLines)
               if (line.length > 1)
-                Polyline(points: line, color: color, strokeWidth: 2),
+                Polyline(points: line, color: color, strokeWidth: 1.5),
           ]
           ..extent = LatLngBounds.fromPoints(allPoints)
           ..textLabels = [
@@ -1818,13 +2010,14 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                 Polyline(
                   points: trace,
                   color: const Color(0xFFFFFF00),
-                  strokeWidth: 2.0,
+                  strokeWidth: 1.5,
                 ),
           ];
         widget.layer.dxfControlPairs
           ..clear()
           ..addAll(_pairs);
       }
+      widget.layer.indexVectorBounds();
       Navigator.pop(context, true);
     } catch (error) {
       setState(() => _error = 'Could not apply georeferencing: $error');
@@ -1896,7 +2089,7 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                           transformationController:
                               _transformationController,
                           minScale: 0.2,
-                          maxScale: 500.0,
+                          maxScale: 1000.0,
                           boundaryMargin: const EdgeInsets.all(100000),
                           child: _GeorefSourcePreview(
                             layer: widget.layer,
@@ -2081,12 +2274,20 @@ class _GeorefSourcePreview extends StatelessWidget {
                         fit: StackFit.expand,
                         children: [
                           CustomPaint(
-                            painter: _DxfPreviewPainter(layer.dxfSourceLines),
+                            painter: _DxfPreviewPainter(
+                              layer.dxfSourceLines,
+                              transformationController:
+                                  transformationController,
+                              viewerKey: viewerKey,
+                            ),
                           ),
                           CustomPaint(
                             painter: _DxfTextPreviewPainter(
                               layer.dxfSourceLines,
                               layer.dxfSourceTexts,
+                              transformationController:
+                                  transformationController,
+                              viewerKey: viewerKey,
                             ),
                           ),
                         ],
@@ -2124,119 +2325,201 @@ class _GeorefSourcePreview extends StatelessWidget {
     if (!layer.isLocalDxf) {
       return Offset(source.dx / aspectRatio, -source.dy);
     }
-    final points = layer.dxfSourceLines.expand((line) => line);
-    final xs = points.map((point) => point.dx).toList();
-    final ys = points.map((point) => point.dy).toList();
-    final minX = xs.reduce((a, b) => a < b ? a : b);
-    final maxX = xs.reduce((a, b) => a > b ? a : b);
-    final minY = ys.reduce((a, b) => a < b ? a : b);
-    final maxY = ys.reduce((a, b) => a > b ? a : b);
-    final width = maxX - minX;
-    final height = maxY - minY;
+    final bounds = _finiteOffsetBounds(
+      layer.dxfSourceLines.expand((line) => line),
+    );
+    if (bounds == null) return const Offset(0.5, 0.5);
     return Offset(
-      width == 0 ? 0.5 : (source.dx - minX) / width,
-      height == 0 ? 0.5 : (maxY - source.dy) / height,
+      bounds.width == 0 ? 0.5 : (source.dx - bounds.left) / bounds.width,
+      bounds.height == 0 ? 0.5 : (bounds.bottom - source.dy) / bounds.height,
     );
   }
 }
 
+Rect? _finiteOffsetBounds(Iterable<Offset> points) {
+  var minX = double.infinity;
+  var maxX = double.negativeInfinity;
+  var minY = double.infinity;
+  var maxY = double.negativeInfinity;
+  for (final point in points) {
+    if (!point.dx.isFinite || !point.dy.isFinite) continue;
+    minX = math.min(minX, point.dx);
+    maxX = math.max(maxX, point.dx);
+    minY = math.min(minY, point.dy);
+    maxY = math.max(maxY, point.dy);
+  }
+  if (!minX.isFinite || !maxX.isFinite || !minY.isFinite || !maxY.isFinite) {
+    return null;
+  }
+  final bounds = Rect.fromLTRB(minX, minY, maxX, maxY);
+  return bounds.width.isFinite && bounds.height.isFinite ? bounds : null;
+}
+
+bool _rectIntersects(Rect first, Rect second) =>
+    first.left <= second.right &&
+    first.right >= second.left &&
+    first.top <= second.bottom &&
+    first.bottom >= second.top;
+
+Rect _previewVisibleRect(
+  TransformationController controller,
+  GlobalKey viewerKey,
+  Size fallbackSize,
+) {
+  final renderObject = viewerKey.currentContext?.findRenderObject();
+  if (renderObject is! RenderBox || !renderObject.hasSize) {
+    return Offset.zero & fallbackSize;
+  }
+  final viewportSize = renderObject.size;
+  final first = controller.toScene(Offset.zero);
+  final second = controller.toScene(
+    Offset(viewportSize.width, viewportSize.height),
+  );
+  return Rect.fromPoints(first, second);
+}
+
 class _DxfTextPreviewPainter extends CustomPainter {
-  const _DxfTextPreviewPainter(this.lines, this.texts);
+  _DxfTextPreviewPainter(
+    this.lines,
+    this.texts, {
+    required this.transformationController,
+    required this.viewerKey,
+  })  : _sourceBounds = _finiteOffsetBounds(lines.expand((line) => line)),
+        super(repaint: transformationController);
 
   final List<List<Offset>> lines;
   final List<DxfText> texts;
+  final TransformationController transformationController;
+  final GlobalKey viewerKey;
+  final Rect? _sourceBounds;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (lines.isEmpty || texts.isEmpty) return;
-    var minX = double.infinity;
-    var maxX = double.negativeInfinity;
-    var minY = double.infinity;
-    var maxY = double.negativeInfinity;
-    for (final line in lines) {
-      for (final point in line) {
-        minX = math.min(minX, point.dx);
-        maxX = math.max(maxX, point.dx);
-        minY = math.min(minY, point.dy);
-        maxY = math.max(maxY, point.dy);
-      }
-    }
-    final rangeX = math.max(maxX - minX, 1e-9).toDouble();
-    final rangeY = math.max(maxY - minY, 1e-9).toDouble();
+    final bounds = _sourceBounds;
+    if (bounds == null) return;
+    final rangeX = math.max(bounds.width, 1e-9).toDouble();
+    final rangeY = math.max(bounds.height, 1e-9).toDouble();
+    if (!rangeX.isFinite || !rangeY.isFinite) return;
+    final visible = _previewVisibleRect(
+      transformationController,
+      viewerKey,
+      size,
+    );
+    final scale = transformationController.value.getMaxScaleOnAxis();
+    if (!scale.isFinite || scale < 3.5) return;
+    var count = 0;
     for (final text in texts) {
+      if (!text.position.dx.isFinite || !text.position.dy.isFinite) continue;
       final position = Offset(
-        (text.position.dx - minX) / rangeX * size.width,
-        (maxY - text.position.dy) / rangeY * size.height,
+        (text.position.dx - bounds.left) / rangeX * size.width,
+        (bounds.bottom - text.position.dy) / rangeY * size.height,
       );
+      if (!visible.contains(position)) continue;
+      final fontSize = (8 / scale).clamp(0.001, 8.0).toDouble();
       final painter = TextPainter(
         text: TextSpan(
           text: text.text,
-          style: const TextStyle(
+          style: TextStyle(
             color: Colors.yellowAccent,
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w400,
             shadows: [
-              Shadow(color: Colors.black, blurRadius: 2),
+              Shadow(color: Colors.black, blurRadius: 2 / scale),
             ],
           ),
         ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
         ellipsis: '\u2026',
-      )..layout(maxWidth: 120);
+      )..layout(maxWidth: (120 / scale).clamp(0.1, 120.0).toDouble());
       painter.paint(canvas, position);
+      if (++count >= 60) break;
     }
   }
 
   @override
   bool shouldRepaint(covariant _DxfTextPreviewPainter oldDelegate) =>
       !identical(oldDelegate.lines, lines) ||
-      !identical(oldDelegate.texts, texts);
+      !identical(oldDelegate.texts, texts) ||
+      oldDelegate.transformationController != transformationController;
 }
 
 class _DxfPreviewPainter extends CustomPainter {
-  const _DxfPreviewPainter(this.lines);
+  _DxfPreviewPainter(
+    this.lines, {
+    required this.transformationController,
+    required this.viewerKey,
+  })  : _sourceBounds = _finiteOffsetBounds(lines.expand((line) => line)),
+        _lineBounds = [
+          for (final line in lines) _finiteOffsetBounds(line),
+        ],
+        super(repaint: transformationController);
+
   final List<List<Offset>> lines;
+  final TransformationController transformationController;
+  final GlobalKey viewerKey;
+  final Rect? _sourceBounds;
+  final List<Rect?> _lineBounds;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final points = lines.expand((line) => line).toList();
-    if (points.isEmpty) return;
-    final minX =
-        points.map((point) => point.dx).reduce((a, b) => a < b ? a : b);
-    final maxX =
-        points.map((point) => point.dx).reduce((a, b) => a > b ? a : b);
-    final minY =
-        points.map((point) => point.dy).reduce((a, b) => a < b ? a : b);
-    final maxY =
-        points.map((point) => point.dy).reduce((a, b) => a > b ? a : b);
-    final rangeX = math.max(maxX - minX, 1e-9).toDouble();
-    final rangeY = math.max(maxY - minY, 1e-9).toDouble();
-    final paint = Paint()
-      ..color = Colors.cyanAccent
-      ..strokeWidth = 1.3
-      ..style = PaintingStyle.stroke;
-    for (final line in lines) {
-      if (line.length < 2) continue;
-      final path = Path();
+    final bounds = _sourceBounds;
+    if (bounds == null) return;
+    final rangeX = math.max(bounds.width, 1e-9).toDouble();
+    final rangeY = math.max(bounds.height, 1e-9).toDouble();
+    if (!rangeX.isFinite || !rangeY.isFinite) return;
+    final scale = transformationController.value.getMaxScaleOnAxis();
+    if (!scale.isFinite || scale <= 0) return;
+    final visible = _previewVisibleRect(
+      transformationController,
+      viewerKey,
+      size,
+    );
+    final path = Path();
+    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      final line = lines[lineIndex];
+      final sourceBounds = _lineBounds[lineIndex];
+      if (line.length < 2 || sourceBounds == null) continue;
+      final lineBounds = Rect.fromLTRB(
+        (sourceBounds.left - bounds.left) / rangeX * size.width,
+        (bounds.bottom - sourceBounds.bottom) / rangeY * size.height,
+        (sourceBounds.right - bounds.left) / rangeX * size.width,
+        (bounds.bottom - sourceBounds.top) / rangeY * size.height,
+      );
+      if (!_rectIntersects(lineBounds, visible)) {
+        continue;
+      }
+      var hasSegment = false;
       for (var index = 0; index < line.length; index++) {
+        final source = line[index];
+        if (!source.dx.isFinite || !source.dy.isFinite) {
+          hasSegment = false;
+          continue;
+        }
         final point = Offset(
-          (line[index].dx - minX) / rangeX * size.width,
-          (maxY - line[index].dy) / rangeY * size.height,
+          (source.dx - bounds.left) / rangeX * size.width,
+          (bounds.bottom - source.dy) / rangeY * size.height,
         );
-        if (index == 0) {
+        if (!hasSegment) {
           path.moveTo(point.dx, point.dy);
+          hasSegment = true;
         } else {
           path.lineTo(point.dx, point.dy);
         }
       }
-      canvas.drawPath(path, paint);
     }
+    final paint = Paint()
+      ..color = Colors.cyanAccent
+      ..strokeWidth = (1.1 / scale).clamp(0.001, 1.5).toDouble()
+      ..style = PaintingStyle.stroke;
+    canvas.drawPath(path, paint);
   }
 
   @override
   bool shouldRepaint(covariant _DxfPreviewPainter oldDelegate) =>
-      !identical(oldDelegate.lines, lines);
+      !identical(oldDelegate.lines, lines) ||
+      oldDelegate.transformationController != transformationController;
 }
 
 class _GeorefPointPainter extends CustomPainter {
@@ -2377,6 +2660,7 @@ class MapPage extends StatefulWidget {
     required this.fix,
     required this.statusColor,
     required this.projectLocked,
+    required this.lowPowerMode,
     required this.savedPoints,
     required this.savedNames,
     required this.trackPoints,
@@ -2399,6 +2683,7 @@ class MapPage extends StatefulWidget {
   final GnssFix fix;
   final Color statusColor;
   final bool projectLocked;
+  final bool lowPowerMode;
   final List<LatLng> savedPoints;
   final List<String> savedNames;
   final List<LatLng> trackPoints;
@@ -2422,7 +2707,7 @@ class MapPage extends StatefulWidget {
 }
 
 class MapPageState extends State<MapPage> {
-  static const double _maxMapZoom = 25.5;
+  static const double _maxMapZoom = 28.0;
   static const double _minMapZoom = 2.0;
 
   final MapController _map = MapController();
@@ -2805,17 +3090,23 @@ class MapPageState extends State<MapPage> {
       _showMsg('Add at least 2 control-point pairs first.');
       return;
     }
-    final targetOrigin = LatLng(
-      pairs.map((pair) => pair.target.latitude).reduce((a, b) => a + b) /
-          pairs.length,
-      pairs.map((pair) => pair.target.longitude).reduce((a, b) => a + b) /
-          pairs.length,
-    );
+    final targetLatitude =
+        _finiteMean(pairs.map((pair) => pair.target.latitude));
+    final targetLongitude =
+        _finiteMean(pairs.map((pair) => pair.target.longitude));
+    final sourceX = _finiteMean(pairs.map((pair) => pair.source.dx));
+    final sourceY = _finiteMean(pairs.map((pair) => pair.source.dy));
+    if (targetLatitude == null ||
+        targetLongitude == null ||
+        sourceX == null ||
+        sourceY == null) {
+      _showMsg('Control points contain invalid coordinates.');
+      return;
+    }
+    final targetOrigin = LatLng(targetLatitude, targetLongitude);
     final sourceOrigin = Offset(
-      pairs.map((pair) => pair.source.dx).reduce((a, b) => a + b) /
-          pairs.length,
-      pairs.map((pair) => pair.source.dy).reduce((a, b) => a + b) /
-          pairs.length,
+      sourceX,
+      sourceY,
     );
     var denominator = 0.0;
     var coefficientA = 0.0;
@@ -2827,7 +3118,7 @@ class MapPageState extends State<MapPage> {
       coefficientA += source.dx * target.dx + source.dy * target.dy;
       coefficientB += source.dx * target.dy - source.dy * target.dx;
     }
-    if (denominator <= 1e-12) {
+    if (!denominator.isFinite || denominator <= 1e-12) {
       _showMsg('Control source points must not all be at the same vertex.');
       return;
     }
@@ -2874,7 +3165,7 @@ class MapPageState extends State<MapPage> {
       layer.lines = [
         for (final line in fittedLines)
           if (line.length > 1)
-            Polyline(points: line, color: color, strokeWidth: 2),
+            Polyline(points: line, color: color, strokeWidth: 1.5),
       ];
       layer
         ..extent = LatLngBounds.fromPoints(allPoints)
@@ -2889,6 +3180,7 @@ class MapPageState extends State<MapPage> {
             ),
         ]
         ..dxfGeoreferenced = true;
+      layer.indexVectorBounds();
       _safeSetState(() {
         _activeDxfGeoref = null;
         _pendingDxfSource = null;
@@ -5177,7 +5469,7 @@ class MapPageState extends State<MapPage> {
             ),
           ),
         );
-        if (++count >= 500) return;
+        if (++count >= 80) return;
       }
     }
   }
@@ -5186,6 +5478,12 @@ class MapPageState extends State<MapPage> {
     final rover = _roverLatLng;
     final stakeTarget = _stakeTarget;
     final visibleBounds = _ready ? _map.camera.visibleBounds : null;
+    final cullingBounds = _bufferBounds(visibleBounds, 0.15);
+    final throttleVectors =
+        widget.lowPowerMode || widget.layers.lowPowerVectorThrottleActive;
+    final vectorTolerance = throttleVectors
+        ? (_currentZoom < 16 ? 1.0 : 0.6)
+        : (_currentZoom < 16 ? 0.8 : 0.3);
 
     final rubberLines = <Polyline>[];
     final rubberLabels = <Marker>[];
@@ -5211,6 +5509,32 @@ class MapPageState extends State<MapPage> {
             _tool == 'area' ? Colors.greenAccent : Colors.cyanAccent,
           )
         : const <Marker>[];
+
+    final vectorLayers = <Widget>[];
+    for (final layer in widget.layers.layers) {
+      if (!layer.visible || layer.kind != LayerKind.vector) continue;
+      final visiblePolygons = layer.visiblePolygons(cullingBounds);
+      final visibleLines = layer.visibleLines(cullingBounds);
+      if (visiblePolygons.isNotEmpty) {
+        vectorLayers.add(
+          PolygonLayer(
+            polygons: visiblePolygons,
+            simplificationTolerance: vectorTolerance,
+          ),
+        );
+      }
+      if (visibleLines.isNotEmpty) {
+        vectorLayers.add(
+          PolylineLayer(
+            polylines: visibleLines,
+            simplificationTolerance: vectorTolerance,
+          ),
+        );
+      }
+      if (layer.dots.isNotEmpty) {
+        vectorLayers.add(CircleLayer(circles: layer.dots));
+      }
+    }
 
     return [
       if (widget.layers.baseMapMode == 0)
@@ -5322,22 +5646,9 @@ class MapPageState extends State<MapPage> {
         ),
 
       // Imported Vectors (DXF / KML / GeoJSON)
-      for (final l in widget.layers.layers)
-        if (l.visible && l.kind == LayerKind.vector) ...[
-          if (l.polygons.isNotEmpty)
-            PolygonLayer(
-              polygons: l.polygons,
-              simplificationTolerance: _currentZoom < 16 ? 0.8 : 0.3,
-            ),
-          if (l.lines.isNotEmpty)
-            PolylineLayer(
-              polylines: l.lines,
-              simplificationTolerance: _currentZoom < 16 ? 0.8 : 0.3,
-            ),
-          if (l.dots.isNotEmpty) CircleLayer(circles: l.dots),
-        ],
+      ...vectorLayers,
 
-      if (visibleBounds != null && _currentZoom >= 18)
+      if (visibleBounds != null && _currentZoom >= 18.5)
         MarkerLayer(
           markers: _visibleDxfTextMarkers(visibleBounds).toList(),
         ),
