@@ -861,7 +861,7 @@ class _ImportSheet extends StatelessWidget {
       return;
     }
 
-    if (!host.mounted) return;
+    if (!host.mounted || layer == null) return;
     final imported = layer;
 
     // Smart Auto-Georeference Detection:
@@ -3398,7 +3398,7 @@ class MapPageState extends State<MapPage> {
       all.add(l.extent!.northEast);
     }
     all.addAll(widget.savedPoints);
-    if (widget.roverLatLngOrNull(_roverLatLng) != null) {
+    if (_roverLatLng != null) {
       all.add(_roverLatLng!);
     }
     if (all.isEmpty) {
