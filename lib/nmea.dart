@@ -120,7 +120,7 @@ class NmeaParser {
               ? 'GL'
               : type.startsWith('GA')
                   ? 'GA'
-                  : type.startsWith('GB')
+                  : (type.startsWith('GB') || type.startsWith('BD'))
                       ? 'GB'
                       : type.startsWith('GN')
                           ? 'GN'

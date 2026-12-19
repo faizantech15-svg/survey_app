@@ -23,21 +23,19 @@ import 'units.dart';
 import 'utm.dart';
 
 Future<VectorSegmentIndex> _mergeDxfSegmentIndexes(
-  VectorSegmentIndex first,
-  VectorSegmentIndex second,
+  List<Float64List> vertexChunks,
 ) async {
-  final firstVertices = first.vertices;
-  final secondVertices = second.vertices;
   final transfer = await Isolate.run(() {
-    final combined = Float64List(
-      firstVertices.length + secondVertices.length,
-    )
-      ..setRange(0, firstVertices.length, firstVertices)
-      ..setRange(
-        firstVertices.length,
-        firstVertices.length + secondVertices.length,
-        secondVertices,
-      );
+    var totalLength = 0;
+    for (final chunk in vertexChunks) {
+      totalLength += chunk.length;
+    }
+    final combined = Float64List(totalLength);
+    var offset = 0;
+    for (final chunk in vertexChunks) {
+      combined.setRange(offset, offset + chunk.length, chunk);
+      offset += chunk.length;
+    }
     return VectorSegmentIndex.fromSegments(combined).toTransfer();
   });
   return VectorSegmentIndex.fromTransfer(transfer);
@@ -925,7 +923,7 @@ MapLayer _vectorLayer(
           holePointsList: p.length > 1 ? p.sublist(1) : null,
           color: color.withOpacity(0.18),
           borderColor: color,
-          borderStrokeWidth: 1.5,
+          borderStrokeWidth: 1.2,
         ),
   ];
   layer.dots = [
@@ -1035,10 +1033,12 @@ class _ImportSheet extends StatelessWidget {
   static const Color _pdfInkColor = Color(0xFFFFFF00);
 
   static const _types = <String, List<String>>{
-    'dxf': ['dxf'],
     'raster': ['pdf', 'jpg', 'jpeg', 'png'],
+    'dxf': ['dxf'],
+    'dwg': ['dwg'],
+    'kml': ['kml', 'kmz'],
+    'geojson': ['geojson', 'json'],
     'mbtiles': ['mbtiles'],
-    'vector': ['kml', 'geojson', 'json'],
   };
 
   Future<T> _busy<T>(
@@ -1628,14 +1628,20 @@ class _ImportSheet extends StatelessWidget {
 
   Future<void> _import(BuildContext ctx, String type) async {
     final messenger = ScaffoldMessenger.of(host);
+    if (type == 'dwg') {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Convert to DXF first')),
+      );
+      return;
+    }
     final exts = _types[type]!;
+    final useAnyPicker =
+        type == 'dxf' || type == 'raster' || type == 'kml' || type == 'geojson';
     FilePickerResult? res;
     try {
       res = await FilePicker.platform.pickFiles(
-        type: type == 'dxf' || type == 'raster'
-            ? FileType.any
-            : FileType.custom,
-        allowedExtensions: type == 'dxf' || type == 'raster' ? null : exts,
+        type: useAnyPicker ? FileType.any : FileType.custom,
+        allowedExtensions: useAnyPicker ? null : exts,
         withData: false,
       );
     } catch (e) {
@@ -1667,6 +1673,14 @@ class _ImportSheet extends StatelessWidget {
       );
       return;
     }
+    if (ext == 'kmz') {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('KMZ import requires unzipping. Save as KML first.'),
+        ),
+      );
+      return;
+    }
 
     MapLayer? layer;
     var addedEarlyLayer = false;
@@ -1679,10 +1693,7 @@ class _ImportSheet extends StatelessWidget {
                 'AutoCAD Binary DXF\r\n') {
           throw 'Binary DXF is not supported. Save as ASCII DXF.';
         }
-        String? decodedText;
-        String fullText() =>
-            decodedText ??= utf8.decode(bytes, allowMalformed: true);
-        final chunks = splitDxfEntityChunksBytes(bytes);
+        final chunks = splitDxfEntityChunksRawBytes(bytes);
         DxfData? parsedDxf;
         var geometryStreamed = false;
         if (chunks.length > 1) {
@@ -1692,13 +1703,14 @@ class _ImportSheet extends StatelessWidget {
             0,
             (total, chunk) => total + chunk.entities,
           );
+          final segmentVertexChunks = <Float64List>[];
           VectorSegmentIndex? accumulatedSegments;
           try {
             await _busy(
               ctx,
               () async {
                 for (var index = 0; index < chunks.length; index++) {
-                  final part = await parseDxfIsolate(chunks[index].text);
+                  final part = await parseDxfBytesIsolate(chunks[index].bytes);
                   parsedDxf = part;
                   if (index == 0) {
                     final geographicRange = part.minX >= -180 &&
@@ -1724,7 +1736,7 @@ class _ImportSheet extends StatelessWidget {
                         part.minY >= 0 &&
                         part.maxY <= 10000000;
                     if (!geographic && !utmLike) {
-                      parsedDxf = await parseDxfIsolate(fullText());
+                      parsedDxf = await parseDxfBytesIsolate(bytes);
                       break;
                     }
                   }
@@ -1732,13 +1744,16 @@ class _ImportSheet extends StatelessWidget {
                   if (partSegments == null) {
                     throw StateError('DXF isolate returned no converted index.');
                   }
-                  final currentSegments = accumulatedSegments == null
-                      ? partSegments
-                      : await _mergeDxfSegmentIndexes(
-                          accumulatedSegments!,
-                          partSegments,
-                        );
-                  accumulatedSegments = currentSegments;
+                  segmentVertexChunks.add(partSegments.vertices);
+                  final isFirst = index == 0;
+                  final isLast = index == chunks.length - 1;
+                  final shouldRebuild = isFirst || isLast || (index % 3 == 0);
+                  if (shouldRebuild) {
+                    accumulatedSegments = isFirst
+                        ? partSegments
+                        : await _mergeDxfSegmentIndexes(segmentVertexChunks);
+                  }
+                  final currentSegments = accumulatedSegments ?? partSegments;
                   if (layer == null) {
                     layer = _createGeographicDxfLayer(part, name, lm);
                     layer!.installPrebuiltIndexes(
@@ -1754,7 +1769,7 @@ class _ImportSheet extends StatelessWidget {
                       part,
                       currentSegments,
                     );
-                    lm.notifyListeners();
+                    if (shouldRebuild) lm.notifyListeners();
                     onLoaded?.call();
                   }
                   loadedEntities += chunks[index].entities;
@@ -1769,11 +1784,11 @@ class _ImportSheet extends StatelessWidget {
           }
           geometryStreamed = addedEarlyLayer;
         } else {
-          parsedDxf = await _busy(ctx, () => parseDxfIsolate(fullText()));
+          parsedDxf = await _busy(ctx, () => parseDxfBytesIsolate(bytes));
         }
         if (!ctx.mounted) return;
         final DxfData dxf =
-            parsedDxf ?? await _busy(ctx, () => parseDxfIsolate(fullText()));
+            parsedDxf ?? await _busy(ctx, () => parseDxfBytesIsolate(bytes));
         if (geometryStreamed) {
           // The layer was published on its first batch and updated in place.
         } else {
@@ -1875,7 +1890,7 @@ class _ImportSheet extends StatelessWidget {
             ];
         }
         }
-      } else if (type == 'vector') {
+      } else if (type == 'kml' || type == 'geojson') {
         final parsed = await _busy(
           ctx,
           () async => compute(
@@ -1897,6 +1912,46 @@ class _ImportSheet extends StatelessWidget {
           indexedSegments: geo.segmentIndex,
           indexedPolygons: geo.polygonIndex,
         );
+        final expectedCenter =
+            initialImageBounds?.center ?? const LatLng(25.99, 86.46);
+        final layerCenter = layer.extent?.center;
+        final isUnreferenced = layerCenter == null ||
+            SurveyUnits.haversineMeters(
+                  expectedCenter.latitude,
+                  expectedCenter.longitude,
+                  layerCenter.latitude,
+                  layerCenter.longitude,
+                ) >=
+                100000;
+        if (isUnreferenced) {
+          final origin = layerCenter ?? const LatLng(0, 0);
+          final sourceLines = <List<Offset>>[
+            for (final line in geo.lines)
+              if (line.length > 1)
+                [for (final p in line) _latLngToLocalMeters(p, origin)],
+            for (final poly in geo.polys)
+              for (final ring in poly)
+                if (ring.length > 2)
+                  [
+                    for (final p in _closedRing(ring))
+                      _latLngToLocalMeters(p, origin),
+                  ],
+          ];
+          final vertices = <Offset>{
+            for (final line in sourceLines) ...line,
+          };
+          layer
+            ..isLocalDxf = true
+            ..dxfGeoreferenced = false
+            ..dxfSourceLines = sourceLines
+            ..dxfSourceVertices = vertices.toList(growable: false)
+            ..dxfSegmentIndex = VectorSegmentIndex.fromPaths(sourceLines)
+            ..dxfSourceTexts = const []
+            ..dxfTextIndex = SpatialBoundsIndex.fromBounds(Float64List(0))
+            ..polygons = const []
+            ..dots = const []
+            ..indexVectorBounds();
+        }
       } else if (type == 'mbtiles') {
         layer = await _busy(ctx, () async {
           final src = await MbtilesSource.open(path);
@@ -1943,9 +1998,10 @@ class _ImportSheet extends StatelessWidget {
     if (!ctx.mounted) return;
     final importedLayer = layer;
     if (importedLayer == null) return;
-    final needsGeoreference = importedLayer.isLocalDxf ||
-        (importedLayer.kind == LayerKind.image &&
-            importedLayer.imageBounds == null);
+    final needsGeoreference =
+        (importedLayer.isLocalDxf && !importedLayer.dxfGeoreferenced) ||
+            (importedLayer.kind == LayerKind.image &&
+                importedLayer.imageBounds == null);
     if (needsGeoreference) {
       Navigator.of(ctx).pop();
       final georeferenced =
@@ -1988,6 +2044,14 @@ class _ImportSheet extends StatelessWidget {
             const Divider(),
             _tile(
               context,
+              icon: Icons.picture_as_pdf,
+              color: Colors.redAccent,
+              title: 'PDF/Image Plan (.pdf, .png, .jpg)',
+              subtitle: '2-Point Georeference (Top-Left & Bottom-Right)',
+              type: 'raster',
+            ),
+            _tile(
+              context,
               icon: Icons.architecture,
               color: Colors.amberAccent,
               title: 'AutoCAD DXF (.dxf)',
@@ -1996,11 +2060,27 @@ class _ImportSheet extends StatelessWidget {
             ),
             _tile(
               context,
-              icon: Icons.picture_as_pdf,
-              color: Colors.redAccent,
-              title: 'PDF / Image Plan (.pdf, .png, .jpg)',
-              subtitle: '2-Point Georeference (Top-Left & Bottom-Right)',
-              type: 'raster',
+              icon: Icons.design_services,
+              color: Colors.orangeAccent,
+              title: 'AutoCAD DWG (.dwg)',
+              subtitle: 'Convert to DXF first',
+              type: 'dwg',
+            ),
+            _tile(
+              context,
+              icon: Icons.polyline,
+              color: Colors.cyanAccent,
+              title: 'KML/KMZ (.kml, .kmz)',
+              subtitle: 'WGS84 points, lines & polygons (.kml supported)',
+              type: 'kml',
+            ),
+            _tile(
+              context,
+              icon: Icons.data_object,
+              color: Colors.lightBlueAccent,
+              title: 'GeoJSON (.geojson, .json)',
+              subtitle: 'WGS84 points, lines & polygons',
+              type: 'geojson',
             ),
             _tile(
               context,
@@ -2009,14 +2089,6 @@ class _ImportSheet extends StatelessWidget {
               title: 'Offline MBTiles (.mbtiles)',
               subtitle: 'Raster offline map tiles',
               type: 'mbtiles',
-            ),
-            _tile(
-              context,
-              icon: Icons.polyline,
-              color: Colors.cyanAccent,
-              title: 'KML / GeoJSON (.kml, .geojson, .json)',
-              subtitle: 'WGS84 points, lines & polygons',
-              type: 'vector',
             ),
           ],
         ),
@@ -2045,6 +2117,76 @@ class _ImportSheet extends StatelessWidget {
   }
 }
 
+class _SimilarityFit {
+  const _SimilarityFit({
+    required this.sourceOrigin,
+    required this.targetOrigin,
+    required this.a,
+    required this.b,
+    required this.scale,
+  });
+
+  final Offset sourceOrigin;
+  final LatLng targetOrigin;
+  final double a;
+  final double b;
+  final double scale;
+
+  LatLng transform(Offset source, {double extraRotationRad = 0.0}) {
+    final centered = source - sourceOrigin;
+    var dx = a * centered.dx - b * centered.dy;
+    var dy = b * centered.dx + a * centered.dy;
+    if (extraRotationRad != 0.0) {
+      final c = math.cos(extraRotationRad);
+      final s = math.sin(extraRotationRad);
+      final rx = dx * c - dy * s;
+      final ry = dx * s + dy * c;
+      dx = rx;
+      dy = ry;
+    }
+    return _localMetersToLatLng(Offset(dx, dy), targetOrigin);
+  }
+}
+
+_SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
+  if (pairs.length < 2) return null;
+  final sourceX = _finiteMean(pairs.map((pair) => pair.source.dx));
+  final sourceY = _finiteMean(pairs.map((pair) => pair.source.dy));
+  final targetLatitude = _finiteMean(pairs.map((pair) => pair.target.latitude));
+  final targetLongitude =
+      _finiteMean(pairs.map((pair) => pair.target.longitude));
+  if (sourceX == null ||
+      sourceY == null ||
+      targetLatitude == null ||
+      targetLongitude == null) {
+    return null;
+  }
+  final sourceOrigin = Offset(sourceX, sourceY);
+  final targetOrigin = LatLng(targetLatitude, targetLongitude);
+  var denominator = 0.0;
+  var coefficientA = 0.0;
+  var coefficientB = 0.0;
+  for (final pair in pairs) {
+    final source = pair.source - sourceOrigin;
+    final target = _latLngToLocalMeters(pair.target, targetOrigin);
+    denominator += source.dx * source.dx + source.dy * source.dy;
+    coefficientA += source.dx * target.dx + source.dy * target.dy;
+    coefficientB += source.dx * target.dy - source.dy * target.dx;
+  }
+  if (!denominator.isFinite || denominator <= 1e-12) return null;
+  final a = coefficientA / denominator;
+  final b = coefficientB / denominator;
+  final scale = math.sqrt(a * a + b * b);
+  if (!scale.isFinite || scale <= 1e-12) return null;
+  return _SimilarityFit(
+    sourceOrigin: sourceOrigin,
+    targetOrigin: targetOrigin,
+    a: a,
+    b: b,
+    scale: scale,
+  );
+}
+
 class _GeoreferenceDialog extends StatefulWidget {
   const _GeoreferenceDialog({
     required this.layer,
@@ -2052,6 +2194,7 @@ class _GeoreferenceDialog extends StatefulWidget {
     required this.savedNames,
     required this.initialCenter,
     required this.rover,
+    this.initialPickMode,
   });
 
   final MapLayer layer;
@@ -2059,6 +2202,7 @@ class _GeoreferenceDialog extends StatefulWidget {
   final List<String> savedNames;
   final LatLng initialCenter;
   final LatLng? rover;
+  final String? initialPickMode;
 
   @override
   State<_GeoreferenceDialog> createState() => _GeoreferenceDialogState();
@@ -2162,14 +2306,18 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
       _snapNormalized = null;
       return _sourceAt(normalized);
     }
+    var bestPriority = 99;
     var nearestDistance = 24.0;
     Offset? nearest;
-    void consider(Offset point) {
+    void consider(Offset point, int priority) {
       final candidate = _sourceNormalized(point);
       final dx = (candidate.dx - normalized.dx) * width * scale;
       final dy = (candidate.dy - normalized.dy) * height * scale;
       final distance = math.sqrt(dx * dx + dy * dy);
-      if (distance <= nearestDistance) {
+      if (distance > 24.0) return;
+      if (priority < bestPriority ||
+          (priority == bestPriority && distance < nearestDistance)) {
+        bestPriority = priority;
         nearestDistance = distance;
         nearest = candidate;
       }
@@ -2181,35 +2329,64 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
       if (bounds != null && segmentIndex != null) {
         // Query the source-space index so large plans are not scanned per tap.
         final source = _sourceAt(normalized);
-        final sourceRadiusX = nearestDistance * bounds.width / (width * scale);
-        final sourceRadiusY = nearestDistance * bounds.height / (height * scale);
+        final sourceRadiusX = 24.0 * bounds.width / (width * scale);
+        final sourceRadiusY = 24.0 * bounds.height / (height * scale);
         final segmentIds = segmentIndex.spatialIndex.query(
           source.dx - sourceRadiusX,
           source.dy - sourceRadiusY,
           source.dx + sourceRadiusX,
           source.dy + sourceRadiusY,
         );
+        final endpointCounts = <String, int>{};
+        String keyOf(Offset p) =>
+            '${p.dx.toStringAsFixed(4)},${p.dy.toStringAsFixed(4)}';
         for (final segmentId in segmentIds) {
           final offset = segmentId * 4;
           if (offset + 3 >= segmentIndex.vertices.length) continue;
-          consider(Offset(
+          final p1 = Offset(
             segmentIndex.vertices[offset],
             segmentIndex.vertices[offset + 1],
-          ));
-          consider(Offset(
+          );
+          final p2 = Offset(
             segmentIndex.vertices[offset + 2],
             segmentIndex.vertices[offset + 3],
-          ));
+          );
+          endpointCounts.update(keyOf(p1), (v) => v + 1, ifAbsent: () => 1);
+          endpointCounts.update(keyOf(p2), (v) => v + 1, ifAbsent: () => 1);
+        }
+        for (final segmentId in segmentIds) {
+          final offset = segmentId * 4;
+          if (offset + 3 >= segmentIndex.vertices.length) continue;
+          final p1 = Offset(
+            segmentIndex.vertices[offset],
+            segmentIndex.vertices[offset + 1],
+          );
+          final p2 = Offset(
+            segmentIndex.vertices[offset + 2],
+            segmentIndex.vertices[offset + 3],
+          );
+          consider(p1, (endpointCounts[keyOf(p1)] ?? 1) >= 2 ? 0 : 1);
+          consider(p2, (endpointCounts[keyOf(p2)] ?? 1) >= 2 ? 0 : 1);
+          consider(Offset((p1.dx + p2.dx) / 2, (p1.dy + p2.dy) / 2), 2);
         }
       } else {
         for (final point in widget.layer.dxfSourceVertices) {
-          consider(point);
+          consider(point, 0);
         }
       }
     } else {
       for (final trace in widget.layer.imageSourceTraces) {
-        for (final point in trace) {
-          consider(Offset(point.dx * _sourceAspect, -point.dy));
+        for (var i = 0; i < trace.length; i++) {
+          final p = Offset(trace[i].dx * _sourceAspect, -trace[i].dy);
+          final isEndpoint = i == 0 || i == trace.length - 1;
+          consider(p, isEndpoint ? 1 : 0);
+          if (i + 1 < trace.length) {
+            final next = Offset(
+              trace[i + 1].dx * _sourceAspect,
+              -trace[i + 1].dy,
+            );
+            consider(Offset((p.dx + next.dx) / 2, (p.dy + next.dy) / 2), 2);
+          }
         }
       }
     }
@@ -2222,7 +2399,9 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
       setState(() => _error = 'A maximum of 10 control-point pairs is allowed.');
       return;
     }
-    final method = await showDialog<String>(
+    final method = (_pairs.isEmpty && widget.initialPickMode != null)
+        ? widget.initialPickMode
+        : await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Choose target coordinate'),
@@ -2274,10 +2453,15 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
             initialCenter: widget.initialCenter,
             rover: widget.rover,
             savedPoints: widget.savedPoints,
+            savedNames: widget.savedNames,
             snapCorners: _snapCorners,
-            sourceSegmentIndex: widget.layer.extent != null
-                ? widget.layer.vectorSegmentIndex
-                : null,
+            sourceSegmentIndex:
+                !widget.layer.isLocalDxf && widget.layer.extent != null
+                    ? widget.layer.vectorSegmentIndex
+                    : null,
+            overlayLayer: widget.layer,
+            controlPairs: List<DxfControlPair>.of(_pairs),
+            sourceAspect: _sourceAspect,
           ),
         ),
       );
@@ -2457,56 +2641,16 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
 
   void _apply() {
     if (_pairs.length < 2) return;
-    final sourceX = _finiteMean(_pairs.map((pair) => pair.source.dx));
-    final sourceY = _finiteMean(_pairs.map((pair) => pair.source.dy));
-    final targetLatitude =
-        _finiteMean(_pairs.map((pair) => pair.target.latitude));
-    final targetLongitude =
-        _finiteMean(_pairs.map((pair) => pair.target.longitude));
-    if (sourceX == null ||
-        sourceY == null ||
-        targetLatitude == null ||
-        targetLongitude == null) {
-      setState(() => _error = 'Control points contain invalid coordinates.');
-      return;
-    }
-    final sourceOrigin = Offset(
-      sourceX,
-      sourceY,
-    );
-    final targetOrigin = LatLng(targetLatitude, targetLongitude);
-    var denominator = 0.0;
-    var coefficientA = 0.0;
-    var coefficientB = 0.0;
-    for (final pair in _pairs) {
-      final source = pair.source - sourceOrigin;
-      final target = _latLngToLocalMeters(pair.target, targetOrigin);
-      denominator += source.dx * source.dx + source.dy * source.dy;
-      coefficientA += source.dx * target.dx + source.dy * target.dy;
-      coefficientB += source.dx * target.dy - source.dy * target.dx;
-    }
-    if (!denominator.isFinite || denominator <= 1e-12) {
-      setState(() => _error = 'Control points must use distinct source locations.');
-      return;
-    }
-    final a = coefficientA / denominator;
-    final b = coefficientB / denominator;
-    final scale = math.sqrt(a * a + b * b);
-    if (!scale.isFinite || scale <= 1e-12) {
-      setState(() => _error = 'Control points do not define a valid transform.');
+    final fit = _fitSimilarityTransform(_pairs);
+    if (fit == null) {
+      setState(
+        () => _error =
+            'Control points must use valid, distinct source locations.',
+      );
       return;
     }
 
-    LatLng transform(Offset source) {
-      final centered = source - sourceOrigin;
-      return _localMetersToLatLng(
-        Offset(
-          a * centered.dx - b * centered.dy,
-          b * centered.dx + a * centered.dy,
-        ),
-        targetOrigin,
-      );
-    }
+    LatLng transform(Offset source) => fit.transform(source);
 
     try {
       if (_isDxf) {
@@ -3433,15 +3577,23 @@ class _SatellitePointPicker extends StatefulWidget {
     required this.initialCenter,
     required this.rover,
     required this.savedPoints,
+    this.savedNames = const [],
     required this.snapCorners,
     required this.sourceSegmentIndex,
+    this.overlayLayer,
+    this.controlPairs = const [],
+    this.sourceAspect = 1.0,
   });
 
   final LatLng initialCenter;
   final LatLng? rover;
   final List<LatLng> savedPoints;
+  final List<String> savedNames;
   final bool snapCorners;
   final VectorSegmentIndex? sourceSegmentIndex;
+  final MapLayer? overlayLayer;
+  final List<DxfControlPair> controlPairs;
+  final double sourceAspect;
 
   @override
   State<_SatellitePointPicker> createState() => _SatellitePointPickerState();
@@ -3454,8 +3606,22 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
   late LatLng _center = widget.initialCenter;
   double _zoom = 17;
   String? _snapLabel;
+  late bool _snapCorners = widget.snapCorners;
+  bool _rotateOverlayMode = false;
+  double _overlayRotationRad = 0.0;
+  double _rotationStartRad = 0.0;
 
   static const double _maxZoom = 1000;
+
+  late final _SimilarityFit? _baseOverlayFit =
+      _fitSimilarityTransform(widget.controlPairs);
+
+  double _metersPerPixel(double lat, double zoom) {
+    final safeZoom = zoom.clamp(0.0, 40.0).toDouble();
+    return 156543.03392 *
+        math.cos(lat * math.pi / 180).abs() /
+        math.pow(2, safeZoom);
+  }
 
   void _moveZoom(double delta) {
     final target = (_zoom + delta).clamp(0.0, _maxZoom).toDouble();
@@ -3498,12 +3664,10 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
       }
     }
 
-    final segmentIndex = widget.snapCorners ? widget.sourceSegmentIndex : null;
+    final segmentIndex = _snapCorners ? widget.sourceSegmentIndex : null;
     if (segmentIndex != null) {
       // Query the prebuilt spatial grid so large plans are not scanned per tap.
-      final metersPerPixel = 156543.03392 *
-          math.cos(point.latitude * math.pi / 180).abs() /
-          math.pow(2, camera.zoom);
+      final metersPerPixel = _metersPerPixel(point.latitude, camera.zoom);
       if (metersPerPixel.isFinite && metersPerPixel > 0) {
         final radiusMeters = 24 * metersPerPixel;
         final latitudeDelta = radiusMeters / 111320;
@@ -3538,41 +3702,64 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
         }
       }
     }
-    for (var index = 0; index < widget.savedPoints.length; index++) {
-      final saved = widget.savedPoints[index];
-      final distance = SurveyUnits.haversineMeters(
-        point.latitude,
-        point.longitude,
-        saved.latitude,
-        saved.longitude,
-      );
-      if (distance <= 8) {
-        consider(
-          saved,
-          'P${index + 1}',
-          allowBeyondPixelRadius: true,
+    if (_snapCorners) {
+      for (var index = 0; index < widget.savedPoints.length; index++) {
+        final saved = widget.savedPoints[index];
+        final distance = SurveyUnits.haversineMeters(
+          point.latitude,
+          point.longitude,
+          saved.latitude,
+          saved.longitude,
         );
+        if (distance <= 8) {
+          final label = index < widget.savedNames.length &&
+                  widget.savedNames[index].trim().isNotEmpty
+              ? widget.savedNames[index].trim()
+              : 'P${index + 1}';
+          consider(
+            saved,
+            label,
+            allowBeyondPixelRadius: true,
+          );
+        }
       }
-    }
-    final rover = widget.rover;
-    if (rover != null &&
-        SurveyUnits.haversineMeters(
-              point.latitude,
-              point.longitude,
-              rover.latitude,
-              rover.longitude,
-            ) <=
-            5) {
-      consider(rover, 'ROVER', allowBeyondPixelRadius: true);
+      final rover = widget.rover;
+      if (rover != null &&
+          SurveyUnits.haversineMeters(
+                point.latitude,
+                point.longitude,
+                rover.latitude,
+                rover.longitude,
+              ) <=
+              5) {
+        consider(rover, 'ROVER', allowBeyondPixelRadius: true);
+      }
     }
     return (point: closestPoint, label: closestLabel);
   }
 
   Widget _scaleBar() {
-    const zoomOneMetersPerPixel = 156543.03392;
-    final metersPerPixel = zoomOneMetersPerPixel *
-        math.cos(_center.latitude * math.pi / 180).abs() /
-        math.pow(2, _zoom);
+    if (_zoom > 40) {
+      return Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: Colors.black87,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              '0.05 m',
+              style: TextStyle(color: Colors.white, fontSize: 11),
+            ),
+            Container(width: 64, height: 3, color: Colors.white),
+          ],
+        ),
+      );
+    }
+    final metersPerPixel = _metersPerPixel(_center.latitude, _zoom);
     if (!metersPerPixel.isFinite || metersPerPixel <= 0) {
       return const SizedBox.shrink();
     }
@@ -3620,9 +3807,65 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
     );
   }
 
+  List<Widget> _buildAlignedOverlayLayers() {
+    final layer = widget.overlayLayer;
+    final fit = _baseOverlayFit;
+    if (layer == null || fit == null) return const [];
+    if (layer.isLocalDxf && layer.dxfSourceLines.isNotEmpty) {
+      return [
+        PolylineLayer(
+          polylines: [
+            for (final line in layer.dxfSourceLines)
+              if (line.length > 1)
+                Polyline(
+                  points: [
+                    for (final pt in line)
+                      fit.transform(pt, extraRotationRad: _overlayRotationRad),
+                  ],
+                  color: Colors.yellowAccent.withOpacity(0.8),
+                  strokeWidth: 1.5,
+                ),
+          ],
+        ),
+      ];
+    }
+    if (layer.image != null) {
+      final topLeft = fit.transform(
+        const Offset(0, 0),
+        extraRotationRad: _overlayRotationRad,
+      );
+      final bottomLeft = fit.transform(
+        const Offset(0, -1),
+        extraRotationRad: _overlayRotationRad,
+      );
+      final bottomRight = fit.transform(
+        Offset(widget.sourceAspect, -1),
+        extraRotationRad: _overlayRotationRad,
+      );
+      return [
+        OverlayImageLayer(
+          overlayImages: [
+            RotatedOverlayImage(
+              topLeftCorner: topLeft,
+              bottomLeftCorner: bottomLeft,
+              bottomRightCorner: bottomRight,
+              imageProvider: layer.image!,
+              opacity: 0.55,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+            ),
+          ],
+        ),
+      ];
+    }
+    return const [];
+  }
+
   @override
   Widget build(BuildContext context) {
     final utm = toUtm(_center.latitude, _center.longitude, 45);
+    final hasOverlay = widget.overlayLayer != null && _baseOverlayFit != null;
+    final rotDeg = _overlayRotationRad * 180.0 / math.pi;
     return Scaffold(
       backgroundColor: const Color(0xFF0E131B),
       appBar: AppBar(
@@ -3686,6 +3929,7 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
                 maxZoom: _maxZoom,
                 tileProvider: NetworkTileProvider(),
               ),
+              ..._buildAlignedOverlayLayers(),
               if (_selectedPoint != null)
                 MarkerLayer(
                   markers: [
@@ -3699,6 +3943,17 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
                 ),
             ],
           ),
+          if (hasOverlay && _rotateOverlayMode)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: (_) => _rotationStartRad = _overlayRotationRad,
+                onScaleUpdate: (details) => setState(() {
+                  _overlayRotationRad = _rotationStartRad + details.rotation;
+                }),
+                child: const SizedBox.expand(),
+              ),
+            ),
           const IgnorePointer(
             child: Center(
               child: CustomPaint(
@@ -3711,19 +3966,91 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
             top: 10,
             left: 10,
             right: 10,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.black87,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                'Zoom: ${_zoom.toStringAsFixed(1)}  ·  '
-                '${_center.latitude.toStringAsFixed(7)}, '
-                '${_center.longitude.toStringAsFixed(7)}  ·  '
-                'UTM 45N E ${utm.dx.toStringAsFixed(2)} N ${utm.dy.toStringAsFixed(2)}',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Zoom: ${_zoom.toStringAsFixed(1)}  ·  '
+                    '${_center.latitude.toStringAsFixed(7)}, '
+                    '${_center.longitude.toStringAsFixed(7)}  ·  '
+                    'UTM 45N E ${utm.dx.toStringAsFixed(2)} N ${utm.dy.toStringAsFixed(2)}',
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    FilterChip(
+                      selected: _snapCorners,
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: Colors.black87,
+                      selectedColor: Colors.amber.withOpacity(0.28),
+                      avatar: Icon(
+                        Icons.attractions,
+                        size: 16,
+                        color:
+                            _snapCorners ? Colors.amberAccent : Colors.white60,
+                      ),
+                      label: Text(
+                        'Snap to corners (चुंबक) ${_snapCorners ? 'ON' : 'OFF'}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                        ),
+                      ),
+                      onSelected: (value) =>
+                          setState(() => _snapCorners = value),
+                    ),
+                    if (hasOverlay)
+                      FilterChip(
+                        selected: _rotateOverlayMode,
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: Colors.black87,
+                        selectedColor: Colors.cyan.withOpacity(0.28),
+                        avatar: Icon(
+                          Icons.rotate_right,
+                          size: 16,
+                          color: _rotateOverlayMode
+                              ? Colors.cyanAccent
+                              : Colors.white60,
+                        ),
+                        label: Text(
+                          _rotateOverlayMode
+                              ? 'Rotate Overlay (${rotDeg.toStringAsFixed(1)}°)'
+                              : 'Rotate Overlay',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                        ),
+                        onSelected: (value) =>
+                            setState(() => _rotateOverlayMode = value),
+                      ),
+                    if (hasOverlay && _overlayRotationRad.abs() > 1e-4)
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: Colors.black87,
+                        label: const Text(
+                          'Reset 0°',
+                          style: TextStyle(color: Colors.white, fontSize: 11),
+                        ),
+                        onPressed: () =>
+                            setState(() => _overlayRotationRad = 0.0),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
           Positioned(
@@ -4868,7 +5195,45 @@ class MapPageState extends State<MapPage> {
       _showLockedWarning();
       return false;
     }
-    return await showDialog<bool>(
+    final mode = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Georeference Required (जियोरेफरेंस ज़रूरी है)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '"${layer.name}" has no matching map coordinates. '
+              'Choose how to assign control points (minimum 2 required):',
+              style: const TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            ListTile(
+              leading:
+                  const Icon(Icons.edit_location_alt, color: Colors.amberAccent),
+              title: const Text('From Coordinates (निर्देशांक से)'),
+              onTap: () => Navigator.pop(ctx, 'coordinates'),
+            ),
+            ListTile(
+              leading:
+                  const Icon(Icons.satellite_alt, color: Colors.cyanAccent),
+              title: const Text('From Satellite View (सैटेलाइट नक्शे से)'),
+              onTap: () => Navigator.pop(ctx, 'satellite'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || mode == null) return false;
+    final applied = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => _GeoreferenceDialog(
@@ -4877,9 +5242,11 @@ class MapPageState extends State<MapPage> {
             savedNames: widget.savedNames,
             initialCenter: _roverLatLng ?? _currentCenter,
             rover: _roverLatLng,
+            initialPickMode: mode,
           ),
         ) ??
         false;
+    return applied && layer.dxfControlPairs.length >= 2;
   }
 
   LatLngBounds _approximateCurrentBounds() {

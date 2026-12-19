@@ -185,27 +185,54 @@ class _DxfGroup {
       );
 }
 
-class _RTreeNode {
-  const _RTreeNode({
-    required this.minX,
-    required this.minY,
-    required this.maxX,
-    required this.maxY,
-    required this.children,
-    required this.isLeaf,
-  });
+class _DoubleBuffer {
+  Float64List _data = Float64List(256);
+  int _length = 0;
 
-  final double minX;
-  final double minY;
-  final double maxX;
-  final double maxY;
-  final List<int> children;
-  final bool isLeaf;
+  int get length => _length;
+
+  void add(double value) {
+    if (_length == _data.length) {
+      final grown = Float64List(_data.length * 2);
+      grown.setRange(0, _length, _data);
+      _data = grown;
+    }
+    _data[_length++] = value;
+  }
+
+  void addPair(double x, double y) {
+    if (_length + 2 > _data.length) {
+      final newCapacity = max(_data.length * 2, _length + 2);
+      final grown = Float64List(newCapacity);
+      grown.setRange(0, _length, _data);
+      _data = grown;
+    }
+    _data[_length++] = x;
+    _data[_length++] = y;
+  }
+
+  Float64List take() => Float64List.sublistView(_data, 0, _length);
+}
+
+class _IntBuffer {
+  Int32List _data = Int32List(128);
+  int _length = 0;
+
+  int get length => _length;
+
+  void add(int value) {
+    if (_length == _data.length) {
+      final grown = Int32List(_data.length * 2);
+      grown.setRange(0, _length, _data);
+      _data = grown;
+    }
+    _data[_length++] = value;
+  }
+
+  Int32List take() => Int32List.sublistView(_data, 0, _length);
 }
 
 class SpatialBoundsIndex {
-  static const int _fanout = 16;
-
   SpatialBoundsIndex._(
     this._bounds,
     this._originX,
@@ -375,76 +402,6 @@ class SpatialBoundsIndex {
       'segmentIds': _segmentIds,
       'overflowIds': _overflowIds,
     };
-  }
-
-  static List<int> _makeLeaves(
-    List<int> ids,
-    Float64List bounds,
-    List<_RTreeNode> nodes,
-  ) {
-    ids.sort((a, b) => _centerOf(bounds, a, 0).compareTo(_centerOf(bounds, b, 0)));
-    final leaves = <int>[];
-    for (var offset = 0; offset < ids.length; offset += _fanout) {
-      final children = ids.skip(offset).take(_fanout).toList();
-      var minX = double.infinity;
-      var minY = double.infinity;
-      var maxX = double.negativeInfinity;
-      var maxY = double.negativeInfinity;
-      for (final id in children) {
-        final base = id * 4;
-        minX = min(minX, bounds[base]);
-        minY = min(minY, bounds[base + 1]);
-        maxX = max(maxX, bounds[base + 2]);
-        maxY = max(maxY, bounds[base + 3]);
-      }
-      nodes.add(
-        _RTreeNode(
-          minX: minX,
-          minY: minY,
-          maxX: maxX,
-          maxY: maxY,
-          children: children,
-          isLeaf: true,
-        ),
-      );
-      leaves.add(nodes.length - 1);
-    }
-    return leaves;
-  }
-
-  static int _appendParent(List<_RTreeNode> nodes, List<int> children) {
-    var minX = double.infinity;
-    var minY = double.infinity;
-    var maxX = double.negativeInfinity;
-    var maxY = double.negativeInfinity;
-    for (final childId in children) {
-      final child = nodes[childId];
-      minX = min(minX, child.minX);
-      minY = min(minY, child.minY);
-      maxX = max(maxX, child.maxX);
-      maxY = max(maxY, child.maxY);
-    }
-    nodes.add(
-      _RTreeNode(
-        minX: minX,
-        minY: minY,
-        maxX: maxX,
-        maxY: maxY,
-        children: children,
-        isLeaf: false,
-      ),
-    );
-    return nodes.length - 1;
-  }
-
-  static double _center(_RTreeNode node, int axis) =>
-      axis == 0 ? node.minX + (node.maxX - node.minX) / 2 : node.minY + (node.maxY - node.minY) / 2;
-
-  static double _centerOf(Float64List bounds, int id, int axis) {
-    final base = id * 4;
-    final minValue = bounds[base + axis];
-    final maxValue = bounds[base + axis + 2];
-    return minValue + (maxValue - minValue) / 2;
   }
 
   static bool _validBox(Float64List bounds, int id) {
@@ -624,6 +581,47 @@ class VectorSegmentIndex {
     );
   }
 
+  factory VectorSegmentIndex.fromFlatLines(
+    Float64List vertices,
+    Int32List lineStarts,
+  ) {
+    var segmentCount = 0;
+    for (var line = 0; line + 1 < lineStarts.length; line++) {
+      final start = lineStarts[line];
+      final end = lineStarts[line + 1];
+      for (var vertex = start + 1; vertex < end; vertex++) {
+        final x1 = vertices[(vertex - 1) * 2];
+        final y1 = vertices[(vertex - 1) * 2 + 1];
+        final x2 = vertices[vertex * 2];
+        final y2 = vertices[vertex * 2 + 1];
+        if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
+          continue;
+        }
+        segmentCount++;
+      }
+    }
+    final segments = Float64List(segmentCount * 4);
+    var offset = 0;
+    for (var line = 0; line + 1 < lineStarts.length; line++) {
+      final start = lineStarts[line];
+      final end = lineStarts[line + 1];
+      for (var vertex = start + 1; vertex < end; vertex++) {
+        final x1 = vertices[(vertex - 1) * 2];
+        final y1 = vertices[(vertex - 1) * 2 + 1];
+        final x2 = vertices[vertex * 2];
+        final y2 = vertices[vertex * 2 + 1];
+        if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
+          continue;
+        }
+        segments[offset++] = x1;
+        segments[offset++] = y1;
+        segments[offset++] = x2;
+        segments[offset++] = y2;
+      }
+    }
+    return VectorSegmentIndex.fromSegments(segments);
+  }
+
   factory VectorSegmentIndex.fromTransfer(Map<String, Object?> data) =>
       VectorSegmentIndex._(
         data['vertices']! as Float64List,
@@ -638,16 +636,41 @@ class VectorSegmentIndex {
 
 /// ASCII DXF: LINE, LWPOLYLINE, POLYLINE/VERTEX, CIRCLE, ARC, POINT,
 /// TEXT and MTEXT. Blocks/INSERT, hatch, binary DXF and DWG are unsupported.
-DxfData _parseDxfSync(String text) {
-  // Scan UTF-8 bytes directly; avoid allocating a split line list or regex
-  // match objects for large CAD files.
-  final bytes = Uint8List.fromList(utf8.encode(text));
-  final lines = <List<Offset>>[];
-  final texts = <DxfText>[];
+({
+  Float64List vertices,
+  Int32List lineStarts,
+  Float64List textData,
+  List<String> textStrings,
+  double minX,
+  double minY,
+  double maxX,
+  double maxY,
+}) _parseDxfBytesFlat(Uint8List bytes) {
+  // Scan UTF-8 bytes directly into flat typed buffers; avoid allocating a
+  // split line list, regex match objects, or Offset trees during parsing.
+  final vertexBuffer = _DoubleBuffer();
+  final lineStartBuffer = _IntBuffer();
+  final textDataBuffer = _DoubleBuffer();
+  final textStrings = <String>[];
+  var vertexCount = 0;
+  var minX = double.infinity, minY = double.infinity;
+  var maxX = -double.infinity, maxY = -double.infinity;
+
+  void recordPoint(double x, double y) {
+    vertexBuffer.addPair(x, y);
+    vertexCount++;
+    minX = min(minX, x);
+    maxX = max(maxX, x);
+    minY = min(minY, y);
+    maxY = max(maxY, y);
+  }
+
+  void beginLine() => lineStartBuffer.add(vertexCount);
+
   var inEnt = false;
   var type = '';
   var g = <_DxfGroup>[];
-  List<Offset>? poly;
+  _DoubleBuffer? polyBuffer;
   var polyClosed = false;
 
   double? f(int c) {
@@ -733,14 +756,14 @@ DxfData _parseDxfSync(String text) {
     return value * sign;
   }
 
-  List<Offset> arc(double cx, double cy, double r, double a0, double a1) {
+  void addArc(double cx, double cy, double r, double a0, double a1) {
     while (a1 <= a0) a1 += 360;
     final n = max(8, ((a1 - a0) / 7.5).ceil());
-    return [
-      for (var i = 0; i <= n; i++)
-        Offset(cx + r * cos((a0 + (a1 - a0) * i / n) * pi / 180),
-            cy + r * sin((a0 + (a1 - a0) * i / n) * pi / 180))
-    ];
+    beginLine();
+    for (var i = 0; i <= n; i++) {
+      final rad = (a0 + (a1 - a0) * i / n) * pi / 180;
+      recordPoint(cx + r * cos(rad), cy + r * sin(rad));
+    }
   }
 
   void flush() {
@@ -748,10 +771,12 @@ DxfData _parseDxfSync(String text) {
     if (type == 'LINE') {
       final a = f(10), b = f(20), c = f(11), d = f(21);
       if (a != null && b != null && c != null && d != null) {
-        lines.add([Offset(a, b), Offset(c, d)]);
+        beginLine();
+        recordPoint(a, b);
+        recordPoint(c, d);
       }
     } else if (type == 'LWPOLYLINE') {
-      final pts = <Offset>[];
+      final pts = _DoubleBuffer();
       double? x;
       var closed = false;
       for (final e in g) {
@@ -759,18 +784,24 @@ DxfData _parseDxfSync(String text) {
         if (c == 10) x = e.number;
         if (c == 20 && x != null) {
           final y = e.number;
-          if (y != null && x.isFinite && y.isFinite) pts.add(Offset(x, y));
+          if (y != null && x.isFinite && y.isFinite) pts.addPair(x, y);
         }
         if (c == 70) {
           closed = ((parseAsciiInt(e.valueStart, e.valueEnd) ?? 0) & 1) == 1;
         }
       }
-      if (closed && pts.isNotEmpty) pts.add(pts.first);
-      if (pts.length > 1) lines.add(pts);
+      final flat = pts.take();
+      if (flat.length >= 4) {
+        beginLine();
+        for (var i = 0; i + 1 < flat.length; i += 2) {
+          recordPoint(flat[i], flat[i + 1]);
+        }
+        if (closed) recordPoint(flat[0], flat[1]);
+      }
     } else if (type == 'CIRCLE') {
       final x = f(10), y = f(20), r = f(40);
       if (x != null && y != null && r != null && r > 0) {
-        lines.add(arc(x, y, r, 0, 360));
+        addArc(x, y, r, 0, 360);
       }
     } else if (type == 'ARC') {
       final x = f(10), y = f(20), r = f(40), a0 = f(50), a1 = f(51);
@@ -780,11 +811,15 @@ DxfData _parseDxfSync(String text) {
           r > 0 &&
           a0 != null &&
           a1 != null) {
-        lines.add(arc(x, y, r, a0, a1));
+        addArc(x, y, r, a0, a1);
       }
     } else if (type == 'POINT') {
       final x = f(10), y = f(20);
-      if (x != null && y != null) lines.add([Offset(x, y), Offset(x, y)]);
+      if (x != null && y != null) {
+        beginLine();
+        recordPoint(x, y);
+        recordPoint(x, y);
+      }
     } else if (type == 'TEXT' || type == 'MTEXT') {
       final x = f(10), y = f(20);
       final value = StringBuffer();
@@ -795,20 +830,32 @@ DxfData _parseDxfSync(String text) {
       }
       final label = value.toString();
       if (x != null && y != null && label.trim().isNotEmpty) {
-        texts.add(DxfText(Offset(x, y), _cleanDxfText(label)));
+        textDataBuffer.addPair(x, y);
+        textStrings.add(_cleanDxfText(label));
+        minX = min(minX, x);
+        maxX = max(maxX, x);
+        minY = min(minY, y);
+        maxY = max(maxY, y);
       }
     } else if (type == 'POLYLINE') {
-      poly = [];
+      polyBuffer = _DoubleBuffer();
       polyClosed = ((f(70) ?? 0).toInt() & 1) == 1;
     } else if (type == 'VERTEX') {
       final x = f(10), y = f(20);
-      if (x != null && y != null) poly?.add(Offset(x, y));
+      if (x != null && y != null) polyBuffer?.addPair(x, y);
     } else if (type == 'SEQEND') {
-      if (poly != null && poly!.length > 1) {
-        if (polyClosed) poly!.add(poly!.first);
-        lines.add(poly!);
+      final buf = polyBuffer;
+      if (buf != null) {
+        final flat = buf.take();
+        if (flat.length >= 4) {
+          beginLine();
+          for (var i = 0; i + 1 < flat.length; i += 2) {
+            recordPoint(flat[i], flat[i + 1]);
+          }
+          if (polyClosed) recordPoint(flat[0], flat[1]);
+        }
       }
-      poly = null;
+      polyBuffer = null;
     }
   }
 
@@ -879,59 +926,99 @@ DxfData _parseDxfSync(String text) {
   }
   flush();
 
-  if (lines.isEmpty && texts.isEmpty) {
+  lineStartBuffer.add(vertexCount);
+  final vertices = vertexBuffer.take();
+  final lineStarts = lineStartBuffer.take();
+  final textData = textDataBuffer.take();
+  if (lineStarts.length <= 1 && textStrings.isEmpty) {
     throw 'DXF me koi supported entity nahi mili';
   }
-  var minX = double.infinity, minY = double.infinity;
-  var maxX = -double.infinity, maxY = -double.infinity;
-  for (final l in lines) {
-    for (final p in l) {
-      minX = min(minX, p.dx); maxX = max(maxX, p.dx);
-      minY = min(minY, p.dy); maxY = max(maxY, p.dy);
-    }
-  }
-  for (final label in texts) {
-    minX = min(minX, label.position.dx);
-    maxX = max(maxX, label.position.dx);
-    minY = min(minY, label.position.dy);
-    maxY = max(maxY, label.position.dy);
-  }
-  return DxfData(lines, minX, minY, maxX, maxY, texts);
+  return (
+    vertices: vertices,
+    lineStarts: lineStarts,
+    textData: textData,
+    textStrings: textStrings,
+    minX: minX,
+    minY: minY,
+    maxX: maxX,
+    maxY: maxY,
+  );
 }
 
 // Public synchronous API remains available for callers that need it.
-DxfData parseDxf(String text) => _parseDxfSync(text);
+DxfData parseDxf(String text) {
+  final flat = _parseDxfBytesFlat(Uint8List.fromList(utf8.encode(text)));
+  final emptyStarts = Int32List(1);
+  return DxfData._withConverted(
+    flat.vertices,
+    flat.lineStarts,
+    flat.minX,
+    flat.minY,
+    flat.maxX,
+    flat.maxY,
+    flat.textData,
+    flat.textStrings,
+    Float64List(0),
+    emptyStarts,
+    Float64List(0),
+    VectorSegmentIndex.fromFlatLines(flat.vertices, flat.lineStarts),
+    SpatialBoundsIndex.fromBounds(_pointBoundsFromFlat(flat.textData)),
+    null,
+  );
+}
 
-Map<String, Object?> _parseDxfToTransfer(String text) {
-  final data = _parseDxfSync(text);
+Float64List _pointBoundsFromFlat(Float64List textData) {
+  final count = textData.length ~/ 2;
+  final bounds = Float64List(count * 4);
+  for (var i = 0; i < count; i++) {
+    final x = textData[i * 2];
+    final y = textData[i * 2 + 1];
+    final offset = i * 4;
+    if (x.isFinite && y.isFinite) {
+      bounds[offset] = x;
+      bounds[offset + 1] = y;
+      bounds[offset + 2] = x;
+      bounds[offset + 3] = y;
+    } else {
+      bounds[offset] = double.nan;
+      bounds[offset + 1] = double.nan;
+      bounds[offset + 2] = double.nan;
+      bounds[offset + 3] = double.nan;
+    }
+  }
+  return bounds;
+}
+
+Map<String, Object?> _parseDxfBytesToTransfer(Uint8List bytes) {
+  final flat = _parseDxfBytesFlat(bytes);
   final geographicRange =
-      data.minX >= -180 &&
-      data.maxX <= 180 &&
-      data.minY >= -90 &&
-      data.maxY <= 90;
+      flat.minX >= -180 &&
+      flat.maxX <= 180 &&
+      flat.minY >= -90 &&
+      flat.maxY <= 90;
   final utmLike =
-      data.minX >= 100000 &&
-      data.maxX <= 900000 &&
-      data.minY >= 0 &&
-      data.maxY <= 10000000;
+      flat.minX >= 100000 &&
+      flat.maxX <= 900000 &&
+      flat.minY >= 0 &&
+      flat.maxY <= 10000000;
 
-  final convertedVertices = Float64List(data.vertices.length);
-  final convertedTextData = Float64List(data.textData.length);
+  final convertedVertices = Float64List(flat.vertices.length);
+  final convertedTextData = Float64List(flat.textData.length);
   var maximumSegments = 0;
-  for (var line = 0; line + 1 < data.lineStarts.length; line++) {
+  for (var line = 0; line + 1 < flat.lineStarts.length; line++) {
     maximumSegments += math.max(
       0,
-      data.lineStarts[line + 1] - data.lineStarts[line] - 1,
+      flat.lineStarts[line + 1] - flat.lineStarts[line] - 1,
     ).toInt();
   }
   final segmentVertices = Float64List(maximumSegments * 4);
   var segmentOffset = 0;
-  for (var line = 0; line + 1 < data.lineStarts.length; line++) {
-    final start = data.lineStarts[line];
-    final end = data.lineStarts[line + 1];
+  for (var line = 0; line + 1 < flat.lineStarts.length; line++) {
+    final start = flat.lineStarts[line];
+    final end = flat.lineStarts[line + 1];
     for (var vertex = start; vertex < end; vertex++) {
-      final x = data.vertices[vertex * 2];
-      final y = data.vertices[vertex * 2 + 1];
+      final x = flat.vertices[vertex * 2];
+      final y = flat.vertices[vertex * 2 + 1];
       final ll = geographicRange
           ? LatLng(y, x)
           : utmLike
@@ -956,9 +1043,9 @@ Map<String, Object?> _parseDxfToTransfer(String text) {
       }
     }
   }
-  for (var index = 0; index < data.textStrings.length; index++) {
-    final x = data.textData[index * 2];
-    final y = data.textData[index * 2 + 1];
+  for (var index = 0; index < flat.textStrings.length; index++) {
+    final x = flat.textData[index * 2];
+    final y = flat.textData[index * 2 + 1];
     final ll = geographicRange
         ? LatLng(y, x)
         : utmLike
@@ -967,29 +1054,174 @@ Map<String, Object?> _parseDxfToTransfer(String text) {
     convertedTextData[index * 2] = ll.longitude;
     convertedTextData[index * 2 + 1] = ll.latitude;
   }
+  final segmentIndex =
+      VectorSegmentIndex.fromFlatLines(flat.vertices, flat.lineStarts)
+          .toTransfer();
+  final textIndex =
+      SpatialBoundsIndex.fromBounds(_pointBoundsFromFlat(flat.textData))
+          .toTransfer();
   final convertedSegmentIndex = VectorSegmentIndex.fromSegments(
     Float64List.sublistView(segmentVertices, 0, segmentOffset),
   ).toTransfer();
   return {
-    'vertices': data.vertices,
-    'lineStarts': data.lineStarts,
-    'textData': data.textData,
-    'textStrings': data.textStrings,
+    'vertices': flat.vertices,
+    'lineStarts': flat.lineStarts,
+    'textData': flat.textData,
+    'textStrings': flat.textStrings,
     'convertedVertices': convertedVertices,
-    'convertedLineStarts': data.lineStarts,
+    'convertedLineStarts': flat.lineStarts,
     'convertedTextData': convertedTextData,
-    'segmentIndex': data.segmentIndex.toTransfer(),
-    'textIndex': data.textIndex.toTransfer(),
-    'minX': data.minX,
-    'minY': data.minY,
-    'maxX': data.maxX,
-    'maxY': data.maxY,
+    'segmentIndex': segmentIndex,
+    'textIndex': textIndex,
+    'minX': flat.minX,
+    'minY': flat.minY,
+    'maxX': flat.maxX,
+    'maxY': flat.maxY,
     'convertedSegmentIndex': convertedSegmentIndex,
   };
 }
 
+Map<String, Object?> _parseDxfToTransfer(String text) =>
+    _parseDxfBytesToTransfer(Uint8List.fromList(utf8.encode(text)));
+
+Future<DxfData> parseDxfBytesIsolate(Uint8List bytes) =>
+    Isolate.run(() => _parseDxfBytesToTransfer(bytes))
+        .then(DxfData.fromTransfer);
+
 Future<DxfData> parseDxfIsolate(String text) =>
     Isolate.run(() => _parseDxfToTransfer(text)).then(DxfData.fromTransfer);
+
+// Entity-aligned byte chunks avoid UTF-8 decode/re-encode round-trips while
+// letting the map importer publish early geometry without splitting legacy
+// POLYLINE/VERTEX/SEQEND sequences across isolate requests.
+List<({Uint8List bytes, int entities})> splitDxfEntityChunksRawBytes(
+  Uint8List bytes, {
+  int maxEntities = 4000,
+}) {
+  if (maxEntities < 1) {
+    throw ArgumentError.value(maxEntities, 'maxEntities', 'Must be positive.');
+  }
+  const header = <int>[
+    48, 10, 83, 69, 67, 84, 73, 79, 78, 10, 50, 10,
+    69, 78, 84, 73, 84, 73, 69, 83, 10,
+  ]; // "0\nSECTION\n2\nENTITIES\n"
+  const footer = <int>[48, 10, 69, 78, 68, 83, 69, 67, 10]; // "0\nENDSEC\n"
+
+  Uint8List wrapSlice(int start, int end) {
+    final builder = BytesBuilder(copy: false)
+      ..add(header)
+      ..add(Uint8List.sublistView(bytes, start, end))
+      ..add(footer);
+    return builder.takeBytes();
+  }
+
+  final chunks = <({Uint8List bytes, int entities})>[];
+  int lineEnd(int start) {
+    var end = start;
+    while (end < bytes.length && bytes[end] != 10) {
+      end++;
+    }
+    return end;
+  }
+
+  (int, int) trimmed(int start, int end) {
+    while (start < end &&
+        (bytes[start] == 32 || bytes[start] == 9 || bytes[start] == 13)) {
+      start++;
+    }
+    while (end > start &&
+        (bytes[end - 1] == 32 || bytes[end - 1] == 9 || bytes[end - 1] == 13)) {
+      end--;
+    }
+    return (start, end);
+  }
+
+  bool isAscii(int start, int end, String value) {
+    if (end - start != value.length) return false;
+    for (var i = 0; i < value.length; i++) {
+      if (bytes[start + i] != value.codeUnitAt(i)) return false;
+    }
+    return true;
+  }
+
+  int? integer(int start, int end) {
+    var result = 0;
+    if (start >= end) return null;
+    for (var i = start; i < end; i++) {
+      final digit = bytes[i] - 48;
+      if (digit < 0 || digit > 9) return null;
+      result = result * 10 + digit;
+    }
+    return result;
+  }
+
+  var cursor = 0;
+  var inSection = false;
+  var inEntities = false;
+  var chunkStart = -1;
+  var chunkEntities = 0;
+  var inPolyline = false;
+  while (cursor < bytes.length) {
+    final codeStart = cursor;
+    final codeEnd = lineEnd(cursor);
+    final codeRange = trimmed(cursor, codeEnd);
+    cursor = codeEnd < bytes.length ? codeEnd + 1 : codeEnd;
+    if (cursor >= bytes.length) break;
+    final valueEnd = lineEnd(cursor);
+    final valueRange = trimmed(cursor, valueEnd);
+    cursor = valueEnd < bytes.length ? valueEnd + 1 : valueEnd;
+    final code = integer(codeRange.$1, codeRange.$2);
+    if (code == 0) {
+      if (inEntities) {
+        if (isAscii(valueRange.$1, valueRange.$2, 'ENDSEC')) {
+          if (chunkEntities > 0) {
+            chunks.add((
+              bytes: wrapSlice(chunkStart, codeStart),
+              entities: chunkEntities,
+            ));
+          }
+          inEntities = false;
+          chunkStart = -1;
+          chunkEntities = 0;
+          continue;
+        }
+        if (chunkEntities >= maxEntities && !inPolyline) {
+          chunks.add((
+            bytes: wrapSlice(chunkStart, codeStart),
+            entities: chunkEntities,
+          ));
+          chunkStart = codeStart;
+          chunkEntities = 0;
+        }
+        chunkEntities++;
+        if (isAscii(valueRange.$1, valueRange.$2, 'POLYLINE')) {
+          inPolyline = true;
+        } else if (isAscii(valueRange.$1, valueRange.$2, 'SEQEND')) {
+          inPolyline = false;
+        }
+      } else if (isAscii(valueRange.$1, valueRange.$2, 'SECTION')) {
+        inSection = true;
+      } else if (isAscii(valueRange.$1, valueRange.$2, 'ENDSEC')) {
+        inSection = false;
+      }
+    } else if (code == 2 &&
+        inSection &&
+        isAscii(valueRange.$1, valueRange.$2, 'ENTITIES')) {
+      inEntities = true;
+      chunkStart = cursor;
+    }
+  }
+  if (inEntities && chunkEntities > 0) {
+    chunks.add((
+      bytes: wrapSlice(chunkStart, bytes.length),
+      entities: chunkEntities,
+    ));
+  }
+  if (chunks.isEmpty) {
+    return [(bytes: bytes, entities: 0)];
+  }
+  return chunks;
+}
 
 // Entity-aligned chunks let the map importer publish early geometry without
 // cutting legacy POLYLINE/VERTEX/SEQEND sequences across isolate requests.

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter/services.dart';
@@ -1185,14 +1186,39 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
   }
 
+  String _canonicalTalkerPrefix(String talkerId, {int? systemId}) {
+    if (talkerId == 'GN' && systemId != null) {
+      return switch (systemId) {
+        1 => 'G',
+        2 => 'R',
+        3 => 'E',
+        4 => 'B',
+        5 => 'J',
+        6 => 'I',
+        7 => 'S',
+        _ => 'G',
+      };
+    }
+    return switch (talkerId) {
+      'GP' || 'GN' => 'G',
+      'GL' => 'R',
+      'GA' => 'E',
+      'GB' || 'BD' => 'B',
+      'GQ' || 'QZ' => 'J',
+      'GI' || 'IR' => 'I',
+      'SB' || 'GS' => 'S',
+      _ => talkerId,
+    };
+  }
+
   void _updateSatelliteSignals(String line) {
-    final fields = line.substring(1).split(',');
+    final starIdx = line.indexOf('*');
+    final body = starIdx > 1 ? line.substring(1, starIdx) : line.substring(1);
+    final fields = body.split(',');
     final talkerId = fields.first.length >= 2
         ? fields.first.substring(0, 2)
         : fields.first;
-    // Map NMEA talker IDs to the skyplot constellation prefixes.
-    // Keep the NMEA talker in the key: GP and GN satellite IDs can overlap.
-    final prefix = talkerId;
+    final prefix = _canonicalTalkerPrefix(talkerId);
     if (fields.length > 2 && fields[2] == '1') {
       _satelliteSignals.removeWhere((_, signal) => signal.talker == prefix);
     }
@@ -1210,9 +1236,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         elevation: elevation.clamp(0, 90).toDouble(),
         azimuth: (azimuth % 360).toDouble(),
         snr: snr.clamp(0, 99).toDouble(),
-        usedInFix: _usedSatellitesByTalker[prefix]?.contains(id) ??
-            _usedSatellitesByTalker['GN']?.contains(id) ??
-            false,
+        usedInFix: _usedSatellitesByTalker[prefix]?.contains(id) ?? false,
       );
     }
     if (mounted) {
@@ -1222,47 +1246,36 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _updateUsedSatelliteSignals(String line) {
-    final fields = line.substring(1).split(',');
+    final starIdx = line.indexOf('*');
+    final body = starIdx > 1 ? line.substring(1, starIdx) : line.substring(1);
+    final fields = body.split(',');
     final talkerId = fields.first.length >= 2
         ? fields.first.substring(0, 2)
         : fields.first;
     final systemId = fields.length > 18 ? int.tryParse(fields[18]) : null;
-    final prefix = talkerId == 'GN' && systemId != null
-        ? switch (systemId) {
-            1 => 'GP',
-            2 => 'GL',
-            3 => 'GA',
-            4 => 'GB',
-            5 => 'GQ',
-            6 => 'GI',
-            7 => 'GS',
-            _ => talkerId,
-          }
-        : talkerId;
+    final prefix = _canonicalTalkerPrefix(talkerId, systemId: systemId);
     final usedIds = <int>{};
     for (var index = 3; index <= 14 && index < fields.length; index++) {
       final id = int.tryParse(fields[index]);
       if (id != null && id > 0) usedIds.add(id);
     }
-    _usedSatellitesByTalker[prefix] = usedIds;
-    if (talkerId == 'GN' && systemId != null) {
-      _usedSatellitesByTalker['GN'] = {
-        ...?_usedSatellitesByTalker['GN'],
-        ...usedIds,
-      };
+    final previous = _usedSatellitesByTalker.putIfAbsent(prefix, () => <int>{});
+    previous
+      ..clear()
+      ..addAll(usedIds);
+    if (kDebugMode) {
+      debugPrint('GSA $line -> $_usedSatellitesByTalker');
     }
     for (final entry in _satelliteSignals.entries.toList()) {
-      final satellite = entry.value;
+      final sat = entry.value;
       _satelliteSignals[entry.key] = _SatelliteSignal(
-        talker: satellite.talker,
-        id: satellite.id,
-        elevation: satellite.elevation,
-        azimuth: satellite.azimuth,
-        snr: satellite.snr,
+        talker: sat.talker,
+        id: sat.id,
+        elevation: sat.elevation,
+        azimuth: sat.azimuth,
+        snr: sat.snr,
         usedInFix:
-            _usedSatellitesByTalker[satellite.talker]?.contains(satellite.id) ??
-            _usedSatellitesByTalker['GN']?.contains(satellite.id) ??
-            false,
+            _usedSatellitesByTalker[sat.talker]?.contains(sat.id) ?? false,
       );
     }
     if (mounted) {
@@ -2570,7 +2583,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
       if (result == null || result.files.isEmpty) return null;
       final file = result.files.single;
-      // withData:false -> bytes is null, path is used.
+      // withData: false -> file.bytes is always null (dead fallback branch); path is used.
       if (file.bytes != null) return utf8.decode(file.bytes!);
       final path = file.path;
       if (path == null) throw StateError('Selected file has no readable path');
@@ -5811,6 +5824,20 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   String _formatLocation(double? value, {int decimals = 7}) =>
       value == null || !value.isFinite ? '—' : value.toStringAsFixed(decimals);
 
+  String get _statusBarFixLabel {
+    if (_usingInternalGps) {
+      return _fix.fixQuality > 0 ? 'SINGLE' : 'NO FIX';
+    }
+    if (_fix.fixQuality == 4) {
+      return _isRtkFixed ? 'RTK FIX' : 'RTK FLOAT';
+    }
+    if (_fix.fixQuality == 5 || _fix.fixQuality == 2) {
+      return 'RTK FLOAT';
+    }
+    if (_fix.fixQuality == 1) return 'SINGLE';
+    return 'NO FIX';
+  }
+
   String _fixLabel(int quality) {
     switch (quality) {
       case 4:
@@ -5916,17 +5943,34 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
-                  width: 188,
-                  height: 188,
+                  width: 224,
+                  height: 224,
                   child: CustomPaint(
                     painter: _SkyplotPainter(satellites),
                   ),
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Azimuth / elevation radar',
+                  '● GPS  ▲ GLO  ■ GAL  ◆ BDS  ✱ SBAS  ·  Filled = Used',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 10, color: Colors.white54),
+                  style: TextStyle(fontSize: 9.5, color: Colors.white70),
+                ),
+                const SizedBox(height: 2),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.square, size: 9, color: Colors.greenAccent),
+                    SizedBox(width: 3),
+                    Text('≥35', style: TextStyle(fontSize: 9, color: Colors.white70)),
+                    SizedBox(width: 8),
+                    Icon(Icons.square, size: 9, color: Colors.amberAccent),
+                    SizedBox(width: 3),
+                    Text('25–34', style: TextStyle(fontSize: 9, color: Colors.white70)),
+                    SizedBox(width: 8),
+                    Icon(Icons.square, size: 9, color: Colors.lightBlueAccent),
+                    SizedBox(width: 3),
+                    Text('<25 dB-Hz', style: TextStyle(fontSize: 9, color: Colors.white70)),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
@@ -7439,68 +7483,149 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ],
         bottom: !_bhuMeterActive && _tabIndex == 2
             ? PreferredSize(
-                preferredSize: const Size.fromHeight(34),
+                preferredSize: const Size.fromHeight(62),
                 child: Container(
-                  height: 34,
-                  color: const Color(0xFF101722),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Row(
+                  height: 62,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Color.alphaBlend(
+                      qColor.withOpacity(0.14),
+                      const Color(0xFF101722),
+                    ),
+                    border: Border(
+                      bottom: BorderSide(
+                        color: qColor.withOpacity(0.55),
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _compactStatusButton(
-                        Icons.sensors,
-                        _liveFixColor(),
-                        _showGnssConnectionDialog,
-                        _usbDisconnected
-                            ? 'USB Disconnected'
-                            : 'GNSS',
-                      ),
-                      _compactStatusButton(
-                        Icons.cloud,
-                        corsColor,
-                        _showCorsDialog,
-                        _corsDistanceLabel,
-                      ),
-                      _compactStatusButton(
-                        Icons.psychology_alt,
-                        Colors.cyanAccent,
-                        _showAppDoctor,
-                        'AI',
-                      ),
-                      Expanded(
-                        child: InkWell(
-                          onTap: _showSkyplotDialog,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.satellite_alt, size: 16, color: qColor),
-                              const SizedBox(width: 3),
-                              Flexible(
-                                child: Text(
-                                  '${skySatellites.length}($skySatellitesInUse) ${_fixLabel(_fix.fixQuality)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: qColor,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
+                      Row(
+                        children: [
+                          InkWell(
+                            onTap: _showGnssConnectionDialog,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: Icon(
+                                _usbDisconnected
+                                    ? Icons.usb_off
+                                    : Icons.sensors,
+                                size: 19,
+                                color: qColor,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            _statusBarFixLabel,
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: qColor,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                          const Spacer(),
+                          InkWell(
+                            onTap: _showSkyplotDialog,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.satellite_alt,
+                                  size: 17,
+                                  color: qColor,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${skySatellites.length} / $skySatellitesInUse',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
+                          const Spacer(),
+                          InkWell(
+                            onTap: _showCorsDialog,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 5),
+                              child: Icon(
+                                Icons.cloud,
+                                size: 19,
+                                color: corsColor,
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: _showAppDoctor,
+                            child: const Padding(
+                              padding: EdgeInsets.only(left: 5),
+                              child: Icon(
+                                Icons.psychology_alt,
+                                size: 19,
+                                color: Colors.cyanAccent,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       InkWell(
                         onTap: _showGnssStatusDialog,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 5),
-                          child: Text(
-                            'ΔH ${(_fix.hAcc * 3.280839895).toStringAsFixed(1)}′  ΔV ${(_fix.vAcc * 3.280839895).toStringAsFixed(1)}′',
-                            maxLines: 1,
-                            style: const TextStyle(
-                              color: Colors.cyanAccent,
-                              fontSize: 9,
-                              fontWeight: FontWeight.w600,
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.timer_outlined,
+                                  size: 13,
+                                  color: Colors.white70,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  'Age: ${_currentDiffAgeSeconds == null ? '—' : '${_currentDiffAgeSeconds!.toStringAsFixed(1)}s'}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'ΔH: ${_fmtAcc(_fix.hAcc)}',
+                                  style: const TextStyle(
+                                    color: Colors.cyanAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'ΔV: ${_fmtAcc(_fix.vAcc)}',
+                                  style: const TextStyle(
+                                    color: Colors.cyanAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'CORS: ${_corsBaseDistanceKm == null ? '—' : '${_corsBaseDistanceKm!.toStringAsFixed(1)} km'}',
+                                  style: TextStyle(
+                                    color: corsColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -7869,6 +7994,12 @@ class _SatelliteSignal {
   }
 }
 
+Color _satelliteSnrColor(double snr) {
+  if (snr >= 35) return Colors.greenAccent;
+  if (snr >= 25) return Colors.amberAccent;
+  return Colors.lightBlueAccent;
+}
+
 class _SkyplotPainter extends CustomPainter {
   _SkyplotPainter(this.satellites);
 
@@ -7877,55 +8008,62 @@ class _SkyplotPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.shortestSide * 0.46;
-    final grid = Paint()
+    final radius = size.shortestSide * 0.40;
+    final ringPaint = Paint()
       ..color = Colors.white38
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
+    final minorSpokePaint = Paint()
+      ..color = Colors.white12
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.8;
+
     for (final elevation in const [0, 30, 60]) {
-      final fraction = 1 - elevation / 90;
-      canvas.drawCircle(center, radius * fraction, grid);
-      if (elevation > 0) {
-        final label = TextPainter(
-          text: TextSpan(
-            text: '${elevation}°',
-            style: const TextStyle(fontSize: 8, color: Colors.white60),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        label.paint(
-          canvas,
-          Offset(center.dx + 3, center.dy - radius * fraction - 9),
-        );
-      }
-    }
-    canvas.drawLine(
-      Offset(center.dx - radius, center.dy),
-      Offset(center.dx + radius, center.dy),
-      grid,
-    );
-    canvas.drawLine(
-      Offset(center.dx, center.dy - radius),
-      Offset(center.dx, center.dy + radius),
-      grid,
-    );
-    final labels = ['N', 'E', 'S', 'W'];
-    final positions = [
-      Offset(center.dx - 4, center.dy - radius - 14),
-      Offset(center.dx + radius + 3, center.dy - 5),
-      Offset(center.dx - 3, center.dy + radius + 3),
-      Offset(center.dx - radius - 14, center.dy - 5),
-    ];
-    for (var i = 0; i < labels.length; i++) {
-      final text = TextPainter(
+      final r = radius * (1 - elevation / 90);
+      canvas.drawCircle(center, r, ringPaint);
+      final label = TextPainter(
         text: TextSpan(
-          text: labels[i],
-          style: const TextStyle(fontSize: 10, color: Colors.white70),
+          text: '$elevation°',
+          style: const TextStyle(fontSize: 8.5, color: Colors.white70),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      text.paint(canvas, positions[i]);
+      label.paint(canvas, Offset(center.dx + 3, center.dy - r + 2));
     }
+
+    const azLabels = [
+      'N', '30', '60', 'E', '120', '150', 'S', '210', '240', 'W', '300', '330',
+    ];
+    for (var i = 0; i < 12; i++) {
+      final deg = i * 30.0;
+      final rad = deg * pi / 180;
+      final isCardinal = i % 3 == 0;
+      canvas.drawLine(
+        center,
+        Offset(center.dx + radius * sin(rad), center.dy - radius * cos(rad)),
+        isCardinal ? ringPaint : minorSpokePaint,
+      );
+      final tp = TextPainter(
+        text: TextSpan(
+          text: azLabels[i],
+          style: TextStyle(
+            fontSize: isCardinal ? 10.5 : 8.5,
+            fontWeight: isCardinal ? FontWeight.w800 : FontWeight.w500,
+            color: isCardinal ? Colors.white : Colors.white70,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final labelDist = radius + 12;
+      tp.paint(
+        canvas,
+        Offset(
+          center.dx + labelDist * sin(rad) - tp.width / 2,
+          center.dy - labelDist * cos(rad) - tp.height / 2,
+        ),
+      );
+    }
+
     for (final satellite in satellites) {
       final angle = satellite.azimuth * pi / 180;
       final distance = radius * (1 - satellite.elevation / 90);
@@ -7933,27 +8071,65 @@ class _SkyplotPainter extends CustomPainter {
         center.dx + distance * sin(angle),
         center.dy - distance * cos(angle),
       );
-      final marker = Paint()
-        ..color = satellite.usedInFix
-            ? Colors.greenAccent
-            : satellite.snr >= 35
-            ? Colors.greenAccent
-            : satellite.snr >= 25
-                ? Colors.orangeAccent
-                : Colors.lightBlueAccent;
-      canvas.drawCircle(point, satellite.usedInFix ? 4.5 : 3.5, marker);
+      final color = _satelliteSnrColor(satellite.snr);
+      final used = satellite.usedInFix;
+      final r = used ? 5.0 : 4.5;
+      final paint = Paint()
+        ..color = color
+        ..style = used ? PaintingStyle.fill : PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+
+      switch (satellite.talker) {
+        case 'R' || 'GL':
+          final path = Path()
+            ..moveTo(point.dx, point.dy - r)
+            ..lineTo(point.dx + r * 0.95, point.dy + r * 0.8)
+            ..lineTo(point.dx - r * 0.95, point.dy + r * 0.8)
+            ..close();
+          canvas.drawPath(path, paint);
+        case 'E' || 'GA':
+          canvas.drawRect(
+            Rect.fromCenter(center: point, width: r * 1.8, height: r * 1.8),
+            paint,
+          );
+        case 'B' || 'GB' || 'BD':
+          final path = Path()
+            ..moveTo(point.dx, point.dy - r * 1.1)
+            ..lineTo(point.dx + r * 1.1, point.dy)
+            ..lineTo(point.dx, point.dy + r * 1.1)
+            ..lineTo(point.dx - r * 1.1, point.dy)
+            ..close();
+          canvas.drawPath(path, paint);
+        case 'S' || 'SB' || 'GS':
+          final starPaint = Paint()
+            ..color = used ? color : color.withOpacity(0.75)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = used ? 2.2 : 1.2
+            ..strokeCap = StrokeCap.round;
+          for (var k = 0; k < 3; k++) {
+            final a = k * pi / 3;
+            canvas.drawLine(
+              Offset(point.dx - r * cos(a), point.dy - r * sin(a)),
+              Offset(point.dx + r * cos(a), point.dy + r * sin(a)),
+              starPaint,
+            );
+          }
+        default:
+          canvas.drawCircle(point, r, paint);
+      }
+
       final id = TextPainter(
         text: TextSpan(
           text: satellite.displayId,
-          style: const TextStyle(
-            fontSize: 8,
-            color: Colors.white,
-            fontWeight: FontWeight.w700,
+          style: TextStyle(
+            fontSize: 7.5,
+            color: used ? Colors.white : Colors.white70,
+            fontWeight: used ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      id.paint(canvas, Offset(point.dx + 5, point.dy - id.height / 2));
+      id.paint(canvas, Offset(point.dx + r + 2, point.dy - id.height / 2));
     }
   }
 
@@ -8013,13 +8189,7 @@ class _SignalBarsPainter extends CustomPainter {
       final paint = Paint()
         ..color = satellite == null
             ? Colors.white24
-            : satellite.usedInFix
-                ? Colors.greenAccent
-                : satellite.snr >= 35
-                ? Colors.greenAccent
-                : satellite.snr >= 25
-                    ? Colors.orangeAccent
-                    : Colors.lightBlueAccent;
+            : _satelliteSnrColor(satellite.snr);
       canvas.drawRect(
         Rect.fromLTWH(
           i * (barWidth + gap),
