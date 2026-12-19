@@ -42,6 +42,8 @@ class GnssFix {
 
 class NmeaParser {
   final GnssFix _current = GnssFix();
+  final Map<String, Set<int>> _gsaInUseByConstellation =
+      <String, Set<int>>{};
   bool _hasGst = false;
 
   GnssFix? parseLine(String line) {
@@ -70,7 +72,16 @@ class NmeaParser {
         _current.lon = lon;
       }
       _current.fixQuality = q;
-      _current.sats = sats;
+      final gsaSatCount =
+          _gsaInUseByConstellation.values.fold<int>(
+        0,
+        (count, ids) => count + ids.length,
+      );
+      if (gsaSatCount == 0) {
+        _current.sats = sats;
+      } else {
+        _current.sats = gsaSatCount;
+      }
       _current.hdop = hdop;
       if (alt != null) _current.alt = alt;
       if (geoidSeparation != null) {
@@ -87,6 +98,29 @@ class NmeaParser {
       final pdop = double.tryParse(parts[15]);
       final hdop = double.tryParse(parts[16]);
       final vdop = double.tryParse(parts[17]);
+      final constellation = type.startsWith('GP')
+          ? 'GP'
+          : type.startsWith('GL')
+              ? 'GL'
+              : type.startsWith('GA')
+                  ? 'GA'
+                  : type.startsWith('GB')
+                      ? 'GB'
+                      : type.startsWith('GN')
+                          ? 'GN'
+                          : type.substring(0, 2);
+      final constellationIds = <int>{};
+      for (var index = 3; index <= 14 && index < parts.length; index++) {
+        final id = int.tryParse(parts[index]);
+        if (id != null && id > 0) {
+          constellationIds.add(id);
+        }
+      }
+      _gsaInUseByConstellation[constellation] = constellationIds;
+      _current.sats = _gsaInUseByConstellation.values.fold<int>(
+        0,
+        (count, ids) => count + ids.length,
+      );
       _current.pdop = pdop != null && pdop.isFinite ? pdop : 99.9;
       _current.hdop = hdop != null && hdop.isFinite ? hdop : 99.9;
       _current.vdop = vdop != null && vdop.isFinite ? vdop : 99.9;

@@ -278,6 +278,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _ntripHeaderDone = false;
   bool _ntripWanted = false;
   Timer? _ntripRetry;
+  Timer? _supervisorHeartbeat;
+  final NtripDataWatchdog _ntripDataWatchdog =
+      NtripDataWatchdog(timeout: Duration(seconds: 4));
+  StreamSubscription<dynamic>? _usbDeviceSub;
+  bool _usbAttached = true;
+  bool _usbDisconnected = false;
+  int _batteryLevel = 100;
+  DateTime _lastBatteryRead = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastSupervisorSetState = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _lowPowerMode = false;
+  String _supervisorUsbMessage = '';
   final RtcmBaseStationParser _rtcmBaseStationParser =
       RtcmBaseStationParser();
   ({double latitude, double longitude})? _corsBasePosition;
@@ -290,6 +301,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   static const EventChannel _compassChannel = EventChannel('mfplus/compass');
   static const EventChannel _gnssStatusChannel = EventChannel(
     'mfplus/gnss_status',
+  );
+  static const EventChannel _usbDeviceChannel = EventChannel(
+    'mfplus/usb_device',
   );
   late final Stream<double> _compassStream = _compassChannel
       .receiveBroadcastStream()
@@ -309,6 +323,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _loadAllPrefs();
     unawaited(_initTts());
     _startInternalGpsFallback();
+    _startUsbDeviceHeartbeat();
     _startWatchdog();
   }
 
@@ -863,21 +878,109 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   // ---- GNSS / Watchdog / Serial -------------------------------------------
 
   void _startWatchdog() {
-    _watchdogTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    _watchdogTimer?.cancel();
+    _watchdogTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!mounted) return;
+      final now = DateTime.now();
       if (_roverConnected && _lastRoverPacketTime != null) {
-        final diff = DateTime.now().difference(_lastRoverPacketTime!).inSeconds;
-        if (diff >= 3 && !_usingInternalGps) {
-          setState(() => _usingInternalGps = true);
-          _handleFixQualityTransition();
+        final missingFor =
+            now.difference(_lastRoverPacketTime!).inMilliseconds;
+        if (missingFor >= 1500 && !_usingInternalGps) {
+          final reason = _connMode == 'USB'
+              ? 'USB Disconnected'
+              : 'Bluetooth Disconnected';
+          _switchToPhoneGps(reason);
         }
+      }
+      if (_ntripDataWatchdog.isStalled(connected: _ntripConnected)) {
+        _recoverStalledNtrip();
+      }
+      if (now.difference(_lastBatteryRead).inSeconds >= 10) {
+        unawaited(_readBatteryLevel());
       }
       final wasFixed = _isRtkFixed;
       _refreshGnssQuality();
       if (wasFixed != _isRtkFixed) {
-        if (mounted) setState(() {});
+        setState(() {});
         _handleFixQualityTransition();
       }
     });
+  }
+
+  void _startUsbDeviceHeartbeat() {
+    _usbDeviceSub?.cancel();
+    _usbDeviceSub = _usbDeviceChannel.receiveBroadcastStream().listen(
+      (event) {
+        if (!mounted) return;
+        final value = event?.toString();
+        if (value == 'usb_detached') {
+          _switchToPhoneGps('USB Disconnected');
+        } else if (value == 'usb_attached') {
+          _usbAttached = true;
+          _usbDisconnected = false;
+          _supervisorUsbMessage = '';
+          if (_connMode == 'USB' && !_roverConnected) {
+            unawaited(_connectUsb());
+          }
+          setState(() {});
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  void _switchToPhoneGps(String reason) {
+    if (!mounted) return;
+    final needsStateChange =
+        !_usingInternalGps || _supervisorUsbMessage != reason;
+    if (needsStateChange) {
+      setState(() {
+        _usingInternalGps = true;
+        _supervisorUsbMessage = reason;
+        if (_connMode == 'USB') {
+          _usbDisconnected = reason == 'USB Disconnected';
+          _roverConnected = false;
+          unawaited(_usbSub?.cancel());
+          _usbSub = null;
+          unawaited(_usbPort?.close());
+          _usbPort = null;
+        }
+      });
+    }
+    if (_ntripConnected) {
+      _stopNtrip(status: 'Stopped: GNSS fallback');
+    }
+    _toast(reason, seconds: 3);
+  }
+
+  void _recoverStalledNtrip() {
+    if (!_ntripWanted || !_ntripConnected) return;
+    _ntripDataWatchdog.clear();
+    _ntripRetry?.cancel();
+    _supervisorHeartbeat?.cancel();
+    _usbDeviceSub?.cancel();
+    _ntripSocket?.destroy();
+    _ntripSocket = null;
+    setState(() {
+      _ntripConnected = false;
+      _ntripStatus = 'RTCM stalled. Reconnecting...';
+    });
+    _scheduleNtripRetry('RTCM data stalled');
+  }
+
+  Future<void> _readBatteryLevel() async {
+    _lastBatteryRead = DateTime.now();
+    try {
+      final value =
+          await _bgChannel.invokeMethod<int>('getBatteryLevel');
+      if (value == null || !mounted) return;
+      setState(() {
+        _batteryLevel = value.clamp(0, 100).toInt();
+        _lowPowerMode = _batteryLevel < 15;
+      });
+    } catch (_) {
+      // Android BatteryManager is optional on unsupported builds.
+    }
   }
 
   Future<void> _startInternalGpsFallback() async {
@@ -1115,9 +1218,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final id = int.tryParse(fields[index]);
       if (id != null && id > 0) usedIds.add(id);
     }
-    _usedSatelliteIds
-      ..clear()
-      ..addAll(usedIds);
+    _usedSatelliteIds.addAll(usedIds);
     for (final entry in _satelliteSignals.entries.toList()) {
       final satellite = entry.value;
       _satelliteSignals[entry.key] = _SatelliteSignal(
@@ -1402,6 +1503,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     setState(() => _ntripStatus = 'Connecting...');
     _ntripHeader.clear();
     _ntripHeaderDone = false;
+    _ntripDataWatchdog.clear();
     _rtcmBaseStationParser.clear();
     _corsBasePosition = null;
     _lastGgaSent = DateTime.fromMillisecondsSinceEpoch(0);
@@ -1480,6 +1582,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     if (payload.isNotEmpty) {
       _lastCorrectionPacketTime = DateTime.now();
+      _ntripDataWatchdog.markData();
       final basePosition = _rtcmBaseStationParser.addBytes(payload);
       if (basePosition != null) {
         final previous = _corsBasePosition;
@@ -1533,7 +1636,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _speak('CORS disconnected.');
     }
     _ntripRetry?.cancel();
-    _ntripRetry = Timer(const Duration(seconds: 5), _startNtrip);
+    _ntripRetry = Timer(const Duration(seconds: 1), _startNtrip);
   }
 
   void _stopNtrip({String status = 'Disconnected', bool announce = false}) {
@@ -1541,6 +1644,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final wasWanted = _ntripWanted;
     _ntripWanted = false;
     _lastCorrectionPacketTime = null;
+    _ntripDataWatchdog.clear();
     _corsBasePosition = null;
     _rtcmBaseStationParser.clear();
     _ntripRetry?.cancel();
@@ -4993,23 +5097,165 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   ) {
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Container(
+        height: 34,
+        constraints: const BoxConstraints(minWidth: 42),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 15, color: color),
             const SizedBox(width: 2),
-            Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 9,
+                    height: 1.0,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _showAppDoctor() async {
+    final findings = AppSupervisorEngine.diagnose(
+      AppSupervisorSnapshot(
+        roverConnected: _roverConnected,
+        usingPhoneGps: _usingInternalGps,
+        usbConnected: _usbAttached,
+        bluetoothConnected: _btConn != null,
+        usbDisconnected: _usbDisconnected,
+        gnssFresh: _isRecentReceiverValue(_lastRoverPacketTime),
+        rtKFixed: _isRtkFixed,
+        satelliteCount: _fix.sats,
+        pdop: _fix.pdop,
+        ntripWanted: _ntripWanted,
+        ntripConnected: _ntripConnected,
+        correctionFresh: _isRecentReceiverValue(_lastCorrectionPacketTime),
+        corsBaseDistanceKm: _corsBaseDistanceKm,
+        batteryLevel: _batteryLevel,
+        lowPowerMode: _lowPowerMode,
+        projectLocked: _projectLocked,
+        savedPointCount: _savedPoints.length,
+        stakeoutActive: _stakeIndex != null || _cogoStakeTarget != null,
+        layerCount: _layers.layers.length,
+        incompleteGeoreferenceCount: _layers.layers
+            .where(
+              (layer) =>
+                  (layer.isLocalDxf && !layer.dxfGeoreferenced) ||
+                  (layer.kind == LayerKind.image && layer.imageBounds == null),
+            )
+            .length,
+        ttsReady: _ttsReady,
+        databaseReady: true,
+      ),
+    );
+    for (final finding in findings) {
+      if (finding.autoFixType == _SupervisorAutoFix.usbReconnect) {
+        finding.autoFix = () async {
+          if (_connMode == 'USB') await _connectUsb();
+        };
+      } else if (finding.autoFixType == _SupervisorAutoFix.corsReconnect) {
+        finding.autoFix = () async {
+          _stopNtrip(status: 'Auto-fix restart');
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          await _toggleNtrip();
+        };
+      } else if (finding.autoFixType == _SupervisorAutoFix.phoneGps) {
+        finding.autoFix = () async {
+          _switchToPhoneGps('Phone GPS fallback');
+        };
+      } else if (finding.autoFixType == _SupervisorAutoFix.tts) {
+        finding.autoFix = () async {
+          await _initTts();
+          _toast('TTS engine initialized');
+        };
+      } else if (finding.autoFixType == _SupervisorAutoFix.powerMode) {
+        finding.autoFix = () async {
+          setState(() {
+            _lowPowerMode = true;
+            _batteryLevel = math.min(_batteryLevel, 14);
+          });
+          await _syncBackgroundService();
+          _toast('Low-power mode enabled');
+        };
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.psychology_alt, color: Colors.cyanAccent),
+            SizedBox(width: 8),
+            Text('AI Assistant / App Doctor'),
+          ],
+        ),
+        content: SizedBox(
+          width: 380,
+          height: 440,
+          child: ListView(
+            children: [
+              for (final finding in findings)
+                Card(
+                  color: finding.critical
+                      ? const Color(0xFF4A1F25)
+                      : const Color(0xFF172A32),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          finding.title,
+                          style: TextStyle(
+                            color: finding.critical
+                                ? Colors.redAccent
+                                : Colors.cyanAccent,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(finding.hindiAdvice),
+                        if (finding.autoFix != null) ...[
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              onPressed: () async {
+                                Navigator.pop(ctx);
+                                await finding.autoFix!();
+                              },
+                              icon: const Icon(Icons.auto_fix_high),
+                              label: const Text('1-Tap Auto-Fix'),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }
@@ -7176,13 +7422,21 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         Icons.sensors,
                         _liveFixColor(),
                         _showGnssConnectionDialog,
-                        'GNSS',
+                        _usbDisconnected
+                            ? 'USB Disconnected'
+                            : 'GNSS',
                       ),
                       _compactStatusButton(
                         Icons.cloud,
                         corsColor,
                         _showCorsDialog,
                         _corsDistanceLabel,
+                      ),
+                      _compactStatusButton(
+                        Icons.psychology_alt,
+                        Colors.cyanAccent,
+                        _showAppDoctor,
+                        'AI',
                       ),
                       Expanded(
                         child: InkWell(
@@ -7306,6 +7560,226 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ),
       ),
     );
+  }
+}
+
+enum _SupervisorAutoFix {
+  usbReconnect,
+  phoneGps,
+  corsReconnect,
+  tts,
+  powerMode,
+}
+
+class AppSupervisorSnapshot {
+  const AppSupervisorSnapshot({
+    required this.roverConnected,
+    required this.usingPhoneGps,
+    required this.usbConnected,
+    required this.bluetoothConnected,
+    required this.usbDisconnected,
+    required this.gnssFresh,
+    required this.rtKFixed,
+    required this.satelliteCount,
+    required this.pdop,
+    required this.ntripWanted,
+    required this.ntripConnected,
+    required this.correctionFresh,
+    required this.corsBaseDistanceKm,
+    required this.batteryLevel,
+    required this.lowPowerMode,
+    required this.projectLocked,
+    required this.savedPointCount,
+    required this.stakeoutActive,
+    required this.layerCount,
+    required this.incompleteGeoreferenceCount,
+    required this.ttsReady,
+    required this.databaseReady,
+  });
+
+  final bool roverConnected;
+  final bool usingPhoneGps;
+  final bool usbConnected;
+  final bool bluetoothConnected;
+  final bool usbDisconnected;
+  final bool gnssFresh;
+  final bool rtKFixed;
+  final int satelliteCount;
+  final double pdop;
+  final bool ntripWanted;
+  final bool ntripConnected;
+  final bool correctionFresh;
+  final double? corsBaseDistanceKm;
+  final int batteryLevel;
+  final bool lowPowerMode;
+  final bool projectLocked;
+  final int savedPointCount;
+  final bool stakeoutActive;
+  final int layerCount;
+  final int incompleteGeoreferenceCount;
+  final bool ttsReady;
+  final bool databaseReady;
+}
+
+class _SupervisorFinding {
+  _SupervisorFinding({
+    required this.title,
+    required this.hindiAdvice,
+    required this.critical,
+    this.autoFixType,
+  });
+
+  final String title;
+  final String hindiAdvice;
+  final bool critical;
+  final _SupervisorAutoFix? autoFixType;
+  Future<void> Function()? autoFix;
+}
+
+class AppSupervisorEngine {
+  static List<_SupervisorFinding> diagnose(AppSupervisorSnapshot s) {
+    final findings = <_SupervisorFinding>[];
+
+    if (s.usbDisconnected || (!s.roverConnected && s.bluetoothConnected == false)) {
+      findings.add(_SupervisorFinding(
+        title: 'Hardware / GNSS',
+        hindiAdvice:
+            'Hardware में कमी: बाहरी रोवर जुड़ा नहीं है। असली कारण USB कनेक्शन या Bluetooth लिंक बंद है। '
+            'केबल फिर लगाएँ या Bluetooth चुनें; ऐप अभी Phone GPS fallback में जा सकता है.',
+        critical: s.usbDisconnected,
+        autoFixType: s.usbConnected
+            ? _SupervisorAutoFix.usbReconnect
+            : _SupervisorAutoFix.phoneGps,
+      ));
+    } else if (!s.gnssFresh) {
+      findings.add(_SupervisorFinding(
+        title: 'GNSS Data Flow',
+        hindiAdvice:
+            'GNSS डेटा 1.5 सेकंड से नहीं आ रहा। असली कारण हो सकता है USB timeout, wrong baud/ke प्रसारण बंद। '
+            'केबल दोबारा लगाएँ या 460800 baud जाँचें; यहाँ Phone GPS fallback सुरक्षित रहेगा.',
+        critical: true,
+        autoFixType: _SupervisorAutoFix.phoneGps,
+      ));
+    } else {
+      findings.add(_SupervisorFinding(
+        title: 'Hardware / GNSS',
+        hindiAdvice:
+            s.rtKFixed
+                ? 'रोवर डेटा समय पर है और RTK Fixed स्थिति ठीक है। ${s.satelliteCount} सक्रिय satellites, PDOP ${s.pdop.toStringAsFixed(1)}।'
+                : 'रोवर डेटा आ रहा है; RTK अभी Fixed नहीं है। satellites ${s.satelliteCount}, PDOP ${s.pdop.toStringAsFixed(1)}—CORS और खुला आकाश जाँचें.',
+        critical: false,
+      ));
+    }
+
+    if (s.ntripWanted) {
+      findings.add(
+        s.ntripConnected && s.correctionFresh
+            ? _SupervisorFinding(
+                title: 'CORS / NTRIP',
+                hindiAdvice:
+                    s.corsBaseDistanceKm == null
+                        ? 'CORS डेटा बह रहा है, लेकिन बेस स्थिति अभी RTCM में नहीं मिली। Mountpoint मान्य है; इसलिए दूरी तब तक नहीं दिखाई जाएगी.'
+                        : 'CORS डेटा ठीक बह रहा है। बेस से दूरी ${s.corsBaseDistanceKm!.toStringAsFixed(1)} km है.',
+                critical: false,
+              )
+            : _SupervisorFinding(
+                title: 'CORS / NTRIP',
+                hindiAdvice:
+                    'CORS RTCM डेटा रुक गया है या कनेक्शन अधूरा है। असली कारण internet/mountpoint या socket timeout हो सकता है।'
+                    ' ऑटो-रीकनेक्शन चालू है.',
+                critical: true,
+                autoFixType: _SupervisorAutoFix.corsReconnect,
+              ),
+      );
+    } else {
+      findings.add(_SupervisorFinding(
+        title: 'CORS / NTRIP',
+        hindiAdvice:
+            'CORS अभी बंद है। RTK सुधार नहीं मिलेंगे; सत्यापित Host, Port और Mountpoint डालकर CORS शुरू करें.',
+        critical: false,
+      ));
+    }
+
+    if (s.incompleteGeoreferenceCount > 0) {
+      findings.add(_SupervisorFinding(
+        title: 'Map / Georeferencing',
+        hindiAdvice:
+            '${s.incompleteGeoreferenceCount} image/DXF लेयर में Georeferencing अधूरी है। असली कारण कम control points या लागू न करना है।'
+            ' पहले सभी लेयर के लिए GCP जोड़कर Apply करें.',
+        critical: true,
+      ));
+    } else {
+      findings.add(_SupervisorFinding(
+        title: 'Map / Georeferencing',
+        hindiAdvice:
+            'Map modules ठीक हैं। सक्रिय लेयरें ${s.layerCount} हैं; DXF/KML/KML और वेक्टर rendering पर कोई अधूरी Georeferencing नहीं मिली.',
+        critical: false,
+      ));
+    }
+
+    if (s.savedPointCount == 0) {
+      findings.add(_SupervisorFinding(
+        title: 'Survey / Stakeout / COGO',
+        hindiAdvice:
+            'Survey में कोई रिकॉर्डेड point नहीं है। असली कमी saved points की है; Record Point करें, तभी Stakeout और COGO सहज चलेगा.',
+        critical: false,
+      ));
+    } else {
+      findings.add(_SupervisorFinding(
+        title: 'Survey / Stakeout / COGO',
+        hindiAdvice:
+            s.projectLocked
+                ? 'Project Locked है; data सुरक्षित है पर editing/change बंद है. ${s.savedPointCount} recorded points हैं।'
+                : s.stakeoutActive
+                    ? 'Stakeout/COGO target सक्रिय है और ${s.savedPointCount} saved points उपलब्ध हैं.'
+                    : '${s.savedPointCount} saved points हैं और project editing की स्थिति ठीक है.',
+        critical: false,
+      ));
+    }
+
+    if (!s.ttsReady) {
+      findings.add(_SupervisorFinding(
+        title: 'Bhu Meter / Storage / TTS',
+        hindiAdvice:
+            'TTS आवाज़ इंजन तैयार नहीं है। असली कारण engine initialize न होना या भाषा उपलब्ध न होना हो सकता है.',
+        critical: false,
+        autoFixType: _SupervisorAutoFix.tts,
+      ));
+    } else {
+      findings.add(_SupervisorFinding(
+        title: 'Bhu Meter / Storage / TTS',
+        hindiAdvice:
+            'Bhu Meter और database/storage उपलब्ध हैं। TTS engine तैयार है; export और area-calculation modules usable हैं.',
+        critical: false,
+      ));
+    }
+
+    if (s.batteryLevel < 15 || s.lowPowerMode) {
+      findings.add(_SupervisorFinding(
+        title: 'Power / Memory',
+        hindiAdvice:
+            'बैटरी ${s.batteryLevel}% या उससे कम है। भारी map rebuild/logging से battery drain हो सकता है; low-power throttle चलाएँ.',
+        critical: true,
+        autoFixType: _SupervisorAutoFix.powerMode,
+      ));
+    } else {
+      findings.add(_SupervisorFinding(
+        title: 'Power / Memory',
+        hindiAdvice:
+            'बैटरी ${s.batteryLevel}% है। Memory और background rebuild सामान्य सीमाओं में रखें; heavy zoom पर simplification सक्रिय रखें.',
+        critical: false,
+      ));
+    }
+
+    if (!s.databaseReady) {
+      findings.add(_SupervisorFinding(
+        title: 'Database',
+        hindiAdvice:
+            'Project database response नहीं दे रही। असली कारण storage permission या file lock हो सकता है.',
+        critical: true,
+      ));
+    }
+    return findings;
   }
 }
 

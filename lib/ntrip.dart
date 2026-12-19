@@ -4,6 +4,24 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+class NtripDataWatchdog {
+  NtripDataWatchdog({this.timeout = const Duration(seconds: 4)});
+
+  final Duration timeout;
+  DateTime? _lastDataAt;
+
+  void markData() => _lastDataAt = DateTime.now();
+
+  void clear() => _lastDataAt = null;
+
+  bool isStalled({required bool connected}) {
+    if (!connected) return false;
+    final last = _lastDataAt;
+    return last != null &&
+        DateTime.now().difference(last) >= timeout;
+  }
+}
+
 class NtripClient {
   Socket? _s;
   bool connected = false;
