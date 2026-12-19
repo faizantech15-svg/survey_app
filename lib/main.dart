@@ -2709,12 +2709,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
     Future<String?> _pickTextFile(List<String> extensions) async {
       final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: extensions,
+        type: FileType.any,
         withData: false,
       );
       if (result == null || result.files.isEmpty) return null;
       final file = result.files.single;
+      final ext = file.name.contains('.')
+          ? file.name.split('.').last.toLowerCase()
+          : '';
+      if (!extensions.map((e) => e.toLowerCase()).contains(ext)) {
+        throw FormatException('Unsupported file type: .$ext');
+      }
       // withData: false -> file.bytes is always null (dead fallback branch); path is used.
       if (file.bytes != null) return utf8.decode(file.bytes!);
       final path = file.path;

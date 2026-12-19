@@ -2,12 +2,14 @@ import 'package:latlong2/latlong.dart' hide Path;
 import 'dart:ui' as ui;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' show Archive, ArchiveFile, ZipDecoder;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -95,39 +97,203 @@ class MapLayer {
   SpatialBoundsIndex? dxfTextIndex;
 
   List<Polyline>? _lineBoundsSource;
+  int _lineCountForCache = -1;
   List<LatLngBounds?> _lineBoundsCache = const [];
+  Float64List lineBboxes = Float64List(0); // [minLat, maxLat, minLon, maxLon]
+  SpatialBoundsIndex? _lineIndex;
   List<Polyline>? _vectorLinesSource;
   List<Polygon>? _polygonBoundsSource;
+  int _polygonCountForCache = -1;
   List<LatLngBounds?> _polygonBoundsCache = const [];
+  Float64List polygonBboxes = Float64List(0); // [minLat, maxLat, minLon, maxLon]
   List<Polygon>? _vectorPolygonsSource;
   VectorSegmentIndex? _vectorSegmentIndex;
+  List<Polygon>? _polygonIndexSource;
+  int _polygonIndexCount = -1;
   SpatialBoundsIndex? _polygonIndex;
   SpatialBoundsIndex? _labelIndex;
+  Float64List labelBboxes = Float64List(0); // [minLat, maxLat, minLon, maxLon]
   List<MapTextLabel>? _labelIndexSource;
+  int _labelCountForCache = -1;
   List<List<Offset>>? _segmentDxfSource;
   bool? _segmentDxfGeoreferenced;
   int _segmentCountCache = 0;
 
   void indexVectorBounds() {
-    if (!identical(_lineBoundsSource, lines) ||
-        !identical(_polygonBoundsSource, polygons)) {
+    final linesChanged = !identical(_lineBoundsSource, lines) ||
+        _lineCountForCache != lines.length ||
+        lineBboxes.length != lines.length * 4;
+    final polygonsChanged = !identical(_polygonBoundsSource, polygons) ||
+        _polygonCountForCache != polygons.length ||
+        polygonBboxes.length != polygons.length * 4;
+    final needSegmentIndex = _vectorSegmentIndex == null ||
+        !identical(_vectorLinesSource, lines) ||
+        !identical(_vectorPolygonsSource, polygons);
+
+    if (linesChanged) {
       _lineBoundsSource = lines;
-      _lineBoundsCache = [
-        for (final line in lines) _boundsForLatLngs(line.points),
-      ];
+      _lineCountForCache = lines.length;
+      final newLineBboxes = Float64List(lines.length * 4);
+      final lineLonLatBounds =
+          lines.length > 256 ? Float64List(lines.length * 4) : null;
+      for (var index = 0; index < lines.length; index++) {
+        final offset = index * 4;
+        var south = double.infinity;
+        var north = double.negativeInfinity;
+        var west = double.infinity;
+        var east = double.negativeInfinity;
+        for (final pt in lines[index].points) {
+          final lat = pt.latitude;
+          final lon = pt.longitude;
+          if (!lat.isFinite ||
+              !lon.isFinite ||
+              lat < -90 ||
+              lat > 90 ||
+              lon < -180 ||
+              lon > 180) {
+            continue;
+          }
+          if (lat < south) south = lat;
+          if (lat > north) north = lat;
+          if (lon < west) west = lon;
+          if (lon > east) east = lon;
+        }
+        if (south.isFinite &&
+            north.isFinite &&
+            west.isFinite &&
+            east.isFinite) {
+          newLineBboxes[offset] = south;
+          newLineBboxes[offset + 1] = north;
+          newLineBboxes[offset + 2] = west;
+          newLineBboxes[offset + 3] = east;
+          if (lineLonLatBounds != null) {
+            lineLonLatBounds[offset] = west;
+            lineLonLatBounds[offset + 1] = south;
+            lineLonLatBounds[offset + 2] = east;
+            lineLonLatBounds[offset + 3] = north;
+          }
+        } else {
+          newLineBboxes[offset] = double.nan;
+          newLineBboxes[offset + 1] = double.nan;
+          newLineBboxes[offset + 2] = double.nan;
+          newLineBboxes[offset + 3] = double.nan;
+          if (lineLonLatBounds != null) {
+            lineLonLatBounds[offset] = double.nan;
+            lineLonLatBounds[offset + 1] = double.nan;
+            lineLonLatBounds[offset + 2] = double.nan;
+            lineLonLatBounds[offset + 3] = double.nan;
+          }
+        }
+      }
+      _lineBoundsCache = const [];
+      lineBboxes = newLineBboxes;
+      _lineIndex = lineLonLatBounds != null
+          ? SpatialBoundsIndex.fromBounds(lineLonLatBounds)
+          : null;
+    } else if (lines.length > 256 && _lineIndex == null) {
+      final lineLonLatBounds = Float64List(lines.length * 4);
+      for (var index = 0; index < lines.length; index++) {
+        final offset = index * 4;
+        lineLonLatBounds[offset] = lineBboxes[offset + 2];
+        lineLonLatBounds[offset + 1] = lineBboxes[offset];
+        lineLonLatBounds[offset + 2] = lineBboxes[offset + 3];
+        lineLonLatBounds[offset + 3] = lineBboxes[offset + 1];
+      }
+      _lineIndex = SpatialBoundsIndex.fromBounds(lineLonLatBounds);
+    }
+
+    if (polygonsChanged) {
       _polygonBoundsSource = polygons;
-      _polygonBoundsCache = [
-        for (final polygon in polygons)
-          _boundsForLatLngs([
-            ...polygon.points,
-            for (final hole in polygon.holePointsList ?? const <List<LatLng>>[])
-              ...hole,
-          ]),
-      ];
+      _polygonCountForCache = polygons.length;
+      final newPolyBboxes = Float64List(polygons.length * 4);
+      final needPolygonIndex = _polygonIndex == null ||
+          !identical(_polygonIndexSource, polygons) ||
+          _polygonIndexCount != polygons.length;
+      final polygonBounds =
+          needPolygonIndex ? Float64List(polygons.length * 4) : null;
+      for (var index = 0; index < polygons.length; index++) {
+        final polygon = polygons[index];
+        final offset = index * 4;
+        var south = double.infinity;
+        var north = double.negativeInfinity;
+        var west = double.infinity;
+        var east = double.negativeInfinity;
+        for (final pt in polygon.points) {
+          final lat = pt.latitude;
+          final lon = pt.longitude;
+          if (!lat.isFinite ||
+              !lon.isFinite ||
+              lat < -90 ||
+              lat > 90 ||
+              lon < -180 ||
+              lon > 180) {
+            continue;
+          }
+          if (lat < south) south = lat;
+          if (lat > north) north = lat;
+          if (lon < west) west = lon;
+          if (lon > east) east = lon;
+        }
+        for (final hole in polygon.holePointsList ?? const <List<LatLng>>[]) {
+          for (final pt in hole) {
+            final lat = pt.latitude;
+            final lon = pt.longitude;
+            if (!lat.isFinite ||
+                !lon.isFinite ||
+                lat < -90 ||
+                lat > 90 ||
+                lon < -180 ||
+                lon > 180) {
+              continue;
+            }
+            if (lat < south) south = lat;
+            if (lat > north) north = lat;
+            if (lon < west) west = lon;
+            if (lon > east) east = lon;
+          }
+        }
+        if (south.isFinite &&
+            north.isFinite &&
+            west.isFinite &&
+            east.isFinite) {
+          newPolyBboxes[offset] = south;
+          newPolyBboxes[offset + 1] = north;
+          newPolyBboxes[offset + 2] = west;
+          newPolyBboxes[offset + 3] = east;
+          if (polygonBounds != null) {
+            polygonBounds[offset] = west;
+            polygonBounds[offset + 1] = south;
+            polygonBounds[offset + 2] = east;
+            polygonBounds[offset + 3] = north;
+          }
+        } else {
+          newPolyBboxes[offset] = double.nan;
+          newPolyBboxes[offset + 1] = double.nan;
+          newPolyBboxes[offset + 2] = double.nan;
+          newPolyBboxes[offset + 3] = double.nan;
+          if (polygonBounds != null) {
+            polygonBounds[offset] = double.nan;
+            polygonBounds[offset + 1] = double.nan;
+            polygonBounds[offset + 2] = double.nan;
+            polygonBounds[offset + 3] = double.nan;
+          }
+        }
+      }
+      _polygonBoundsCache = const [];
+      polygonBboxes = newPolyBboxes;
+      if (polygonBounds != null) {
+        _polygonIndex = SpatialBoundsIndex.fromBounds(polygonBounds);
+        _polygonIndexSource = polygons;
+        _polygonIndexCount = polygons.length;
+      }
+    }
+
+    if (needSegmentIndex) {
+      _vectorLinesSource = lines;
+      _vectorPolygonsSource = polygons;
       final paths = <List<LatLng>>[
         for (final line in lines) line.points,
-        for (final polygon in polygons)
-          _closedRing(polygon.points),
+        for (final polygon in polygons) _closedRing(polygon.points),
         for (final polygon in polygons)
           for (final hole in polygon.holePointsList ?? const <List<LatLng>>[])
             _closedRing(hole),
@@ -135,60 +301,95 @@ class MapLayer {
       _vectorSegmentIndex = VectorSegmentIndex.fromSegments(
         _flattenLatLngSegments(paths),
       );
-      final polygonBounds = Float64List(polygons.length * 4);
-      for (var index = 0; index < polygons.length; index++) {
-        final polygon = polygons[index];
+    }
+
+    if (!identical(_labelIndexSource, textLabels) ||
+        _labelCountForCache != textLabels.length ||
+        labelBboxes.length != textLabels.length * 4) {
+      _labelIndexSource = textLabels;
+      _labelCountForCache = textLabels.length;
+      final newLabelBboxes = Float64List(textLabels.length * 4);
+      final labelBoundsLonLat = Float64List(textLabels.length * 4);
+      for (var index = 0; index < textLabels.length; index++) {
+        final pt = textLabels[index].point;
         final offset = index * 4;
-        final bounds = _boundsForLatLngs([
-          ...polygon.points,
-          for (final hole in polygon.holePointsList ?? const <List<LatLng>>[])
-            ...hole,
-        ]);
-        if (bounds == null) {
-          polygonBounds[offset] = double.nan;
-          polygonBounds[offset + 1] = double.nan;
-          polygonBounds[offset + 2] = double.nan;
-          polygonBounds[offset + 3] = double.nan;
+        if (pt.latitude.isFinite && pt.longitude.isFinite) {
+          newLabelBboxes[offset] = pt.latitude;
+          newLabelBboxes[offset + 1] = pt.latitude;
+          newLabelBboxes[offset + 2] = pt.longitude;
+          newLabelBboxes[offset + 3] = pt.longitude;
+          labelBoundsLonLat[offset] = pt.longitude;
+          labelBoundsLonLat[offset + 1] = pt.latitude;
+          labelBoundsLonLat[offset + 2] = pt.longitude;
+          labelBoundsLonLat[offset + 3] = pt.latitude;
         } else {
-          polygonBounds[offset] = bounds.west;
-          polygonBounds[offset + 1] = bounds.south;
-          polygonBounds[offset + 2] = bounds.east;
-          polygonBounds[offset + 3] = bounds.north;
+          newLabelBboxes[offset] = double.nan;
+          newLabelBboxes[offset + 1] = double.nan;
+          newLabelBboxes[offset + 2] = double.nan;
+          newLabelBboxes[offset + 3] = double.nan;
+          labelBoundsLonLat[offset] = double.nan;
+          labelBoundsLonLat[offset + 1] = double.nan;
+          labelBoundsLonLat[offset + 2] = double.nan;
+          labelBoundsLonLat[offset + 3] = double.nan;
         }
       }
-      _polygonIndex = SpatialBoundsIndex.fromBounds(
-        polygonBounds,
-      );
-    }
-    if (!identical(_labelIndexSource, textLabels)) {
-      _labelIndexSource = textLabels;
-      _labelIndex = SpatialBoundsIndex.fromPoints([
-        for (final label in textLabels)
-          [label.point.longitude, label.point.latitude],
-      ]);
+      labelBboxes = newLabelBboxes;
+      _labelIndex = SpatialBoundsIndex.fromBounds(labelBoundsLonLat);
     }
   }
 
   void installPrebuiltIndexes({
     required VectorSegmentIndex segments,
     required SpatialBoundsIndex polygons,
+    Float64List? prebuiltLineBboxes,
+    SpatialBoundsIndex? prebuiltLineIndex,
+    Float64List? prebuiltPolygonBboxes,
   }) {
     _vectorLinesSource = lines;
     _vectorPolygonsSource = this.polygons;
-    _lineBoundsSource = lines;
-    _lineBoundsCache = List<LatLngBounds?>.filled(lines.length, null);
-    _polygonBoundsSource = this.polygons;
-    _polygonBoundsCache =
-        List<LatLngBounds?>.filled(this.polygons.length, null);
     _vectorSegmentIndex = segments;
     _polygonIndex = polygons;
+    _polygonIndexSource = this.polygons;
+    _polygonIndexCount = this.polygons.length;
+    if (prebuiltLineBboxes != null &&
+        prebuiltLineBboxes.length == lines.length * 4) {
+      _lineBoundsSource = lines;
+      _lineCountForCache = lines.length;
+      lineBboxes = prebuiltLineBboxes;
+      _lineBoundsCache = const [];
+      _lineIndex = prebuiltLineIndex;
+    } else {
+      _lineBoundsSource = null;
+      _lineCountForCache = -1;
+      _lineBoundsCache = const [];
+      lineBboxes = Float64List(0);
+      _lineIndex = null;
+    }
+    if (prebuiltPolygonBboxes != null &&
+        prebuiltPolygonBboxes.length == this.polygons.length * 4) {
+      _polygonBoundsSource = this.polygons;
+      _polygonCountForCache = this.polygons.length;
+      polygonBboxes = prebuiltPolygonBboxes;
+      _polygonBoundsCache = const [];
+    } else {
+      _polygonBoundsSource = null;
+      _polygonCountForCache = -1;
+      _polygonBoundsCache = const [];
+      polygonBboxes = Float64List(0);
+    }
     _labelIndexSource = null;
+    _labelCountForCache = -1;
     _segmentDxfSource = dxfSourceLines;
     _segmentDxfGeoreferenced = dxfGeoreferenced;
     _segmentCountCache = segments.segmentCount +
         (isLocalDxf && !dxfGeoreferenced
             ? (dxfSegmentIndex?.segmentCount ?? 0)
             : 0);
+  }
+
+  SpatialBoundsIndex? get lineIndex {
+    indexVectorBounds();
+    return _lineIndex;
   }
 
   VectorSegmentIndex get vectorSegmentIndex {
@@ -208,11 +409,39 @@ class MapLayer {
 
   List<LatLngBounds?> get lineBounds {
     indexVectorBounds();
+    if (_lineBoundsCache.length != lines.length) {
+      final cache = List<LatLngBounds?>.filled(lines.length, null);
+      for (var i = 0; i < lines.length; i++) {
+        final offset = i * 4;
+        final s = lineBboxes[offset];
+        if (s.isFinite) {
+          cache[i] = LatLngBounds(
+            LatLng(s, lineBboxes[offset + 2]),
+            LatLng(lineBboxes[offset + 1], lineBboxes[offset + 3]),
+          );
+        }
+      }
+      _lineBoundsCache = cache;
+    }
     return _lineBoundsCache;
   }
 
   List<LatLngBounds?> get polygonBounds {
     indexVectorBounds();
+    if (_polygonBoundsCache.length != polygons.length) {
+      final cache = List<LatLngBounds?>.filled(polygons.length, null);
+      for (var i = 0; i < polygons.length; i++) {
+        final offset = i * 4;
+        final s = polygonBboxes[offset];
+        if (s.isFinite) {
+          cache[i] = LatLngBounds(
+            LatLng(s, polygonBboxes[offset + 2]),
+            LatLng(polygonBboxes[offset + 1], polygonBboxes[offset + 3]),
+          );
+        }
+      }
+      _polygonBoundsCache = cache;
+    }
     return _polygonBoundsCache;
   }
 
@@ -235,11 +464,25 @@ class MapLayer {
 
   List<Polyline> visibleLines(LatLngBounds? bounds) {
     if (bounds == null) return lines;
-    final indexedBounds = lineBounds;
+    indexVectorBounds();
+    final vSouth = bounds.south;
+    final vNorth = bounds.north;
+    final vWest = bounds.west;
+    final vEast = bounds.east;
+    if (_lineIndex != null) {
+      final ids = _lineIndex!.query(vWest, vSouth, vEast, vNorth);
+      return [
+        for (final index in ids)
+          if (index >= 0 && index < lines.length) lines[index],
+      ];
+    }
     return [
       for (var index = 0; index < lines.length; index++)
-        if (indexedBounds[index] != null &&
-            _boundsOverlap(indexedBounds[index]!, bounds))
+        if (lineBboxes[index * 4].isFinite &&
+            lineBboxes[index * 4 + 1] >= vSouth &&
+            lineBboxes[index * 4] <= vNorth &&
+            lineBboxes[index * 4 + 3] >= vWest &&
+            lineBboxes[index * 4 + 2] <= vEast)
           lines[index],
     ];
   }
@@ -251,10 +494,10 @@ class MapLayer {
       bounds.south,
       bounds.east,
       bounds.north,
-    ).toSet();
+    );
     return [
-      for (var index = 0; index < polygons.length; index++)
-        if (visibleIds.contains(index)) polygons[index],
+      for (final index in visibleIds)
+        if (index >= 0 && index < polygons.length) polygons[index],
     ];
   }
 }
@@ -635,6 +878,9 @@ class _Geo {
   final List<LatLng> pts = [];
   VectorSegmentIndex? segmentIndex;
   SpatialBoundsIndex? polygonIndex;
+  Float64List? lineBboxes;
+  SpatialBoundsIndex? lineIndex;
+  Float64List? polygonBboxes;
 }
 
 Offset _rawCoord(dynamic c) {
@@ -762,11 +1008,58 @@ _RawGeo _parseKmlRaw(String text) {
   return out;
 }
 
+String _extractKmlFromKmz(Uint8List bytes) {
+  final Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(bytes);
+  } catch (e) {
+    throw FormatException('Invalid or corrupted KMZ archive: $e');
+  }
+  ArchiveFile? docKml;
+  ArchiveFile? largestKml;
+  for (final file in archive) {
+    if (!file.isFile) continue;
+    final normalized = file.name.replaceAll('\\', '/').toLowerCase();
+    if (normalized.startsWith('__macosx/') || !normalized.endsWith('.kml')) {
+      continue;
+    }
+    if ((normalized == 'doc.kml' || normalized.endsWith('/doc.kml')) &&
+        file.size > 0) {
+      docKml = file;
+      break;
+    }
+    if (largestKml == null || file.size > largestKml.size) {
+      largestKml = file;
+    }
+  }
+  final chosen = docKml ?? largestKml;
+  if (chosen == null) {
+    throw const FormatException('No .kml file found inside KMZ archive.');
+  }
+  final dynamic rawContent = chosen.content;
+  final List<int> kmlBytes;
+  if (rawContent is Uint8List) {
+    kmlBytes = rawContent;
+  } else if (rawContent is List<int>) {
+    kmlBytes = rawContent;
+  } else {
+    throw const FormatException('Could not read inner KML file from KMZ.');
+  }
+  if (kmlBytes.isEmpty) {
+    throw const FormatException('Inner KML file inside KMZ is empty.');
+  }
+  return utf8.decode(kmlBytes, allowMalformed: true);
+}
+
 Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
   final extension = input['extension']! as String;
   final bytes = input['bytes']! as Uint8List;
-  final text = utf8.decode(bytes, allowMalformed: true);
-  final raw = extension == 'kml' ? _parseKmlRaw(text) : _parseGeoJsonRaw(text);
+  final text = extension == 'kmz'
+      ? _extractKmlFromKmz(bytes)
+      : utf8.decode(bytes, allowMalformed: true);
+  final raw = (extension == 'kml' || extension == 'kmz')
+      ? _parseKmlRaw(text)
+      : _parseGeoJsonRaw(text);
 
   var minX = double.infinity;
   var maxX = double.negativeInfinity;
@@ -893,29 +1186,86 @@ Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
   final vectorIndex = VectorSegmentIndex.fromSegments(
     _flattenLatLngSegments(vectorPaths),
   );
+  final lineBboxes = Float64List(geo.lines.length * 4);
+  final lineLonLatBounds =
+      geo.lines.length > 256 ? Float64List(geo.lines.length * 4) : null;
+  for (var lineIdx = 0; lineIdx < geo.lines.length; lineIdx++) {
+    final line = geo.lines[lineIdx];
+    final offset = lineIdx * 4;
+    var west = double.infinity;
+    var east = double.negativeInfinity;
+    var south = double.infinity;
+    var north = double.negativeInfinity;
+    for (final point in line) {
+      final lat = point.latitude;
+      final lon = point.longitude;
+      if (!lat.isFinite || !lon.isFinite) continue;
+      if (lon < west) west = lon;
+      if (lon > east) east = lon;
+      if (lat < south) south = lat;
+      if (lat > north) north = lat;
+    }
+    if (west.isFinite && east.isFinite && south.isFinite && north.isFinite) {
+      lineBboxes[offset] = south;
+      lineBboxes[offset + 1] = north;
+      lineBboxes[offset + 2] = west;
+      lineBboxes[offset + 3] = east;
+      if (lineLonLatBounds != null) {
+        lineLonLatBounds[offset] = west;
+        lineLonLatBounds[offset + 1] = south;
+        lineLonLatBounds[offset + 2] = east;
+        lineLonLatBounds[offset + 3] = north;
+      }
+    } else {
+      lineBboxes[offset] = double.nan;
+      lineBboxes[offset + 1] = double.nan;
+      lineBboxes[offset + 2] = double.nan;
+      lineBboxes[offset + 3] = double.nan;
+      if (lineLonLatBounds != null) {
+        lineLonLatBounds[offset] = double.nan;
+        lineLonLatBounds[offset + 1] = double.nan;
+        lineLonLatBounds[offset + 2] = double.nan;
+        lineLonLatBounds[offset + 3] = double.nan;
+      }
+    }
+  }
+
+  final polygonBboxes = Float64List(geo.polys.length * 4);
   final polygonBounds = Float64List(geo.polys.length * 4);
   for (var polygonIndex = 0;
       polygonIndex < geo.polys.length;
       polygonIndex++) {
     final polygon = geo.polys[polygonIndex];
     final offset = polygonIndex * 4;
-    final points = polygon.expand((ring) => ring);
     var west = double.infinity;
     var east = double.negativeInfinity;
     var south = double.infinity;
     var north = double.negativeInfinity;
-    for (final point in points) {
-      west = math.min(west, point.longitude);
-      east = math.max(east, point.longitude);
-      south = math.min(south, point.latitude);
-      north = math.max(north, point.latitude);
+    for (final ring in polygon) {
+      for (final point in ring) {
+        final lat = point.latitude;
+        final lon = point.longitude;
+        if (!lat.isFinite || !lon.isFinite) continue;
+        if (lon < west) west = lon;
+        if (lon > east) east = lon;
+        if (lat < south) south = lat;
+        if (lat > north) north = lat;
+      }
     }
     if (west.isFinite && east.isFinite && south.isFinite && north.isFinite) {
+      polygonBboxes[offset] = south;
+      polygonBboxes[offset + 1] = north;
+      polygonBboxes[offset + 2] = west;
+      polygonBboxes[offset + 3] = east;
       polygonBounds[offset] = west;
       polygonBounds[offset + 1] = south;
       polygonBounds[offset + 2] = east;
       polygonBounds[offset + 3] = north;
     } else {
+      polygonBboxes[offset] = double.nan;
+      polygonBboxes[offset + 1] = double.nan;
+      polygonBboxes[offset + 2] = double.nan;
+      polygonBboxes[offset + 3] = double.nan;
       polygonBounds[offset] = double.nan;
       polygonBounds[offset + 1] = double.nan;
       polygonBounds[offset + 2] = double.nan;
@@ -941,6 +1291,11 @@ Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
       for (final point in geo.pts) [point.latitude, point.longitude],
     ],
     'segmentIndex': vectorIndex.toTransfer(),
+    'lineBboxes': lineBboxes,
+    'lineIndex': lineLonLatBounds != null
+        ? SpatialBoundsIndex.fromBounds(lineLonLatBounds).toTransfer()
+        : null,
+    'polygonBboxes': polygonBboxes,
     'polygonIndex': SpatialBoundsIndex.fromBounds(
       polygonBounds,
     ).toTransfer(),
@@ -959,6 +1314,7 @@ _Geo _decodeGeoTransfer(Map<String, Object?> data) {
           ],
       ];
 
+  final lineIndexTransfer = data['lineIndex'] as Map<String, Object?>?;
   final geo = _Geo()
     ..lines.addAll(decodeLines(data['lines']! as List))
     ..polys.addAll([
@@ -974,10 +1330,15 @@ _Geo _decodeGeoTransfer(Map<String, Object?> data) {
     ]);
   geo
     ..segmentIndex = VectorSegmentIndex.fromTransfer(
-    data['segmentIndex']! as Map<String, Object?>,
+      data['segmentIndex']! as Map<String, Object?>,
     )
+    ..lineBboxes = data['lineBboxes'] as Float64List?
+    ..lineIndex = lineIndexTransfer == null
+        ? null
+        : SpatialBoundsIndex.fromTransfer(lineIndexTransfer)
+    ..polygonBboxes = data['polygonBboxes'] as Float64List?
     ..polygonIndex = SpatialBoundsIndex.fromTransfer(
-    data['polygonIndex']! as Map<String, Object?>,
+      data['polygonIndex']! as Map<String, Object?>,
     );
   return geo;
 }
@@ -999,6 +1360,9 @@ MapLayer _vectorLayer(
   List<LatLng> pts, {
   VectorSegmentIndex? indexedSegments,
   SpatialBoundsIndex? indexedPolygons,
+  Float64List? prebuiltLineBboxes,
+  SpatialBoundsIndex? prebuiltLineIndex,
+  Float64List? prebuiltPolygonBboxes,
   LatLngBounds? extentOverride,
 }) {
   var hasCoordinates = false;
@@ -1067,6 +1431,9 @@ MapLayer _vectorLayer(
     layer.installPrebuiltIndexes(
       segments: indexedSegments,
       polygons: indexedPolygons,
+      prebuiltLineBboxes: prebuiltLineBboxes,
+      prebuiltLineIndex: prebuiltLineIndex,
+      prebuiltPolygonBboxes: prebuiltPolygonBboxes,
     );
   } else {
     layer.indexVectorBounds();
@@ -1698,6 +2065,7 @@ class _ImportSheet extends StatelessWidget {
           text: dxf.textStrings[text],
         ),
     ];
+    layer.indexVectorBounds();
     return layer;
   }
 
@@ -1754,25 +2122,21 @@ class _ImportSheet extends StatelessWidget {
 
   Future<void> _import(BuildContext ctx, String type) async {
     final messenger = ScaffoldMessenger.of(host);
-    if (type == 'dwg') {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Convert to DXF first')),
-      );
-      return;
+    if (ctx.mounted) {
+      Navigator.of(ctx).pop();
+      await Future<void>.delayed(Duration.zero);
     }
+    if (!host.mounted) return;
     final exts = _types[type]!;
-    final useAnyPicker =
-        type == 'dxf' || type == 'raster' || type == 'kml' || type == 'geojson';
     FilePickerResult? res;
     try {
       res = await FilePicker.platform.pickFiles(
-        type: useAnyPicker ? FileType.any : FileType.custom,
-        allowedExtensions: useAnyPicker ? null : exts,
+        type: FileType.any,
         withData: false,
       );
     } catch (e) {
       debugPrint('Map import [file picker] failed: $e');
-      if (ctx.mounted) {
+      if (host.mounted) {
         messenger.showSnackBar(
           SnackBar(
             content: Text('File picker failed: ${_errText(e)}'),
@@ -1782,7 +2146,7 @@ class _ImportSheet extends StatelessWidget {
       }
       return;
     }
-    if (res == null || res.files.isEmpty || !ctx.mounted) return;
+    if (res == null || res.files.isEmpty || !host.mounted) return;
     final selectedFile = res.files.single;
     final path = selectedFile.path;
     if (path == null) {
@@ -1791,18 +2155,35 @@ class _ImportSheet extends StatelessWidget {
       );
       return;
     }
-    final name = selectedFile.name;
-    final ext = name.split('.').last.toLowerCase();
+    String extractExt(String value) =>
+        value.contains('.') ? value.split('.').last.toLowerCase().trim() : '';
+    final name = selectedFile.name.isNotEmpty
+        ? selectedFile.name
+        : path.split(RegExp(r'[/\\]')).last;
+    final nameExt = extractExt(name);
+    final ext = nameExt.isNotEmpty
+        ? nameExt
+        : (selectedFile.extension != null &&
+                selectedFile.extension!.trim().isNotEmpty
+            ? selectedFile.extension!.toLowerCase().trim()
+            : extractExt(path));
     if (!exts.contains(ext)) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Unsupported file type: .$ext')),
+        SnackBar(
+          content: Text(
+            'Unsupported file type: ${ext.isEmpty ? '(no extension)' : '.$ext'}',
+          ),
+        ),
       );
       return;
     }
-    if (ext == 'kmz') {
+    if (type == 'dwg') {
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text('KMZ import requires unzipping. Save as KML first.'),
+        SnackBar(
+          content: Text(
+            'Selected "$name". Binary DWG cannot be parsed directly — convert to ASCII DXF first.',
+          ),
+          duration: const Duration(seconds: 5),
         ),
       );
       return;
@@ -1813,7 +2194,7 @@ class _ImportSheet extends StatelessWidget {
     try {
       if (type == 'dxf') {
         final bytes = await File(path).readAsBytes();
-        if (!ctx.mounted) return;
+        if (!host.mounted) return;
         if (bytes.length > 22 &&
             utf8.decode(bytes.sublist(0, 22), allowMalformed: true) ==
                 'AutoCAD Binary DXF\r\n') {
@@ -1833,7 +2214,7 @@ class _ImportSheet extends StatelessWidget {
           VectorSegmentIndex? accumulatedSegments;
           try {
             await _busy(
-              ctx,
+              host,
               () async {
                 for (var index = 0; index < chunks.length; index++) {
                   final part = await parseDxfBytesIsolate(chunks[index].bytes);
@@ -1910,13 +2291,13 @@ class _ImportSheet extends StatelessWidget {
           }
           geometryStreamed = addedEarlyLayer;
         } else {
-          parsedDxf = await _busy(ctx, () => parseDxfBytesIsolate(bytes));
+          parsedDxf = await _busy(host, () => parseDxfBytesIsolate(bytes));
         }
-        if (!ctx.mounted) return;
+        if (!host.mounted) return;
         final DxfData dxf =
-            parsedDxf ?? await _busy(ctx, () => parseDxfBytesIsolate(bytes));
+            parsedDxf ?? await _busy(host, () => parseDxfBytesIsolate(bytes));
         if (geometryStreamed) {
-          // The layer was published on its first batch and updated in place.
+          layer?.indexVectorBounds();
         } else {
         if (!dxf.minX.isFinite ||
             !dxf.maxX.isFinite ||
@@ -2013,12 +2394,13 @@ class _ImportSheet extends StatelessWidget {
                   ),
                   text: dxf.textStrings[text],
                 ),
-            ];
+            ]
+            ..indexVectorBounds();
         }
         }
       } else if (type == 'kml' || type == 'geojson') {
         final parsed = await _busy(
-          ctx,
+          host,
           () async => compute(
             _parseVectorFileIsolate,
             {
@@ -2027,7 +2409,7 @@ class _ImportSheet extends StatelessWidget {
             },
           ),
         );
-        if (!ctx.mounted) return;
+        if (!host.mounted) return;
         final isLocalRaw = parsed['isLocal'] == true;
         final isUtm = parsed['isUtm'] == true;
         if (isLocalRaw) {
@@ -2088,6 +2470,9 @@ class _ImportSheet extends StatelessWidget {
             geo.pts,
             indexedSegments: geo.segmentIndex,
             indexedPolygons: geo.polygonIndex,
+            prebuiltLineBboxes: geo.lineBboxes,
+            prebuiltLineIndex: geo.lineIndex,
+            prebuiltPolygonBboxes: geo.polygonBboxes,
           );
           final expectedCenter =
               initialImageBounds?.center ?? const LatLng(25.99, 86.46);
@@ -2138,7 +2523,7 @@ class _ImportSheet extends StatelessWidget {
           }
         }
       } else if (type == 'mbtiles') {
-        layer = await _busy(ctx, () async {
+        layer = await _busy(host, () async {
           final src = await MbtilesSource.open(path);
           final l = MapLayer(
             id: lm.nextId(),
@@ -2152,7 +2537,7 @@ class _ImportSheet extends StatelessWidget {
         });
       } else {
         if (ext == 'pdf') {
-          layer = await _loadPdf(ctx, path, name, messenger);
+          layer = await _loadPdf(host, path, name, messenger);
           if (layer == null) return;
         } else {
           final provider = ResizeImage.resizeIfNeeded(
@@ -2173,14 +2558,14 @@ class _ImportSheet extends StatelessWidget {
       if (e is _ImportStepFailure) return;
       if (addedEarlyLayer && layer != null) lm.remove(layer!);
       debugPrint('Map import failed: $e');
-      if (ctx.mounted) {
+      if (host.mounted) {
         messenger.showSnackBar(
           SnackBar(content: Text('Import failed: ${_errText(e)}')),
         );
       }
       return;
     }
-    if (!ctx.mounted) return;
+    if (!host.mounted) return;
     final importedLayer = layer;
     if (importedLayer == null) return;
     final needsGeoreference =
@@ -2188,13 +2573,11 @@ class _ImportSheet extends StatelessWidget {
             (importedLayer.kind == LayerKind.image &&
                 importedLayer.imageBounds == null);
     if (needsGeoreference) {
-      Navigator.of(ctx).pop();
       final georeferenced =
           await onNeedsGeoreference?.call(importedLayer) ?? false;
       if (!georeferenced || !host.mounted) return;
     }
     if (!addedEarlyLayer) lm.add(importedLayer);
-    if (!needsGeoreference && ctx.mounted) Navigator.of(ctx).pop();
     onLoaded?.call();
     messenger.showSnackBar(
       SnackBar(content: Text('Loaded layer: ${importedLayer.name}')),
@@ -2256,7 +2639,7 @@ class _ImportSheet extends StatelessWidget {
               icon: Icons.polyline,
               color: Colors.cyanAccent,
               title: 'KML/KMZ (.kml, .kmz)',
-              subtitle: 'WGS84 points, lines & polygons (.kml supported)',
+              subtitle: 'WGS84 points, lines & polygons (.kml & .kmz)',
               type: 'kml',
             ),
             _tile(
@@ -3530,8 +3913,133 @@ class _DxfPreviewPainter extends CustomPainter {
       oldDelegate.transformationController != transformationController;
 }
 
-class _GpuSpatialVectorLayer extends StatelessWidget {
+class _VectorLabelPainterCache {
+  _VectorLabelPainterCache({this.maxEntries = 512});
+
+  final int maxEntries;
+  final LinkedHashMap<String, TextPainter> _entries =
+      LinkedHashMap<String, TextPainter>();
+
+  static const TextStyle _labelStyle = TextStyle(
+    color: Colors.white,
+    fontSize: 10.5,
+    fontWeight: FontWeight.w600,
+    shadows: [Shadow(color: Colors.black, blurRadius: 2.5)],
+  );
+
+  TextPainter getOrLayout(String text) {
+    final hit = _entries.remove(text);
+    if (hit != null) {
+      _entries[text] = hit;
+      return hit;
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: _labelStyle),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '\u2026',
+    )..layout(maxWidth: 110.0);
+    _entries[text] = painter;
+    while (_entries.length > maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+    return painter;
+  }
+}
+
+class _Float32ListBuilder {
+  Float32List _data = Float32List(64);
+  int _length = 0;
+
+  void addPair(double x, double y) {
+    if (_length + 2 > _data.length) {
+      final grown = Float32List(_data.length * 2);
+      grown.setRange(0, _length, _data);
+      _data = grown;
+    }
+    _data[_length++] = x;
+    _data[_length++] = y;
+  }
+
+  Float32List view() => Float32List.sublistView(_data, 0, _length);
+}
+
+class _CachedFillBatch {
+  const _CachedFillBatch({required this.paint, required this.path});
+
+  final Paint paint;
+  final ui.Path path;
+}
+
+class _CachedStrokeBatch {
+  const _CachedStrokeBatch({
+    required this.paint,
+    required this.strokeWidth,
+    required this.path,
+  });
+
+  final Paint paint;
+  final double strokeWidth;
+  final ui.Path path;
+}
+
+class _CachedDotBatch {
+  const _CachedDotBatch({
+    required this.fillPaint,
+    required this.borderPaint,
+    required this.radius,
+    required this.borderWidth,
+    required this.rawPoints,
+  });
+
+  final Paint fillPaint;
+  final Paint? borderPaint;
+  final double radius;
+  final double borderWidth;
+  final Float32List rawPoints;
+}
+
+class _VectorRenderCache {
+  bool valid = false;
+  MapLayer? layer;
+  VectorSegmentIndex? segmentIndex;
+  SpatialBoundsIndex? polygonIndex;
+  SpatialBoundsIndex? lineIndex;
+  int lineCount = -1;
+  int polygonCount = -1;
+  int dotCount = -1;
+  int segmentCount = -1;
+  bool lowPowerMode = false;
+  double opacity = 1.0;
+  Size size = Size.zero;
+  LatLng cacheCenter = const LatLng(0, 0);
+  double cacheZoom = 0.0;
+  double cacheRotation = 0.0;
+  double cacheRefX = 0.0;
+  double cacheRefY = 0.0;
+  double cacheCenterMercYNorm = 0.0;
+  bool useFastMercator = false;
+  LatLngBounds? cachedBounds;
+  List<_CachedFillBatch> fillBatches = const [];
+  List<_CachedStrokeBatch> strokeBatches = const [];
+  List<_CachedDotBatch> dotBatches = const [];
+
+  void clear() {
+    valid = false;
+    layer = null;
+    segmentIndex = null;
+    polygonIndex = null;
+    lineIndex = null;
+    cachedBounds = null;
+    fillBatches = const [];
+    strokeBatches = const [];
+    dotBatches = const [];
+  }
+}
+
+class _GpuSpatialVectorLayer extends StatefulWidget {
   const _GpuSpatialVectorLayer({
+    super.key,
     required this.layer,
     required this.lowPowerMode,
   });
@@ -3540,14 +4048,40 @@ class _GpuSpatialVectorLayer extends StatelessWidget {
   final bool lowPowerMode;
 
   @override
+  State<_GpuSpatialVectorLayer> createState() => _GpuSpatialVectorLayerState();
+}
+
+class _GpuSpatialVectorLayerState extends State<_GpuSpatialVectorLayer> {
+  final _VectorRenderCache _cache = _VectorRenderCache();
+
+  @override
+  void didUpdateWidget(covariant _GpuSpatialVectorLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.layer, widget.layer)) {
+      _cache.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cache.clear();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final camera = MapCamera.of(context);
-    return CustomPaint(
-      size: Size.infinite,
-      painter: _GpuSpatialVectorPainter(
-        camera: camera,
-        layer: layer,
-        lowPowerMode: lowPowerMode,
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: Size.infinite,
+        isComplex: true,
+        willChange: true,
+        painter: _GpuSpatialVectorPainter(
+          camera: camera,
+          layer: widget.layer,
+          lowPowerMode: widget.lowPowerMode,
+          cache: _cache,
+        ),
       ),
     );
   }
@@ -3558,137 +4092,715 @@ class _GpuSpatialVectorPainter extends CustomPainter {
     required this.camera,
     required this.layer,
     required this.lowPowerMode,
+    required this.cache,
   })  : segmentIndex = layer.vectorSegmentIndex,
         polygonIndex = layer.polygonIndex,
-        polygons = layer.polygons;
+        lineIndex = layer.lineIndex,
+        labelIndex = layer.labelIndex,
+        lines = layer.lines,
+        polygons = layer.polygons,
+        dots = layer.dots,
+        textLabels = layer.textLabels,
+        lineBboxes = layer.lineBboxes,
+        polygonBboxes = layer.polygonBboxes,
+        labelBboxes = layer.labelBboxes,
+        lineCount = layer.lines.length,
+        polygonCount = layer.polygons.length,
+        dotCount = layer.dots.length,
+        labelCount = layer.textLabels.length,
+        opacity = layer.opacity.clamp(0.0, 1.0).toDouble();
+
+  static final _VectorLabelPainterCache _labelCache =
+      _VectorLabelPainterCache(maxEntries: 512);
+  static final Paint _labelBgPaint = Paint()..color = const Color(0x6B000000);
+  static const double _minLabelZoom = 17.5;
+  static const int _maxLabelsPerFrame = 120;
+  static const double _maxMercatorLat = 85.05112878;
+  static const double _degToRad = math.pi / 180.0;
+  static const double _fastCacheMaxZoom = 24.0;
+  static const double _maxZoomDriftForCache = 0.25;
 
   final MapCamera camera;
   final MapLayer layer;
   final bool lowPowerMode;
+  final _VectorRenderCache cache;
   final VectorSegmentIndex segmentIndex;
   final SpatialBoundsIndex polygonIndex;
+  final SpatialBoundsIndex? lineIndex;
+  final SpatialBoundsIndex labelIndex;
+  final List<Polyline> lines;
   final List<Polygon> polygons;
+  final List<CircleMarker> dots;
+  final List<MapTextLabel> textLabels;
+  final Float64List lineBboxes;
+  final Float64List polygonBboxes;
+  final Float64List labelBboxes;
+  final int lineCount;
+  final int polygonCount;
+  final int dotCount;
+  final int labelCount;
+  final double opacity;
+
+  static double _mercatorYNorm(double lat) {
+    final safeLat = lat < -_maxMercatorLat
+        ? -_maxMercatorLat
+        : (lat > _maxMercatorLat ? _maxMercatorLat : lat);
+    final s = math.sin(safeLat * _degToRad);
+    return -math.log((1.0 + s) / (1.0 - s)) / (4.0 * math.pi);
+  }
+
+  static Color _applyOpacity(Color color, double layerOpacity) {
+    if (layerOpacity >= 0.999) return color;
+    return color.withOpacity((color.opacity * layerOpacity).clamp(0.0, 1.0));
+  }
+
+  bool _canReuseCache(LatLngBounds rawVisible, Size size, double zoom) {
+    final cBounds = cache.cachedBounds;
+    if (!cache.valid || cBounds == null) return false;
+    if (!identical(cache.layer, layer) ||
+        !identical(cache.segmentIndex, segmentIndex) ||
+        !identical(cache.polygonIndex, polygonIndex) ||
+        !identical(cache.lineIndex, lineIndex)) {
+      return false;
+    }
+    if (cache.lineCount != lineCount ||
+        cache.polygonCount != polygonCount ||
+        cache.dotCount != dotCount ||
+        cache.segmentCount != segmentIndex.segmentCount ||
+        cache.lowPowerMode != lowPowerMode ||
+        cache.opacity != opacity ||
+        cache.size != size) {
+      return false;
+    }
+    if (!cache.useFastMercator ||
+        zoom > _fastCacheMaxZoom ||
+        camera.rotation != 0.0 ||
+        cache.cacheRotation != 0.0) {
+      return false;
+    }
+    if ((zoom - cache.cacheZoom).abs() > _maxZoomDriftForCache) {
+      return false;
+    }
+    return rawVisible.south >= cBounds.south &&
+        rawVisible.north <= cBounds.north &&
+        rawVisible.west >= cBounds.west &&
+        rawVisible.east <= cBounds.east;
+  }
+
+  void _rebuildCache(LatLngBounds rawVisible, Size size, double zoom) {
+    final bufferFraction =
+        (segmentIndex.segmentCount > 40000 || zoom < 14.0) ? 0.15 : 0.22;
+    final buffered = _bufferBounds(rawVisible, bufferFraction);
+    if (buffered == null) {
+      cache.clear();
+      return;
+    }
+    final qSouth = buffered.south;
+    final qNorth = buffered.north;
+    final qWest = buffered.west;
+    final qEast = buffered.east;
+
+    final useFastMercator = zoom <= _fastCacheMaxZoom && camera.rotation == 0.0;
+    final double worldSize =
+        useFastMercator ? 256.0 * math.pow(2.0, zoom).toDouble() : 0.0;
+    final double scale360 = worldSize / 360.0;
+    final double cLon = camera.center.longitude;
+    final double cLat = camera.center.latitude;
+    double refX = 0.0;
+    double refY = 0.0;
+    double cMercYNorm = 0.0;
+    // Cubic Taylor approximation around center latitude avoids sin/log per vertex.
+    final bool useTaylorY =
+        useFastMercator && cLat.abs() < 65.0 && (qNorth - qSouth) < 2.5;
+    double a1 = 0.0;
+    double a2 = 0.0;
+    double a3 = 0.0;
+    if (useFastMercator) {
+      final ref = camera.latLngToScreenPoint(camera.center);
+      refX = ref.x;
+      refY = ref.y;
+      cMercYNorm = _mercatorYNorm(cLat);
+      if (useTaylorY) {
+        final phi0 = cLat * _degToRad;
+        final sec = 1.0 / math.cos(phi0);
+        final tan = math.sin(phi0) * sec;
+        final sc = -worldSize / (2.0 * math.pi);
+        a1 = sc * sec * _degToRad;
+        a2 = sc * (0.5 * sec * tan) * _degToRad * _degToRad;
+        a3 = sc *
+            (sec * (1.0 + 2.0 * tan * tan) / 6.0) *
+            _degToRad *
+            _degToRad *
+            _degToRad;
+      }
+    }
+
+    double toScreenX(double lon, double lat) {
+      if (useFastMercator) return (lon - cLon) * scale360 + refX;
+      return camera.latLngToScreenPoint(LatLng(lat, lon)).x;
+    }
+
+    double toScreenY(double lon, double lat) {
+      if (useTaylorY) {
+        final dLat = lat - cLat;
+        return dLat * (a1 + dLat * (a2 + dLat * a3)) + refY;
+      }
+      if (useFastMercator) {
+        return (_mercatorYNorm(lat) - cMercYNorm) * worldSize + refY;
+      }
+      return camera.latLngToScreenPoint(LatLng(lat, lon)).y;
+    }
+
+    final double minSegPx = zoom < 14.0
+        ? (lowPowerMode ? 2.2 : 1.5)
+        : zoom < 16.0
+            ? (lowPowerMode ? 1.6 : 1.0)
+            : zoom < 18.0
+                ? (lowPowerMode ? 1.0 : 0.6)
+                : 0.0;
+    final double minSegPxSq = minSegPx * minSegPx;
+    final double padX = size.width * bufferFraction + 16.0;
+    final double padY = size.height * bufferFraction + 16.0;
+    final double cullMinX = -padX;
+    final double cullMaxX = size.width + padX;
+    final double cullMinY = -padY;
+    final double cullMaxY = size.height + padY;
+
+    final fillBatchMap = <int, ui.Path>{};
+    final strokeBatchMap =
+        <(int, int), ({Color color, double strokeWidth, ui.Path path})>{};
+
+    ui.Path getStrokePath(Color color, double strokeWidth) {
+      final key = (color.value, (strokeWidth * 10).round());
+      final existing = strokeBatchMap[key];
+      if (existing != null) return existing.path;
+      final path = ui.Path();
+      strokeBatchMap[key] = (
+        color: color,
+        strokeWidth: strokeWidth,
+        path: path,
+      );
+      return path;
+    }
+
+    void addRingToPath(ui.Path path, List<LatLng> ring, {required bool close}) {
+      if (ring.length < 2) return;
+      var started = false;
+      var lastX = 0.0;
+      var lastY = 0.0;
+      final lastIndex = ring.length - 1;
+      for (var i = 0; i < ring.length; i++) {
+        final pt = ring[i];
+        final lat = pt.latitude;
+        final lon = pt.longitude;
+        if (!lat.isFinite ||
+            !lon.isFinite ||
+            lat.abs() > 90 ||
+            lon.abs() > 180) {
+          continue;
+        }
+        final sx = toScreenX(lon, lat);
+        final sy = toScreenY(lon, lat);
+        if (!sx.isFinite || !sy.isFinite) continue;
+        if (!started) {
+          path.moveTo(sx, sy);
+          lastX = sx;
+          lastY = sy;
+          started = true;
+        } else {
+          final dx = sx - lastX;
+          final dy = sy - lastY;
+          if (minSegPxSq > 0.0 &&
+              i < lastIndex &&
+              dx * dx + dy * dy < minSegPxSq) {
+            continue;
+          }
+          path.lineTo(sx, sy);
+          lastX = sx;
+          lastY = sy;
+        }
+      }
+      if (started && close) path.close();
+    }
+
+    if (polygonCount > 0) {
+      final polygonIds = polygonIndex.query(qWest, qSouth, qEast, qNorth);
+      final hasPolyBboxes = polygonBboxes.length == polygonCount * 4;
+      final skipTinyPoly = zoom < 16.0;
+      for (final polygonId in polygonIds) {
+        if (polygonId < 0 || polygonId >= polygonCount) continue;
+        if (hasPolyBboxes) {
+          final base = polygonId * 4;
+          final minLat = polygonBboxes[base];
+          final maxLat = polygonBboxes[base + 1];
+          final minLon = polygonBboxes[base + 2];
+          final maxLon = polygonBboxes[base + 3];
+          if (!minLat.isFinite ||
+              maxLat < qSouth ||
+              minLat > qNorth ||
+              maxLon < qWest ||
+              minLon > qEast) {
+            continue;
+          }
+          if (skipTinyPoly) {
+            final pxW = (toScreenX(maxLon, minLat) - toScreenX(minLon, minLat)).abs();
+            final pxH = (toScreenY(minLon, maxLat) - toScreenY(minLon, minLat)).abs();
+            if (pxW < 0.5 && pxH < 0.5) continue;
+          }
+        }
+        final polygon = polygons[polygonId];
+        if (polygon.points.length < 3) continue;
+        final fillColor = polygon.color;
+        if (fillColor != null && fillColor.opacity > 0) {
+          final fillPath = fillBatchMap.putIfAbsent(
+            fillColor.value,
+            () => ui.Path()..fillType = PathFillType.evenOdd,
+          );
+          addRingToPath(fillPath, polygon.points, close: true);
+          for (final hole in polygon.holePointsList ?? const <List<LatLng>>[]) {
+            if (hole.length >= 3) addRingToPath(fillPath, hole, close: true);
+          }
+        }
+        if (polygon.borderStrokeWidth > 0 && polygon.borderColor.opacity > 0) {
+          final borderPath = getStrokePath(
+            polygon.borderColor,
+            polygon.borderStrokeWidth,
+          );
+          addRingToPath(borderPath, polygon.points, close: true);
+          for (final hole in polygon.holePointsList ?? const <List<LatLng>>[]) {
+            if (hole.length >= 3) addRingToPath(borderPath, hole, close: true);
+          }
+        }
+      }
+    }
+
+    if (lineCount > 0) {
+      final hasLineBboxes = lineBboxes.length == lineCount * 4;
+      final skipTinyLine = zoom < 16.0;
+      final Iterable<int> lineIds = lineIndex != null
+          ? lineIndex!.query(qWest, qSouth, qEast, qNorth)
+          : Iterable<int>.generate(lineCount);
+      for (final id in lineIds) {
+        if (id < 0 || id >= lineCount) continue;
+        if (hasLineBboxes) {
+          final base = id * 4;
+          final minLat = lineBboxes[base];
+          final maxLat = lineBboxes[base + 1];
+          final minLon = lineBboxes[base + 2];
+          final maxLon = lineBboxes[base + 3];
+          if (!minLat.isFinite ||
+              maxLat < qSouth ||
+              minLat > qNorth ||
+              maxLon < qWest ||
+              minLon > qEast) {
+            continue;
+          }
+          if (skipTinyLine) {
+            final pxW = (toScreenX(maxLon, minLat) - toScreenX(minLon, minLat)).abs();
+            final pxH = (toScreenY(minLon, maxLat) - toScreenY(minLon, minLat)).abs();
+            if (pxW < 0.5 && pxH < 0.5) continue;
+          }
+        }
+        final line = lines[id];
+        if (line.points.length < 2 ||
+            line.strokeWidth <= 0 ||
+            line.color.opacity <= 0) {
+          continue;
+        }
+        final path = getStrokePath(line.color, line.strokeWidth);
+        addRingToPath(path, line.points, close: false);
+      }
+    } else if (polygonCount == 0 && segmentIndex.segmentCount > 0) {
+      // Pre-indexed DXF / vector layer: merge visible segments into one ui.Path.
+      final segmentIds = segmentIndex.spatialIndex.query(
+        qWest,
+        qSouth,
+        qEast,
+        qNorth,
+      );
+      final lodStride = segmentIds.length > 40000
+          ? (zoom < 13.0
+              ? 8
+              : zoom < 15.0
+                  ? 3
+                  : 1)
+          : 1;
+      final batchPath = ui.Path();
+      var hasSegments = false;
+      var hasLast = false;
+      var lastX = 0.0;
+      var lastY = 0.0;
+      final vertices = segmentIndex.vertices;
+      for (var candidate = 0; candidate < segmentIds.length; candidate++) {
+        if (lodStride > 1 && candidate % lodStride != 0) continue;
+        final offset = segmentIds[candidate] * 4;
+        if (offset + 3 >= vertices.length) continue;
+        final x1 = vertices[offset];
+        final y1 = vertices[offset + 1];
+        final x2 = vertices[offset + 2];
+        final y2 = vertices[offset + 3];
+        if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
+          continue;
+        }
+        if (x1 == x2 && y1 == y2) continue;
+        final segMinLon = x1 < x2 ? x1 : x2;
+        final segMaxLon = x1 > x2 ? x1 : x2;
+        final segMinLat = y1 < y2 ? y1 : y2;
+        final segMaxLat = y1 > y2 ? y1 : y2;
+        if (segMaxLat < qSouth ||
+            segMinLat > qNorth ||
+            segMaxLon < qWest ||
+            segMinLon > qEast) {
+          continue;
+        }
+        final sx1 = toScreenX(x1, y1);
+        final sy1 = toScreenY(x1, y1);
+        final sx2 = toScreenX(x2, y2);
+        final sy2 = toScreenY(x2, y2);
+        if (!sx1.isFinite || !sy1.isFinite || !sx2.isFinite || !sy2.isFinite) {
+          continue;
+        }
+        if ((sx1 < cullMinX && sx2 < cullMinX) ||
+            (sx1 > cullMaxX && sx2 > cullMaxX) ||
+            (sy1 < cullMinY && sy2 < cullMinY) ||
+            (sy1 > cullMaxY && sy2 > cullMaxY)) {
+          continue;
+        }
+        if (minSegPxSq > 0.0) {
+          final dx = sx2 - sx1;
+          final dy = sy2 - sy1;
+          if (dx * dx + dy * dy < minSegPxSq) continue;
+        }
+        if (hasLast &&
+            (sx1 - lastX).abs() < 0.05 &&
+            (sy1 - lastY).abs() < 0.05) {
+          batchPath.lineTo(sx2, sy2);
+        } else {
+          batchPath.moveTo(sx1, sy1);
+          batchPath.lineTo(sx2, sy2);
+        }
+        lastX = sx2;
+        lastY = sy2;
+        hasLast = true;
+        hasSegments = true;
+      }
+      if (hasSegments) {
+        final color = lines.isNotEmpty
+            ? lines.first.color
+            : polygons.isNotEmpty
+                ? polygons.first.borderColor
+                : Colors.cyanAccent;
+        strokeBatchMap[(color.value, 12)] = (
+          color: color,
+          strokeWidth: 1.2,
+          path: batchPath,
+        );
+      }
+    }
+
+    final dotBatches = <_CachedDotBatch>[];
+    if (dotCount > 0) {
+      final dotBatchMap = <(int, int, int, int),
+          ({
+            Color color,
+            Color borderColor,
+            double radius,
+            double borderWidth,
+            _Float32ListBuilder pts,
+          })>{};
+      for (var i = 0; i < dotCount; i++) {
+        final dot = dots[i];
+        if (dot.radius <= 0) continue;
+        final lat = dot.point.latitude;
+        final lon = dot.point.longitude;
+        if (!lat.isFinite ||
+            !lon.isFinite ||
+            lat < qSouth ||
+            lat > qNorth ||
+            lon < qWest ||
+            lon > qEast) {
+          continue;
+        }
+        final sx = toScreenX(lon, lat);
+        final sy = toScreenY(lon, lat);
+        if (!sx.isFinite ||
+            !sy.isFinite ||
+            sx < cullMinX ||
+            sx > cullMaxX ||
+            sy < cullMinY ||
+            sy > cullMaxY) {
+          continue;
+        }
+        final bColor = dot.borderColor ?? Colors.transparent;
+        final key = (
+          dot.color.value,
+          bColor.value,
+          (dot.radius * 10).round(),
+          (dot.borderStrokeWidth * 10).round(),
+        );
+        final batch = dotBatchMap.putIfAbsent(
+          key,
+          () => (
+            color: dot.color,
+            borderColor: bColor,
+            radius: dot.radius,
+            borderWidth: dot.borderStrokeWidth,
+            pts: _Float32ListBuilder(),
+          ),
+        );
+        batch.pts.addPair(sx, sy);
+      }
+      for (final batch in dotBatchMap.values) {
+        final raw = batch.pts.view();
+        final borderPaint = batch.borderWidth > 0 && batch.borderColor.opacity > 0
+            ? (Paint()
+              ..color = _applyOpacity(batch.borderColor, opacity)
+              ..strokeWidth = (batch.radius + batch.borderWidth) * 2.0
+              ..strokeCap = StrokeCap.round)
+            : null;
+        final fillPaint = Paint()
+          ..color = _applyOpacity(batch.color, opacity)
+          ..strokeWidth = batch.radius * 2.0
+          ..strokeCap = StrokeCap.round;
+        dotBatches.add(
+          _CachedDotBatch(
+            fillPaint: fillPaint,
+            borderPaint: borderPaint,
+            radius: batch.radius,
+            borderWidth: batch.borderWidth,
+            rawPoints: raw,
+          ),
+        );
+      }
+    }
+
+    cache
+      ..valid = true
+      ..layer = layer
+      ..segmentIndex = segmentIndex
+      ..polygonIndex = polygonIndex
+      ..lineIndex = lineIndex
+      ..lineCount = lineCount
+      ..polygonCount = polygonCount
+      ..dotCount = dotCount
+      ..segmentCount = segmentIndex.segmentCount
+      ..lowPowerMode = lowPowerMode
+      ..opacity = opacity
+      ..size = size
+      ..cacheCenter = camera.center
+      ..cacheZoom = zoom
+      ..cacheRotation = camera.rotation
+      ..cacheRefX = refX
+      ..cacheRefY = refY
+      ..cacheCenterMercYNorm = cMercYNorm
+      ..useFastMercator = useFastMercator
+      ..cachedBounds = buffered
+      ..fillBatches = [
+        for (final entry in fillBatchMap.entries)
+          _CachedFillBatch(
+            paint: Paint()
+              ..color = _applyOpacity(Color(entry.key), opacity)
+              ..isAntiAlias = !lowPowerMode
+              ..style = PaintingStyle.fill,
+            path: entry.value,
+          ),
+      ]
+      ..strokeBatches = [
+        for (final batch in strokeBatchMap.values)
+          _CachedStrokeBatch(
+            paint: Paint()
+              ..color = _applyOpacity(batch.color, opacity)
+              ..strokeWidth = batch.strokeWidth
+              ..strokeJoin = StrokeJoin.round
+              ..strokeCap = StrokeCap.round
+              ..isAntiAlias = !lowPowerMode
+              ..style = PaintingStyle.stroke,
+            strokeWidth: batch.strokeWidth,
+            path: batch.path,
+          ),
+      ]
+      ..dotBatches = dotBatches;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final visible = _bufferBounds(camera.visibleBounds, 0.1);
-    if (visible == null) return;
-    final segmentIds = segmentIndex.spatialIndex.query(
-      visible.west,
-      visible.south,
-      visible.east,
-      visible.north,
-    );
-    final lodStride = camera.zoom < 14
-        ? 10
-        : camera.zoom < 17
-            ? 3
-            : 1;
-    final rawPoints = Float32List((segmentIds.length ~/ lodStride + 1) * 4);
-    var pointOffset = 0;
-    final minSegmentPixels = lowPowerMode ? 1.5 : 1.0;
-    for (var candidate = 0; candidate < segmentIds.length; candidate++) {
-      // LOD reduces distant CAD detail; recorded features and stakeout
-      // overlays are painted in separate layers and are never sampled here.
-      if (candidate % lodStride != 0) continue;
-      final segmentId = segmentIds[candidate];
-      final offset = segmentId * 4;
-      final x1 = segmentIndex.vertices[offset];
-      final y1 = segmentIndex.vertices[offset + 1];
-      final x2 = segmentIndex.vertices[offset + 2];
-      final y2 = segmentIndex.vertices[offset + 3];
-      if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
-        continue;
-      }
-      final first = camera.latLngToScreenPoint(LatLng(y1, x1));
-      final second = camera.latLngToScreenPoint(LatLng(y2, x2));
-      if (!first.x.isFinite ||
-          !first.y.isFinite ||
-          !second.x.isFinite ||
-          !second.y.isFinite) {
-        continue;
-      }
-      final dx = second.x - first.x;
-      final dy = second.y - first.y;
-      if (camera.zoom < 16 && dx * dx + dy * dy < minSegmentPixels * minSegmentPixels) {
-        continue;
-      }
-      rawPoints[pointOffset++] = first.x;
-      rawPoints[pointOffset++] = first.y;
-      rawPoints[pointOffset++] = second.x;
-      rawPoints[pointOffset++] = second.y;
+    if (opacity <= 0.0 || size.isEmpty) return;
+    final rawVisible = camera.visibleBounds;
+    final zoom = camera.zoom;
+    if (!rawVisible.north.isFinite ||
+        !rawVisible.south.isFinite ||
+        !rawVisible.east.isFinite ||
+        !rawVisible.west.isFinite) {
+      return;
     }
 
-    final fillColor = polygons.isNotEmpty ? polygons.first.color : null;
-    if (fillColor != null && fillColor.opacity > 0) {
-      final polygonIds = polygonIndex.query(
-        visible.west,
-        visible.south,
-        visible.east,
-        visible.north,
-      );
-      for (final polygonId in polygonIds) {
-        if (polygonId >= polygons.length) continue;
-        final polygon = polygons[polygonId];
-        final path = Path()..fillType = PathFillType.evenOdd;
-        final outer = _projectRing(polygon.points, camera);
-        if (outer.length < 3) continue;
-        path.addPolygon(outer, true);
-        for (final hole in polygon.holePointsList ?? const <List<LatLng>>[]) {
-          final projectedHole = _projectRing(hole, camera);
-          if (projectedHole.length >= 3) path.addPolygon(projectedHole, true);
+    if (!_canReuseCache(rawVisible, size, zoom)) {
+      _rebuildCache(rawVisible, size, zoom);
+    }
+
+    if (cache.valid &&
+        (cache.fillBatches.isNotEmpty ||
+            cache.strokeBatches.isNotEmpty ||
+            cache.dotBatches.isNotEmpty)) {
+      final hasTransform = cache.useFastMercator &&
+          (zoom != cache.cacheZoom ||
+              camera.center != cache.cacheCenter);
+      double invScale = 1.0;
+      if (hasTransform) {
+        final s = math.pow(2.0, zoom - cache.cacheZoom).toDouble();
+        invScale = 1.0 / s;
+        final worldSize = 256.0 * math.pow(2.0, zoom).toDouble();
+        final ref = camera.latLngToScreenPoint(camera.center);
+        final centerMercYNorm = _mercatorYNorm(camera.center.latitude);
+        final tx = ref.x -
+            s * cache.cacheRefX +
+            (cache.cacheCenter.longitude - camera.center.longitude) *
+                (worldSize / 360.0);
+        final ty = ref.y -
+            s * cache.cacheRefY +
+            (cache.cacheCenterMercYNorm - centerMercYNorm) * worldSize;
+        canvas.save();
+        canvas.translate(tx, ty);
+        if (s != 1.0) canvas.scale(s, s);
+      }
+
+      for (final batch in cache.fillBatches) {
+        canvas.drawPath(batch.path, batch.paint);
+      }
+      for (final batch in cache.strokeBatches) {
+        batch.paint.strokeWidth = batch.strokeWidth * invScale;
+        canvas.drawPath(batch.path, batch.paint);
+      }
+      for (final batch in cache.dotBatches) {
+        if (batch.borderPaint != null) {
+          batch.borderPaint!.strokeWidth =
+              (batch.radius + batch.borderWidth) * 2.0 * invScale;
+          canvas.drawRawPoints(
+            ui.PointMode.points,
+            batch.rawPoints,
+            batch.borderPaint!,
+          );
         }
-        final color = polygon.color;
-        if (color != null) {
-          canvas.drawPath(path, Paint()..color = color);
+        batch.fillPaint.strokeWidth = batch.radius * 2.0 * invScale;
+        canvas.drawRawPoints(
+          ui.PointMode.points,
+          batch.rawPoints,
+          batch.fillPaint,
+        );
+      }
+
+      if (hasTransform) {
+        canvas.restore();
+      }
+    }
+
+    // LOD-culled plot numbers / text labels with bounded LRU TextPainter cache.
+    if (labelCount > 0 &&
+        zoom >= _minLabelZoom &&
+        !(layer.isLocalDxf && !layer.dxfGeoreferenced)) {
+      final vSouth = rawVisible.south;
+      final vNorth = rawVisible.north;
+      final vWest = rawVisible.west;
+      final vEast = rawVisible.east;
+      final useFastMercator = zoom <= _fastCacheMaxZoom && camera.rotation == 0.0;
+      final double worldSize =
+          useFastMercator ? 256.0 * math.pow(2.0, zoom).toDouble() : 0.0;
+      final double scale360 = worldSize / 360.0;
+      final double cLon = camera.center.longitude;
+      double refX = 0.0;
+      double refY = 0.0;
+      double cMercYNorm = 0.0;
+      if (useFastMercator) {
+        final ref = camera.latLngToScreenPoint(camera.center);
+        refX = ref.x;
+        refY = ref.y;
+        cMercYNorm = _mercatorYNorm(camera.center.latitude);
+      }
+      double labelToScreenX(double lon, double lat) {
+        if (useFastMercator) return (lon - cLon) * scale360 + refX;
+        return camera.latLngToScreenPoint(LatLng(lat, lon)).x;
+      }
+
+      double labelToScreenY(double lon, double lat) {
+        if (useFastMercator) {
+          return (_mercatorYNorm(lat) - cMercYNorm) * worldSize + refY;
         }
+        return camera.latLngToScreenPoint(LatLng(lat, lon)).y;
+      }
+
+      final hasLabelBboxes = labelBboxes.length == labelCount * 4;
+      final labelIds = labelIndex.query(vWest, vSouth, vEast, vNorth);
+      final needOpacityLayer = opacity < 0.99;
+      if (needOpacityLayer) {
+        canvas.saveLayer(
+          Offset.zero & size,
+          Paint()..color = Color.fromRGBO(255, 255, 255, opacity),
+        );
+      }
+      final double minX = -48.0;
+      final double maxX = size.width + 48.0;
+      final double minY = -24.0;
+      final double maxY = size.height + 24.0;
+      var drawn = 0;
+      for (final labelId in labelIds) {
+        if (labelId < 0 || labelId >= labelCount) continue;
+        if (hasLabelBboxes) {
+          final base = labelId * 4;
+          final minLat = labelBboxes[base];
+          final maxLat = labelBboxes[base + 1];
+          final minLon = labelBboxes[base + 2];
+          final maxLon = labelBboxes[base + 3];
+          if (!minLat.isFinite ||
+              maxLat < vSouth ||
+              minLat > vNorth ||
+              maxLon < vWest ||
+              minLon > vEast) {
+            continue;
+          }
+        }
+        final label = textLabels[labelId];
+        final text = label.text;
+        if (text.isEmpty) continue;
+        final sx = labelToScreenX(label.point.longitude, label.point.latitude);
+        final sy = labelToScreenY(label.point.longitude, label.point.latitude);
+        if (!sx.isFinite ||
+            !sy.isFinite ||
+            sx < minX ||
+            sx > maxX ||
+            sy < minY ||
+            sy > maxY) {
+          continue;
+        }
+        final tp = _labelCache.getOrLayout(text);
+        final dx = sx - tp.width * 0.5;
+        final dy = sy - tp.height * 0.5;
+        canvas.drawRect(
+          Rect.fromLTWH(dx - 2.0, dy - 1.0, tp.width + 4.0, tp.height + 2.0),
+          _labelBgPaint,
+        );
+        tp.paint(canvas, Offset(dx, dy));
+        if (++drawn >= _maxLabelsPerFrame) break;
+      }
+      if (needOpacityLayer) {
+        canvas.restore();
       }
     }
-
-    if (pointOffset > 0) {
-      final color = layer.lines.isNotEmpty
-          ? layer.lines.first.color
-          : polygons.isNotEmpty
-              ? polygons.first.borderColor
-              : Colors.cyanAccent;
-      // drawRawPoints is the fast Impeller path for 1.2 px hairline segments.
-      canvas.drawRawPoints(
-        ui.PointMode.lines,
-        Float32List.sublistView(rawPoints, 0, pointOffset),
-        Paint()
-          ..color = color
-          ..strokeWidth = 1.2
-          ..strokeCap = StrokeCap.round
-          ..style = PaintingStyle.stroke,
-      );
-    }
-
-  }
-
-  List<Offset> _projectRing(List<LatLng> ring, MapCamera camera) {
-    final projected = <Offset>[];
-    for (final coordinate in ring) {
-      if (!coordinate.latitude.isFinite ||
-          !coordinate.longitude.isFinite ||
-          coordinate.latitude.abs() > 90 ||
-          coordinate.longitude.abs() > 180) {
-        continue;
-      }
-      final point = camera.latLngToScreenPoint(coordinate);
-      if (point.x.isFinite && point.y.isFinite) {
-        projected.add(Offset(point.x, point.y));
-      }
-    }
-    return projected;
   }
 
   @override
   bool shouldRepaint(covariant _GpuSpatialVectorPainter oldDelegate) =>
       oldDelegate.camera != camera ||
       oldDelegate.lowPowerMode != lowPowerMode ||
+      oldDelegate.opacity != opacity ||
+      !identical(oldDelegate.layer, layer) ||
       !identical(oldDelegate.segmentIndex, segmentIndex) ||
       !identical(oldDelegate.polygonIndex, polygonIndex) ||
-      !identical(oldDelegate.polygons, polygons);
+      !identical(oldDelegate.lineIndex, lineIndex) ||
+      !identical(oldDelegate.labelIndex, labelIndex) ||
+      oldDelegate.lineCount != lineCount ||
+      oldDelegate.polygonCount != polygonCount ||
+      oldDelegate.dotCount != dotCount ||
+      oldDelegate.labelCount != labelCount;
 }
 
 class _GeorefPointPainter extends CustomPainter {
@@ -4480,6 +5592,8 @@ class MapPageState extends State<MapPage> {
   double _currentZoom = 18.0;
   double _currentRotation = 0.0;
   LatLng _currentCenter = const LatLng(25.99, 86.46);
+  late final ValueNotifier<({LatLng center, double zoom, double rotation})>
+      _cameraHudNotifier;
 
   bool _followGps = true;
   bool _menuExpanded = false;
@@ -4524,6 +5638,12 @@ class MapPageState extends State<MapPage> {
     if (widget.fix.lat != null && widget.fix.lon != null) {
       _currentCenter = LatLng(widget.fix.lat!, widget.fix.lon!);
     }
+    _cameraHudNotifier = ValueNotifier<
+        ({LatLng center, double zoom, double rotation})>((
+      center: _currentCenter,
+      zoom: _currentZoom,
+      rotation: _currentRotation,
+    ));
     widget.layers.addListener(_onLayersUpdated);
   }
 
@@ -4603,14 +5723,24 @@ class MapPageState extends State<MapPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_ready || !_followGps) return;
         _map.move(p, _currentZoom);
-        _safeSetState(() => _currentCenter = p);
+        _currentCenter = p;
+        _notifyCameraHud();
       });
     }
+  }
+
+  void _notifyCameraHud() {
+    _cameraHudNotifier.value = (
+      center: _currentCenter,
+      zoom: _currentZoom,
+      rotation: _currentRotation,
+    );
   }
 
   @override
   void dispose() {
     _searchHighlightTimer?.cancel();
+    _cameraHudNotifier.dispose();
     widget.layers.removeListener(_onLayersUpdated);
     super.dispose();
   }
@@ -4634,10 +5764,10 @@ class MapPageState extends State<MapPage> {
     _followGps = false;
     if (dLat < 1e-7 && dLon < 1e-7) {
       _map.move(bounds.center, 19.0);
-      _safeSetState(() {
-        _currentCenter = bounds.center;
-        _currentZoom = 19.0;
-      });
+      _currentCenter = bounds.center;
+      _currentZoom = 19.0;
+      _notifyCameraHud();
+      _safeSetState(() {});
       return;
     }
     _map.fitCamera(
@@ -5611,15 +6741,17 @@ class MapPageState extends State<MapPage> {
   void _zoomIn() {
     if (!_ready) return;
     final z = (_currentZoom + 1.0).clamp(_minMapZoom, _maxMapZoom);
+    _currentZoom = z;
     _map.move(_currentCenter, z);
-    _safeSetState(() => _currentZoom = z);
+    _notifyCameraHud();
   }
 
   void _zoomOut() {
     if (!_ready) return;
     final z = (_currentZoom - 1.0).clamp(_minMapZoom, _maxMapZoom);
+    _currentZoom = z;
     _map.move(_currentCenter, z);
-    _safeSetState(() => _currentZoom = z);
+    _notifyCameraHud();
   }
 
   Future<void> _showZoomPresets() async {
@@ -5639,14 +6771,16 @@ class MapPageState extends State<MapPage> {
       ),
     );
     if (preset == null || !_ready) return;
+    _currentZoom = preset;
     _map.move(_currentCenter, preset);
-    _safeSetState(() => _currentZoom = preset);
+    _notifyCameraHud();
   }
 
   void _resetNorth() {
     if (!_ready) return;
+    _currentRotation = 0.0;
     _map.rotate(0.0);
-    _safeSetState(() => _currentRotation = 0.0);
+    _notifyCameraHud();
   }
 
   void _centerOnRover() {
@@ -5658,11 +6792,12 @@ class MapPageState extends State<MapPage> {
     if (!_ready) return;
     final targetZoom = _currentZoom < 17.0 ? 18.0 : _currentZoom;
     _map.move(rover, targetZoom);
-    _safeSetState(() {
-      _followGps = true;
-      _currentCenter = rover;
-      _currentZoom = targetZoom;
-    });
+    _currentCenter = rover;
+    _currentZoom = targetZoom;
+    _notifyCameraHud();
+    if (!_followGps) {
+      _safeSetState(() => _followGps = true);
+    }
   }
 
   void _zoomToFit() {
@@ -5942,9 +7077,10 @@ class MapPageState extends State<MapPage> {
     if (!_ready) return;
     _followGps = false;
     _map.move(point, 19.0);
+    _currentCenter = point;
+    _currentZoom = 19.0;
+    _notifyCameraHud();
     _safeSetState(() {
-      _currentCenter = point;
-      _currentZoom = 19.0;
       _searchHighlight = point;
     });
     _searchHighlightTimer?.cancel();
@@ -6574,96 +7710,102 @@ class MapPageState extends State<MapPage> {
     return sum.abs() * 0.5;
   }
 
-  /// Dynamic Meter/Feet scale bar using ONLY safe _currentCenter & _currentZoom.
+  /// Dynamic Meter/Feet scale bar using safe camera HUD notifier.
   Widget _scaleBar() {
-    final latRad = _currentCenter.latitude * math.pi / 180.0;
-    final mPerPx =
-        156543.03392 * math.cos(latRad) / math.pow(2.0, _currentZoom);
-    if (!mPerPx.isFinite || mPerPx <= 0) return const SizedBox.shrink();
+    return ValueListenableBuilder<
+        ({LatLng center, double zoom, double rotation})>(
+      valueListenable: _cameraHudNotifier,
+      builder: (context, hud, _) {
+        final latRad = hud.center.latitude * math.pi / 180.0;
+        final mPerPx =
+            156543.03392 * math.cos(latRad) / math.pow(2.0, hud.zoom);
+        if (!mPerPx.isFinite || mPerPx <= 0) return const SizedBox.shrink();
 
-    const steps = <double>[
-      0.05,
-      0.1,
-      0.2,
-      0.5,
-      1,
-      2,
-      5,
-      10,
-      20,
-      50,
-      100,
-      200,
-      500,
-      1000,
-      2000,
-      5000,
-      10000,
-      25000,
-      50000,
-    ];
-    var chosenM = steps.first;
-    var barPx = (chosenM / mPerPx).clamp(48.0, 120.0).toDouble();
-    var found = false;
-    for (final s in steps) {
-      final px = s / mPerPx;
-      if (px >= 48.0 && px <= 120.0) {
-        chosenM = s;
-        barPx = px;
-        found = true;
-        break;
-      }
-    }
-    if (!found && steps.last / mPerPx < 48.0) {
-      chosenM = steps.last;
-      barPx = (chosenM / mPerPx).clamp(48.0, 120.0).toDouble();
-    }
+        const steps = <double>[
+          0.05,
+          0.1,
+          0.2,
+          0.5,
+          1,
+          2,
+          5,
+          10,
+          20,
+          50,
+          100,
+          200,
+          500,
+          1000,
+          2000,
+          5000,
+          10000,
+          25000,
+          50000,
+        ];
+        var chosenM = steps.first;
+        var barPx = (chosenM / mPerPx).clamp(48.0, 120.0).toDouble();
+        var found = false;
+        for (final s in steps) {
+          final px = s / mPerPx;
+          if (px >= 48.0 && px <= 120.0) {
+            chosenM = s;
+            barPx = px;
+            found = true;
+            break;
+          }
+        }
+        if (!found && steps.last / mPerPx < 48.0) {
+          chosenM = steps.last;
+          barPx = (chosenM / mPerPx).clamp(48.0, 120.0).toDouble();
+        }
 
-    final mLabel = chosenM >= 1000
-        ? '${(chosenM / 1000).toStringAsFixed(chosenM % 1000 == 0 ? 0 : 1)} km'
-        : chosenM < 1
-            ? '${chosenM.toStringAsFixed(2)} m'
-            : '${chosenM.toStringAsFixed(0)} m';
-    final ftVal = chosenM * 3.280839895;
-    final ftLabel = ftVal >= 100
-        ? '${ftVal.toStringAsFixed(0)} ft'
-        : '${ftVal.toStringAsFixed(1)} ft';
+        final mLabel = chosenM >= 1000
+            ? '${(chosenM / 1000).toStringAsFixed(chosenM % 1000 == 0 ? 0 : 1)} km'
+            : chosenM < 1
+                ? '${chosenM.toStringAsFixed(2)} m'
+                : '${chosenM.toStringAsFixed(0)} m';
+        final ftVal = chosenM * 3.280839895;
+        final ftLabel = ftVal >= 100
+            ? '${ftVal.toStringAsFixed(0)} ft'
+            : '${ftVal.toStringAsFixed(1)} ft';
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.68),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white24),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '$mLabel  |  $ftLabel',
-            style: const TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.68),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white24),
           ),
-          const SizedBox(height: 3),
-          SizedBox(
-            width: barPx,
-            height: 6,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: const Border(
-                  left: BorderSide(color: Colors.cyanAccent, width: 2),
-                  right: BorderSide(color: Colors.cyanAccent, width: 2),
-                  bottom: BorderSide(color: Colors.cyanAccent, width: 2.5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$mLabel  |  $ftLabel',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
                 ),
               ),
-            ),
+              const SizedBox(height: 3),
+              SizedBox(
+                width: barPx,
+                height: 6,
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(color: Colors.cyanAccent, width: 2),
+                      right: BorderSide(color: Colors.cyanAccent, width: 2),
+                      bottom: BorderSide(color: Colors.cyanAccent, width: 2.5),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -7086,8 +8228,13 @@ class MapPageState extends State<MapPage> {
           color: Colors.black.withOpacity(0.72),
           border: Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
         ),
-        child: Transform.rotate(
-          angle: -_currentRotation * math.pi / 180.0,
+        child: ValueListenableBuilder<
+            ({LatLng center, double zoom, double rotation})>(
+          valueListenable: _cameraHudNotifier,
+          builder: (context, hud, child) => Transform.rotate(
+            angle: -hud.rotation * math.pi / 180.0,
+            child: child,
+          ),
           child: const Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -7587,60 +8734,9 @@ class MapPageState extends State<MapPage> {
     return '$feet\' $inches"';
   }
 
-  Iterable<Marker> _visibleVectorTextMarkers(LatLngBounds bounds) sync* {
-    var count = 0;
-    for (final layer in widget.layers.layers) {
-      if (!layer.visible ||
-          layer.kind != LayerKind.vector ||
-          (layer.isLocalDxf && !layer.dxfGeoreferenced)) {
-        continue;
-      }
-      for (final labelId in layer.labelIndex.query(
-        bounds.west,
-        bounds.south,
-        bounds.east,
-        bounds.north,
-      )) {
-        if (labelId >= layer.textLabels.length) continue;
-        final label = layer.textLabels[labelId];
-        yield Marker(
-          point: label.point,
-          width: 100,
-          height: 22,
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.42),
-                borderRadius: BorderRadius.circular(3),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Center(
-                  child: Text(
-                    label.text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w500,
-                      shadows: [Shadow(color: Colors.black, blurRadius: 2)],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        if (++count >= 60) return;
-      }
-    }
-  }
-
   List<Widget> _buildMapLayers() {
     final rover = _roverLatLng;
     final stakeTarget = _stakeTarget;
-    final visibleBounds = _ready ? _map.camera.visibleBounds : null;
 
     final rubberLines = <Polyline>[];
     final rubberLabels = <Marker>[];
@@ -7672,12 +8768,12 @@ class MapPageState extends State<MapPage> {
       if (!layer.visible || layer.kind != LayerKind.vector) continue;
       vectorLayers.add(
         _GpuSpatialVectorLayer(
+          key: ValueKey<int>(layer.id),
           layer: layer,
           lowPowerMode:
               widget.lowPowerMode || widget.layers.lowPowerVectorThrottleActive,
         ),
       );
-      if (layer.dots.isNotEmpty) vectorLayers.add(CircleLayer(circles: layer.dots));
     }
 
     return [
@@ -7784,13 +8880,8 @@ class MapPageState extends State<MapPage> {
           ],
         ),
 
-      // Imported Vectors (DXF / KML / GeoJSON)
+      // Imported Vectors (DXF / KML / GeoJSON) — labels drawn on Canvas with LRU cache
       ...vectorLayers,
-
-      if (visibleBounds != null && _currentZoom >= 18.5)
-        MarkerLayer(
-          markers: _visibleVectorTextMarkers(visibleBounds).toList(),
-        ),
 
       // Track recording line
       if (widget.layers.showTracks && widget.trackPoints.length > 1)
@@ -8139,13 +9230,26 @@ class MapPageState extends State<MapPage> {
               _safeSetState(() {});
             },
             onPositionChanged: (MapCamera camera, bool hasGesture) {
+              final crossedTraceLod = (_currentZoom < 16.0) != (camera.zoom < 16.0);
+              final followChanged = hasGesture && _followGps;
               _currentCenter = camera.center;
               _currentZoom = camera.zoom;
               _currentRotation = camera.rotation;
-              if (hasGesture) {
+              if (followChanged) {
                 _followGps = false;
               }
-              _safeSetState(() {});
+              _notifyCameraHud();
+              if (followChanged ||
+                  (crossedTraceLod &&
+                      widget.layers.layers.any(
+                        (l) =>
+                            l.visible &&
+                            l.showImageVectorTrace &&
+                            l.kind == LayerKind.image &&
+                            l.lines.isNotEmpty,
+                      ))) {
+                _safeSetState(() {});
+              }
             },
             onTap: (TapPosition tapPosition, LatLng point) =>
                 _handleMapTap(point),
@@ -8199,12 +9303,16 @@ class MapPageState extends State<MapPage> {
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                'Z: ${_currentZoom.toStringAsFixed(1)}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
+              child: ValueListenableBuilder<
+                  ({LatLng center, double zoom, double rotation})>(
+                valueListenable: _cameraHudNotifier,
+                builder: (context, hud, _) => Text(
+                  'Z: ${hud.zoom.toStringAsFixed(1)}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
