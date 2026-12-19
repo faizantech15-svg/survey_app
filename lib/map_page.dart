@@ -1771,7 +1771,7 @@ class _ImportSheet extends StatelessWidget {
           parsedDxf = await _busy(ctx, () => parseDxfIsolate(fullText()));
         }
         if (!ctx.mounted) return;
-        final dxf =
+        final DxfData dxf =
             parsedDxf ?? await _busy(ctx, () => parseDxfIsolate(fullText()));
         if (geometryStreamed) {
           // The layer was published on its first batch and updated in place.

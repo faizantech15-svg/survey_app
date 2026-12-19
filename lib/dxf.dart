@@ -47,6 +47,7 @@ class DxfData {
         convertedVertices = Float64List(0),
         convertedLineStarts = Int32List(1),
         convertedTextData = Float64List(0),
+        convertedSegmentIndex = null,
         segmentIndex = segmentIndex ?? VectorSegmentIndex.fromPaths(lines),
         textIndex = textIndex ??
             SpatialBoundsIndex.fromPoints([
