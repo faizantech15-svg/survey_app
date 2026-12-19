@@ -25,6 +25,7 @@ import 'bhu_meter.dart';
 import 'map_page.dart';
 import 'nmea.dart';
 import 'ntrip.dart';
+import 'survey_theme.dart';
 import 'units.dart';
 
 void main() {
@@ -40,15 +41,7 @@ class MfPlusSurveyApp extends StatelessWidget {
     return MaterialApp(
       title: 'M.F PLUS',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0E131B),
-        primaryColor: const Color(0xFF1976D2),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF2196F3),
-          secondary: Color(0xFF00E676),
-          surface: Color(0xFF171E29),
-        ),
-      ),
+      theme: SurveyTheme.darkTheme(),
       home: const SplashScreen(),
     );
   }

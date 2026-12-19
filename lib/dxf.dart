@@ -785,6 +785,7 @@ class VectorSegmentIndex {
         if (c == 20 && x != null) {
           final y = e.number;
           if (y != null && x.isFinite && y.isFinite) pts.addPair(x, y);
+          x = null;
         }
         if (c == 70) {
           closed = ((parseAsciiInt(e.valueStart, e.valueEnd) ?? 0) & 1) == 1;
