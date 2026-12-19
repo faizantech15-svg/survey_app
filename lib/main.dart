@@ -5182,7 +5182,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
     final Set<String> _seen = {};
     final dedupedFindings = <_SupervisorFinding>[
-      for (final finding in dedupedFindings)
+      for (final finding in findings)
         if (_seen.add(finding.title)) finding,
     ];
     for (final finding in dedupedFindings) {

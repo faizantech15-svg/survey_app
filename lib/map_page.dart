@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -19,6 +20,27 @@ import 'package:xml/xml.dart';
 import 'dxf.dart';
 import 'nmea.dart';
 import 'units.dart';
+
+Future<VectorSegmentIndex> _mergeDxfSegmentIndexes(
+  VectorSegmentIndex first,
+  VectorSegmentIndex second,
+) async {
+  final firstVertices = first.vertices;
+  final secondVertices = second.vertices;
+  final transfer = await Isolate.run(() {
+    final combined = Float64List(
+      firstVertices.length + secondVertices.length,
+    )
+      ..setRange(0, firstVertices.length, firstVertices)
+      ..setRange(
+        firstVertices.length,
+        firstVertices.length + secondVertices.length,
+        secondVertices,
+      );
+    return VectorSegmentIndex.fromSegments(combined).toTransfer();
+  });
+  return VectorSegmentIndex.fromTransfer(transfer);
+}
 
 // ---------------------------------------------------------------------------
 // Layer model
@@ -162,6 +184,12 @@ class MapLayer {
     _vectorSegmentIndex = segments;
     _polygonIndex = polygons;
     _labelIndexSource = null;
+    _segmentDxfSource = dxfSourceLines;
+    _segmentDxfGeoreferenced = dxfGeoreferenced;
+    _segmentCountCache = segments.segmentCount +
+        (isLocalDxf && !dxfGeoreferenced
+            ? (dxfSegmentIndex?.segmentCount ?? 0)
+            : 0);
   }
 
   VectorSegmentIndex get vectorSegmentIndex {
@@ -846,6 +874,7 @@ MapLayer _vectorLayer(
   List<LatLng> pts, {
   VectorSegmentIndex? indexedSegments,
   SpatialBoundsIndex? indexedPolygons,
+  LatLngBounds? extentOverride,
 }) {
   var hasCoordinates = false;
   Iterable<LatLng> allPoints() sync* {
@@ -876,8 +905,10 @@ MapLayer _vectorLayer(
       throw 'Vector file contains invalid coordinates.';
     }
   }
-  if (!hasCoordinates) throw 'No drawable geometry found in file.';
-  final extent = _boundsForLatLngs(allPoints());
+  if (!hasCoordinates && extentOverride == null) {
+    throw 'No drawable geometry found in file.';
+  }
+  final extent = extentOverride ?? _boundsForLatLngs(allPoints());
   if (extent == null) throw 'Vector file has no valid coordinates.';
   final color = _palette[lm.layers.length % _palette.length];
   final layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.vector);
@@ -1009,13 +1040,39 @@ class _ImportSheet extends StatelessWidget {
     'vector': ['kml', 'geojson', 'json'],
   };
 
-  Future<T> _busy<T>(BuildContext ctx, Future<T> Function() job) async {
+  Future<T> _busy<T>(
+    BuildContext ctx,
+    Future<T> Function() job, {
+    ValueListenable<String>? progress,
+  }) async {
     showDialog<void>(
       context: ctx,
       barrierDismissible: false,
-      builder: (_) => const PopScope(
+      builder: (_) => PopScope(
         canPop: false,
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(
+          child: progress == null
+              ? const CircularProgressIndicator()
+              : ValueListenableBuilder<String>(
+                  valueListenable: progress,
+                  builder: (context, status, _) => Container(
+                    width: 280,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const LinearProgressIndicator(),
+                        const SizedBox(height: 10),
+                        Text(status, style: const TextStyle(fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
       ),
     );
     try {
@@ -1439,6 +1496,135 @@ class _ImportSheet extends StatelessWidget {
     return layer;
   }
 
+  List<LatLng> _dxfPointEntities(DxfData dxf) {
+    final points = <LatLng>[];
+    final starts = dxf.convertedLineStarts;
+    final coordinates = dxf.convertedVertices;
+    for (var line = 0; line + 1 < starts.length; line++) {
+      final start = starts[line];
+      if (starts[line + 1] - start != 2) continue;
+      final x = coordinates[start * 2];
+      final y = coordinates[start * 2 + 1];
+      if (x == coordinates[(start + 1) * 2] &&
+          y == coordinates[(start + 1) * 2 + 1] &&
+          x.isFinite &&
+          y.isFinite) {
+        points.add(LatLng(y, x));
+      }
+    }
+    return points;
+  }
+
+  LatLngBounds? _dxfGeographicExtent(DxfData dxf) {
+    var west = double.infinity;
+    var south = double.infinity;
+    var east = double.negativeInfinity;
+    var north = double.negativeInfinity;
+    final coordinates = dxf.convertedVertices;
+    for (var vertex = 0; vertex < coordinates.length ~/ 2; vertex++) {
+      final longitude = coordinates[vertex * 2];
+      final latitude = coordinates[vertex * 2 + 1];
+      if (!longitude.isFinite || !latitude.isFinite) continue;
+      west = math.min(west, longitude).toDouble();
+      east = math.max(east, longitude).toDouble();
+      south = math.min(south, latitude).toDouble();
+      north = math.max(north, latitude).toDouble();
+    }
+    for (var text = 0; text < dxf.textStrings.length; text++) {
+      final longitude = dxf.convertedTextData[text * 2];
+      final latitude = dxf.convertedTextData[text * 2 + 1];
+      if (!longitude.isFinite || !latitude.isFinite) continue;
+      west = math.min(west, longitude).toDouble();
+      east = math.max(east, longitude).toDouble();
+      south = math.min(south, latitude).toDouble();
+      north = math.max(north, latitude).toDouble();
+    }
+    if (!west.isFinite || !south.isFinite || !east.isFinite || !north.isFinite) {
+      return null;
+    }
+    return LatLngBounds(LatLng(south, west), LatLng(north, east));
+  }
+
+  MapLayer _createGeographicDxfLayer(
+    DxfData dxf,
+    String name,
+    LayerManager manager,
+  ) {
+    final emptyPolygons = SpatialBoundsIndex.fromBounds(Float64List(0));
+    final layer = _vectorLayer(
+      manager,
+      name,
+      const [],
+      const [],
+      _dxfPointEntities(dxf),
+      indexedSegments: dxf.convertedSegmentIndex,
+      indexedPolygons: emptyPolygons,
+      extentOverride: _dxfGeographicExtent(dxf),
+    );
+    layer.textLabels = [
+      for (var text = 0; text < dxf.textStrings.length; text++)
+        MapTextLabel(
+          point: LatLng(
+            dxf.convertedTextData[text * 2 + 1],
+            dxf.convertedTextData[text * 2],
+          ),
+          text: dxf.textStrings[text],
+        ),
+    ];
+    return layer;
+  }
+
+  void _appendGeographicDxfChunk(
+    MapLayer layer,
+    DxfData dxf,
+    VectorSegmentIndex segments,
+  ) {
+    layer.installPrebuiltIndexes(
+      segments: segments,
+      polygons: SpatialBoundsIndex.fromBounds(Float64List(0)),
+    );
+    final dotColor =
+        layer.dots.isNotEmpty ? layer.dots.first.color : Colors.cyanAccent;
+    layer.dots.addAll([
+      for (final point in _dxfPointEntities(dxf))
+        CircleMarker(
+          point: point,
+          radius: 4,
+          color: dotColor,
+          borderColor: Colors.black,
+          borderStrokeWidth: 1,
+        ),
+    ]);
+    layer.textLabels.addAll([
+      for (var text = 0; text < dxf.textStrings.length; text++)
+        MapTextLabel(
+          point: LatLng(
+            dxf.convertedTextData[text * 2 + 1],
+            dxf.convertedTextData[text * 2],
+          ),
+          text: dxf.textStrings[text],
+        ),
+    ]);
+    final oldExtent = layer.extent;
+    final addedExtent = _dxfGeographicExtent(dxf);
+    if (addedExtent != null) {
+      if (oldExtent == null) {
+        layer.extent = addedExtent;
+      } else {
+        layer.extent = LatLngBounds(
+          LatLng(
+            math.min(oldExtent.south, addedExtent.south).toDouble(),
+            math.min(oldExtent.west, addedExtent.west).toDouble(),
+          ),
+          LatLng(
+            math.max(oldExtent.north, addedExtent.north).toDouble(),
+            math.max(oldExtent.east, addedExtent.east).toDouble(),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _import(BuildContext ctx, String type) async {
     final messenger = ScaffoldMessenger.of(host);
     final exts = _types[type]!;
@@ -1482,6 +1668,7 @@ class _ImportSheet extends StatelessWidget {
     }
 
     MapLayer? layer;
+    var addedEarlyLayer = false;
     try {
       if (type == 'dxf') {
         final bytes = await File(path).readAsBytes();
@@ -1491,12 +1678,104 @@ class _ImportSheet extends StatelessWidget {
                 'AutoCAD Binary DXF\r\n') {
           throw 'Binary DXF is not supported. Save as ASCII DXF.';
         }
-        final text = utf8.decode(bytes, allowMalformed: true);
-        final dxf = await _busy(
-          ctx,
-          () => parseDxfIsolate(text),
-        );
+        String? decodedText;
+        String fullText() =>
+            decodedText ??= utf8.decode(bytes, allowMalformed: true);
+        final chunks = splitDxfEntityChunksBytes(bytes);
+        DxfData? parsedDxf;
+        var geometryStreamed = false;
+        if (chunks.length > 1) {
+          final progress = ValueNotifier<String>('Preparing DXF entities...');
+          var loadedEntities = 0;
+          final totalEntities = chunks.fold<int>(
+            0,
+            (total, chunk) => total + chunk.entities,
+          );
+          VectorSegmentIndex? accumulatedSegments;
+          try {
+            await _busy(
+              ctx,
+              () async {
+                for (var index = 0; index < chunks.length; index++) {
+                  final part = await parseDxfIsolate(chunks[index].text);
+                  parsedDxf = part;
+                  if (index == 0) {
+                    final geographicRange = part.minX >= -180 &&
+                        part.maxX <= 180 &&
+                        part.minY >= -90 &&
+                        part.maxY <= 90;
+                    final expectedCenter = initialImageBounds?.center ??
+                        const LatLng(25.99, 86.46);
+                    final geographicCenter = LatLng(
+                      (part.minY + part.maxY) / 2,
+                      (part.minX + part.maxX) / 2,
+                    );
+                    final geographic = geographicRange &&
+                        SurveyUnits.haversineMeters(
+                              expectedCenter.latitude,
+                              expectedCenter.longitude,
+                              geographicCenter.latitude,
+                              geographicCenter.longitude,
+                            ) <
+                            100000;
+                    final utmLike = part.minX >= 100000 &&
+                        part.maxX <= 900000 &&
+                        part.minY >= 0 &&
+                        part.maxY <= 10000000;
+                    if (!geographic && !utmLike) {
+                      parsedDxf = await parseDxfIsolate(fullText());
+                      break;
+                    }
+                  }
+                  final partSegments = part.convertedSegmentIndex;
+                  if (partSegments == null) {
+                    throw StateError('DXF isolate returned no converted index.');
+                  }
+                  final currentSegments = accumulatedSegments == null
+                      ? partSegments
+                      : await _mergeDxfSegmentIndexes(
+                          accumulatedSegments!,
+                          partSegments,
+                        );
+                  accumulatedSegments = currentSegments;
+                  if (layer == null) {
+                    layer = _createGeographicDxfLayer(part, name, lm);
+                    layer!.installPrebuiltIndexes(
+                      segments: currentSegments,
+                      polygons: SpatialBoundsIndex.fromBounds(Float64List(0)),
+                    );
+                    lm.add(layer!);
+                    addedEarlyLayer = true;
+                    onLoaded?.call();
+                  } else {
+                    _appendGeographicDxfChunk(
+                      layer!,
+                      part,
+                      currentSegments,
+                    );
+                    lm.notifyListeners();
+                    onLoaded?.call();
+                  }
+                  loadedEntities += chunks[index].entities;
+                  progress.value =
+                      'Loaded $loadedEntities / $totalEntities entities';
+                }
+              },
+              progress: progress,
+            );
+          } finally {
+            progress.dispose();
+          }
+          geometryStreamed = addedEarlyLayer;
+        } else {
+          parsedDxf = await _busy(ctx, () => parseDxfIsolate(fullText()));
+        }
         if (!ctx.mounted) return;
+        final dxf =
+            parsedDxf ?? await _busy(ctx, () => parseDxfIsolate(fullText()));
+        if (geometryStreamed) {
+          // The layer was published on its first batch and updated in place.
+        } else {
         if (!dxf.minX.isFinite ||
             !dxf.maxX.isFinite ||
             !dxf.minY.isFinite ||
@@ -1530,47 +1809,70 @@ class _ImportSheet extends StatelessWidget {
         if (!geographic && !utmLike) {
           layer = _createLocalDxfLayer(dxf, name, lm);
         } else {
-          LatLng Function(Offset) conv;
-          if (geographic) {
-            conv = (o) => LatLng(o.dy, o.dx);
-          } else {
-            conv = (o) => utmToLatLng(o.dx, o.dy, 45, true);
-          }
-          final lines = dxf.convertedLines.isNotEmpty
-              ? dxf.convertedLines
-              : <List<LatLng>>[
-                  for (final l in dxf.lines)
-                    <LatLng>[
-                      for (final o in l)
-                        if (o.dx.isFinite && o.dy.isFinite)
-                          conv(o),
-                    ],
-                ];
-          final drawableLines = <List<LatLng>>[];
           final pts = <LatLng>[];
-          for (final line in lines) {
-            if (line.isEmpty) continue;
-            if (line.length == 1 ||
-                (line.length == 2 && line[0] == line[1])) {
-              pts.add(line.first);
-            } else {
-              drawableLines.add(line);
+          var west = double.infinity;
+          var south = double.infinity;
+          var east = double.negativeInfinity;
+          var north = double.negativeInfinity;
+          final starts = dxf.convertedLineStarts;
+          final coordinates = dxf.convertedVertices;
+          for (var vertex = 0; vertex < coordinates.length ~/ 2; vertex++) {
+            final longitude = coordinates[vertex * 2];
+            final latitude = coordinates[vertex * 2 + 1];
+            if (!longitude.isFinite || !latitude.isFinite) continue;
+            west = math.min(west, longitude).toDouble();
+            east = math.max(east, longitude).toDouble();
+            south = math.min(south, latitude).toDouble();
+            north = math.max(north, latitude).toDouble();
+          }
+          for (var lineIndex = 0;
+              lineIndex + 1 < starts.length;
+              lineIndex++) {
+            final start = starts[lineIndex];
+            final end = starts[lineIndex + 1];
+            if (end - start == 2 &&
+                coordinates[start * 2] == coordinates[(start + 1) * 2] &&
+                coordinates[start * 2 + 1] ==
+                    coordinates[(start + 1) * 2 + 1]) {
+              pts.add(
+                LatLng(
+                  coordinates[start * 2 + 1],
+                  coordinates[start * 2],
+                ),
+              );
             }
           }
+          final convertedExtent = west.isFinite &&
+                  south.isFinite &&
+                  east.isFinite &&
+                  north.isFinite
+              ? LatLngBounds(
+                  LatLng(south, west),
+                  LatLng(north, east),
+                )
+              : null;
           layer = _vectorLayer(
             lm,
             name,
-            drawableLines,
+            const [],
             const [],
             pts,
             indexedSegments: dxf.convertedSegmentIndex,
             indexedPolygons:
                 SpatialBoundsIndex.fromBounds(Float64List(0)),
+            extentOverride: convertedExtent,
           )
             ..textLabels = [
-              for (final text in dxf.texts)
-                MapTextLabel(point: conv(text.position), text: text.text),
+              for (var text = 0; text < dxf.textStrings.length; text++)
+                MapTextLabel(
+                  point: LatLng(
+                    dxf.convertedTextData[text * 2 + 1],
+                    dxf.convertedTextData[text * 2],
+                  ),
+                  text: dxf.textStrings[text],
+                ),
             ];
+        }
         }
       } else if (type == 'vector') {
         final parsed = await _busy(
@@ -1628,6 +1930,7 @@ class _ImportSheet extends StatelessWidget {
       }
     } catch (e) {
       if (e is _ImportStepFailure) return;
+      if (addedEarlyLayer && layer != null) lm.remove(layer!);
       debugPrint('Map import failed: $e');
       if (ctx.mounted) {
         messenger.showSnackBar(
@@ -1648,7 +1951,7 @@ class _ImportSheet extends StatelessWidget {
           await onNeedsGeoreference?.call(importedLayer) ?? false;
       if (!georeferenced || !host.mounted) return;
     }
-    lm.add(importedLayer);
+    if (!addedEarlyLayer) lm.add(importedLayer);
     if (!needsGeoreference && ctx.mounted) Navigator.of(ctx).pop();
     onLoaded?.call();
     messenger.showSnackBar(
@@ -2779,10 +3082,19 @@ class _GpuSpatialVectorPainter extends CustomPainter {
       visible.east,
       visible.north,
     );
-    final rawPoints = Float32List(segmentIds.length * 4);
+    final lodStride = camera.zoom < 14
+        ? 10
+        : camera.zoom < 17
+            ? 3
+            : 1;
+    final rawPoints = Float32List((segmentIds.length ~/ lodStride + 1) * 4);
     var pointOffset = 0;
     final minSegmentPixels = lowPowerMode ? 1.5 : 1.0;
-    for (final segmentId in segmentIds) {
+    for (var candidate = 0; candidate < segmentIds.length; candidate++) {
+      // LOD reduces distant CAD detail; recorded features and stakeout
+      // overlays are painted in separate layers and are never sampled here.
+      if (candidate % lodStride != 0) continue;
+      final segmentId = segmentIds[candidate];
       final offset = segmentId * 4;
       final x1 = segmentIndex.vertices[offset];
       final y1 = segmentIndex.vertices[offset + 1];
@@ -2842,6 +3154,7 @@ class _GpuSpatialVectorPainter extends CustomPainter {
           : polygons.isNotEmpty
               ? polygons.first.borderColor
               : Colors.cyanAccent;
+      // drawRawPoints is the fast Impeller path for 1.2 px hairline segments.
       canvas.drawRawPoints(
         ui.PointMode.lines,
         Float32List.sublistView(rawPoints, 0, pointOffset),
