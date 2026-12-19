@@ -387,7 +387,7 @@ class LayerManager extends ChangeNotifier {
   MapLayer? pendingGeoref;
   LatLngBounds? focus;
   int focusNonce = 0;
-  int baseMapMode = 0;
+  int baseMapMode = 3;
   bool showTracks = true;
   bool showPhotos = true;
   Color trackColor = Colors.greenAccent;
@@ -637,49 +637,55 @@ class _Geo {
   SpatialBoundsIndex? polygonIndex;
 }
 
-LatLng _lonLat(dynamic c) {
+Offset _rawCoord(dynamic c) {
   if (c is! List || c.length < 2 || c[0] is! num || c[1] is! num) {
     throw const FormatException('Invalid coordinate pair.');
   }
-  final lon = (c[0] as num).toDouble();
-  final lat = (c[1] as num).toDouble();
-  if (!lat.isFinite || !lon.isFinite || lat.abs() > 90 || lon.abs() > 180) {
-    throw const FormatException('Coordinates must be finite WGS84 (lat/lon).');
+  final x = (c[0] as num).toDouble();
+  final y = (c[1] as num).toDouble();
+  if (!x.isFinite || !y.isFinite) {
+    throw const FormatException('Coordinates must be finite numbers.');
   }
-  return LatLng(lat, lon);
+  return Offset(x, y);
 }
 
-void _geoJson(dynamic g, _Geo out) {
+class _RawGeo {
+  final List<List<Offset>> lines = [];
+  final List<List<List<Offset>>> polys = [];
+  final List<Offset> pts = [];
+}
+
+void _geoJsonRaw(dynamic g, _RawGeo out) {
   if (g is! Map) return;
   final c = g['coordinates'];
   switch (g['type']) {
     case 'Point':
-      out.pts.add(_lonLat(c));
+      out.pts.add(_rawCoord(c));
       break;
     case 'MultiPoint':
       if (c is! List) return;
       for (final p in c) {
-        out.pts.add(_lonLat(p));
+        out.pts.add(_rawCoord(p));
       }
       break;
     case 'LineString':
       if (c is! List) return;
-      final line = [for (final p in c) _lonLat(p)];
+      final line = [for (final p in c) _rawCoord(p)];
       if (line.length > 1) out.lines.add(line);
       break;
     case 'MultiLineString':
       if (c is! List) return;
       for (final l in c) {
         if (l is! List) continue;
-        final line = [for (final p in l) _lonLat(p)];
+        final line = [for (final p in l) _rawCoord(p)];
         if (line.length > 1) out.lines.add(line);
       }
       break;
     case 'Polygon':
       if (c is! List || c.isEmpty) return;
-      final rings = <List<LatLng>>[
+      final rings = <List<Offset>>[
         for (final r in c)
-          if (r is List && r.isNotEmpty) [for (final p in r) _lonLat(p)],
+          if (r is List && r.isNotEmpty) [for (final p in r) _rawCoord(p)],
       ];
       if (rings.isNotEmpty && rings.first.length > 2) {
         out.polys.add(rings);
@@ -689,9 +695,9 @@ void _geoJson(dynamic g, _Geo out) {
       if (c is! List) return;
       for (final poly in c) {
         if (poly is! List || poly.isEmpty) continue;
-        final rings = <List<LatLng>>[
+        final rings = <List<Offset>>[
           for (final r in poly)
-            if (r is List && r.isNotEmpty) [for (final p in r) _lonLat(p)],
+            if (r is List && r.isNotEmpty) [for (final p in r) _rawCoord(p)],
         ];
         if (rings.isNotEmpty && rings.first.length > 2) {
           out.polys.add(rings);
@@ -700,41 +706,41 @@ void _geoJson(dynamic g, _Geo out) {
       break;
     case 'GeometryCollection':
       for (final x in (g['geometries'] as List? ?? const [])) {
-        _geoJson(x, out);
+        _geoJsonRaw(x, out);
       }
       break;
     case 'Feature':
-      _geoJson(g['geometry'], out);
+      _geoJsonRaw(g['geometry'], out);
       break;
     case 'FeatureCollection':
       for (final f in (g['features'] as List? ?? const [])) {
-        _geoJson(f, out);
+        _geoJsonRaw(f, out);
       }
       break;
   }
 }
 
-_Geo _parseGeoJson(String text) {
-  final out = _Geo();
-  _geoJson(jsonDecode(text), out);
+_RawGeo _parseGeoJsonRaw(String text) {
+  final out = _RawGeo();
+  _geoJsonRaw(jsonDecode(text), out);
   return out;
 }
 
-_Geo _parseKml(String text) {
-  final out = _Geo();
+_RawGeo _parseKmlRaw(String text) {
+  final out = _RawGeo();
   final doc = XmlDocument.parse(text);
   for (final c in doc.findAllElements('coordinates')) {
-    final pts = <LatLng>[];
+    final pts = <Offset>[];
     for (final tok in c.innerText.trim().split(RegExp(r'\s+'))) {
       if (tok.isEmpty) continue;
       final p = tok.split(',');
       if (p.length < 2) continue;
-      final lon = double.tryParse(p[0]);
-      final lat = double.tryParse(p[1]);
-      if (lon == null || lat == null) {
+      final x = double.tryParse(p[0]);
+      final y = double.tryParse(p[1]);
+      if (x == null || y == null || !x.isFinite || !y.isFinite) {
         throw const FormatException('Invalid coordinate in KML.');
       }
-      pts.add(_lonLat([lon, lat]));
+      pts.add(Offset(x, y));
     }
     if (pts.isEmpty) continue;
     final parent = c.parentElement?.name.local;
@@ -760,7 +766,125 @@ Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
   final extension = input['extension']! as String;
   final bytes = input['bytes']! as Uint8List;
   final text = utf8.decode(bytes, allowMalformed: true);
-  final geo = extension == 'kml' ? _parseKml(text) : _parseGeoJson(text);
+  final raw = extension == 'kml' ? _parseKmlRaw(text) : _parseGeoJsonRaw(text);
+
+  var minX = double.infinity;
+  var maxX = double.negativeInfinity;
+  var minY = double.infinity;
+  var maxY = double.negativeInfinity;
+  var hasAny = false;
+  void visit(Offset p) {
+    hasAny = true;
+    minX = math.min(minX, p.dx);
+    maxX = math.max(maxX, p.dx);
+    minY = math.min(minY, p.dy);
+    maxY = math.max(maxY, p.dy);
+  }
+
+  for (final line in raw.lines) {
+    for (final p in line) {
+      visit(p);
+    }
+  }
+  for (final poly in raw.polys) {
+    for (final ring in poly) {
+      for (final p in ring) {
+        visit(p);
+      }
+    }
+  }
+  for (final p in raw.pts) {
+    visit(p);
+  }
+  if (!hasAny) {
+    throw const FormatException('No drawable geometry found in file.');
+  }
+
+  final utmLike = minX >= 100000 &&
+      maxX <= 900000 &&
+      minY >= 0 &&
+      maxY <= 10000000;
+  final geographicRange =
+      minX >= -180 && maxX <= 180 && minY >= -90 && maxY <= 90;
+
+  List<List<List<double>>> serializeRawLines(List<List<Offset>> lines) => [
+        for (final line in lines)
+          [
+            for (final p in line) [p.dx, p.dy],
+          ],
+      ];
+
+  LatLng? tryConvert(Offset p) {
+    final ll = utmLike ? utmToLatLng(p.dx, p.dy, 45, true) : LatLng(p.dy, p.dx);
+    if (!ll.latitude.isFinite ||
+        !ll.longitude.isFinite ||
+        ll.latitude.abs() > 90 ||
+        ll.longitude.abs() > 180) {
+      return null;
+    }
+    return ll;
+  }
+
+  var isLocal = !utmLike && !geographicRange;
+  final geo = _Geo();
+  if (!isLocal) {
+    outer:
+    {
+      for (final line in raw.lines) {
+        final outLine = <LatLng>[];
+        for (final p in line) {
+          final ll = tryConvert(p);
+          if (ll == null) {
+            isLocal = true;
+            break outer;
+          }
+          outLine.add(ll);
+        }
+        if (outLine.length > 1) geo.lines.add(outLine);
+      }
+      for (final poly in raw.polys) {
+        final outPoly = <List<LatLng>>[];
+        for (final ring in poly) {
+          final outRing = <LatLng>[];
+          for (final p in ring) {
+            final ll = tryConvert(p);
+            if (ll == null) {
+              isLocal = true;
+              break outer;
+            }
+            outRing.add(ll);
+          }
+          if (outRing.isNotEmpty) outPoly.add(outRing);
+        }
+        if (outPoly.isNotEmpty && outPoly.first.length > 2) {
+          geo.polys.add(outPoly);
+        }
+      }
+      for (final p in raw.pts) {
+        final ll = tryConvert(p);
+        if (ll == null) {
+          isLocal = true;
+          break outer;
+        }
+        geo.pts.add(ll);
+      }
+    }
+  }
+
+  if (isLocal) {
+    return {
+      'isLocal': true,
+      'isUtm': false,
+      'rawLines': serializeRawLines(raw.lines),
+      'rawPolygons': [
+        for (final poly in raw.polys) serializeRawLines(poly),
+      ],
+      'rawPoints': [
+        for (final p in raw.pts) [p.dx, p.dy],
+      ],
+    };
+  }
+
   final vectorPaths = <List<LatLng>>[
     ...geo.lines,
     for (final polygon in geo.polys)
@@ -807,6 +931,8 @@ Map<String, Object?> _parseVectorFileIsolate(Map<String, Object?> input) {
       ];
 
   return {
+    'isLocal': false,
+    'isUtm': utmLike,
     'lines': serializeLines(geo.lines),
     'polygons': [
       for (final polygon in geo.polys) serializeLines(polygon),
@@ -1902,45 +2028,48 @@ class _ImportSheet extends StatelessWidget {
           ),
         );
         if (!ctx.mounted) return;
-        final geo = _decodeGeoTransfer(parsed);
-        layer = _vectorLayer(
-          lm,
-          name,
-          geo.lines,
-          geo.polys,
-          geo.pts,
-          indexedSegments: geo.segmentIndex,
-          indexedPolygons: geo.polygonIndex,
-        );
-        final expectedCenter =
-            initialImageBounds?.center ?? const LatLng(25.99, 86.46);
-        final layerCenter = layer.extent?.center;
-        final isUnreferenced = layerCenter == null ||
-            SurveyUnits.haversineMeters(
-                  expectedCenter.latitude,
-                  expectedCenter.longitude,
-                  layerCenter.latitude,
-                  layerCenter.longitude,
-                ) >=
-                100000;
-        if (isUnreferenced) {
-          final origin = layerCenter ?? const LatLng(0, 0);
+        final isLocalRaw = parsed['isLocal'] == true;
+        final isUtm = parsed['isUtm'] == true;
+        if (isLocalRaw) {
+          List<List<Offset>> decodeOffsets(List<dynamic> rawLines) => [
+                for (final rawLine in rawLines)
+                  [
+                    for (final rawPt in rawLine as List)
+                      Offset(
+                        (rawPt as List)[0] as double,
+                        rawPt[1] as double,
+                      ),
+                  ],
+              ];
+          final rawLines = decodeOffsets(parsed['rawLines']! as List);
+          final rawPolys = [
+            for (final rawPoly in parsed['rawPolygons']! as List)
+              decodeOffsets(rawPoly as List),
+          ];
+          final rawPts = [
+            for (final rawPt in parsed['rawPoints']! as List)
+              Offset(
+                (rawPt as List)[0] as double,
+                rawPt[1] as double,
+              ),
+          ];
           final sourceLines = <List<Offset>>[
-            for (final line in geo.lines)
-              if (line.length > 1)
-                [for (final p in line) _latLngToLocalMeters(p, origin)],
-            for (final poly in geo.polys)
+            for (final line in rawLines)
+              if (line.length > 1) line,
+            for (final poly in rawPolys)
               for (final ring in poly)
                 if (ring.length > 2)
-                  [
-                    for (final p in _closedRing(ring))
-                      _latLngToLocalMeters(p, origin),
-                  ],
+                  ring.first == ring.last ? ring : [...ring, ring.first],
+            for (final pt in rawPts) [pt, pt],
           ];
           final vertices = <Offset>{
             for (final line in sourceLines) ...line,
           };
-          layer
+          layer = MapLayer(
+            id: lm.nextId(),
+            name: name,
+            kind: LayerKind.vector,
+          )
             ..isLocalDxf = true
             ..dxfGeoreferenced = false
             ..dxfSourceLines = sourceLines
@@ -1948,9 +2077,65 @@ class _ImportSheet extends StatelessWidget {
             ..dxfSegmentIndex = VectorSegmentIndex.fromPaths(sourceLines)
             ..dxfSourceTexts = const []
             ..dxfTextIndex = SpatialBoundsIndex.fromBounds(Float64List(0))
-            ..polygons = const []
-            ..dots = const []
-            ..indexVectorBounds();
+            ..extent = null;
+        } else {
+          final geo = _decodeGeoTransfer(parsed);
+          layer = _vectorLayer(
+            lm,
+            name,
+            geo.lines,
+            geo.polys,
+            geo.pts,
+            indexedSegments: geo.segmentIndex,
+            indexedPolygons: geo.polygonIndex,
+          );
+          final expectedCenter =
+              initialImageBounds?.center ?? const LatLng(25.99, 86.46);
+          final layerCenter = layer.extent?.center;
+          final isUnreferenced = !isUtm &&
+              (layerCenter == null ||
+                  SurveyUnits.haversineMeters(
+                        expectedCenter.latitude,
+                        expectedCenter.longitude,
+                        layerCenter.latitude,
+                        layerCenter.longitude,
+                      ) >=
+                      100000);
+          if (isUnreferenced) {
+            final origin = layerCenter ?? const LatLng(0, 0);
+            final sourceLines = <List<Offset>>[
+              for (final line in geo.lines)
+                if (line.length > 1)
+                  [for (final p in line) _latLngToLocalMeters(p, origin)],
+              for (final poly in geo.polys)
+                for (final ring in poly)
+                  if (ring.length > 2)
+                    [
+                      for (final p in _closedRing(ring))
+                        _latLngToLocalMeters(p, origin),
+                    ],
+              for (final pt in geo.pts)
+                [
+                  _latLngToLocalMeters(pt, origin),
+                  _latLngToLocalMeters(pt, origin),
+                ],
+            ];
+            final vertices = <Offset>{
+              for (final line in sourceLines) ...line,
+            };
+            layer
+              ..isLocalDxf = true
+              ..dxfGeoreferenced = false
+              ..dxfSourceLines = sourceLines
+              ..dxfSourceVertices = vertices.toList(growable: false)
+              ..dxfSegmentIndex = VectorSegmentIndex.fromPaths(sourceLines)
+              ..dxfSourceTexts = const []
+              ..dxfTextIndex = SpatialBoundsIndex.fromBounds(Float64List(0))
+              ..polygons = const []
+              ..dots = const []
+              ..extent = null
+              ..indexVectorBounds();
+          }
         }
       } else if (type == 'mbtiles') {
         layer = await _busy(ctx, () async {
@@ -2047,7 +2232,7 @@ class _ImportSheet extends StatelessWidget {
               icon: Icons.picture_as_pdf,
               color: Colors.redAccent,
               title: 'PDF/Image Plan (.pdf, .png, .jpg)',
-              subtitle: '2-Point Georeference (Top-Left & Bottom-Right)',
+              subtitle: '2–10 Point Georeference',
               type: 'raster',
             ),
             _tile(
@@ -2666,8 +2851,24 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
         widget.layer
           ..lines = [
             for (final line in fittedLines)
-              if (line.length > 1)
+              if (line.length > 1 &&
+                  !(line.length == 2 &&
+                      line[0].latitude == line[1].latitude &&
+                      line[0].longitude == line[1].longitude))
                 Polyline(points: line, color: color, strokeWidth: 1.5),
+          ]
+          ..dots = [
+            for (final line in fittedLines)
+              if (line.length == 2 &&
+                  line[0].latitude == line[1].latitude &&
+                  line[0].longitude == line[1].longitude)
+                CircleMarker(
+                  point: line[0],
+                  radius: 4,
+                  color: color,
+                  borderColor: Colors.black,
+                  borderStrokeWidth: 1,
+                ),
           ]
           ..extent = LatLngBounds.fromPoints(allPoints)
           ..textLabels = [
@@ -3275,6 +3476,7 @@ class _DxfPreviewPainter extends CustomPainter {
       visibleSource.bottom,
     );
     final rawPoints = Float32List(segmentIds.length * 4);
+    final standalonePoints = <Offset>[];
     var pointOffset = 0;
     for (final segmentId in segmentIds) {
       final sourceOffset = segmentId * 4;
@@ -3292,6 +3494,10 @@ class _DxfPreviewPainter extends CustomPainter {
           !screenY2.isFinite) {
         continue;
       }
+      if (x1 == x2 && y1 == y2) {
+        standalonePoints.add(Offset(screenX1, screenY1));
+        continue;
+      }
       rawPoints[pointOffset++] = screenX1;
       rawPoints[pointOffset++] = screenY1;
       rawPoints[pointOffset++] = screenX2;
@@ -3307,6 +3513,13 @@ class _DxfPreviewPainter extends CustomPainter {
         Float32List.sublistView(rawPoints, 0, pointOffset),
         paint,
       );
+    }
+    if (standalonePoints.isNotEmpty) {
+      final dotPaint = Paint()..color = Colors.cyanAccent;
+      final radius = (3.5 / scale).clamp(0.001, 4.0).toDouble();
+      for (final point in standalonePoints) {
+        canvas.drawCircle(point, radius, dotPaint);
+      }
     }
   }
 
@@ -4221,6 +4434,7 @@ class MapPage extends StatefulWidget {
     required this.onOpenBhuMeter,
     required this.onOpenPointsTab,
     required this.onAddManualPoint,
+    this.onAddManualPointWithRemarks,
     required this.onMovePoint,
     required this.onDeletePoint,
     required this.onSpeak,
@@ -4244,6 +4458,8 @@ class MapPage extends StatefulWidget {
   final VoidCallback onOpenBhuMeter;
   final VoidCallback onOpenPointsTab;
   final void Function(String name, double lat, double lon) onAddManualPoint;
+  final void Function(String name, double lat, double lon, String remarks)?
+      onAddManualPointWithRemarks;
   final void Function(int idx, double lat, double lon) onMovePoint;
   final void Function(int idx) onDeletePoint;
   final void Function(String text) onSpeak;
@@ -4269,9 +4485,12 @@ class MapPageState extends State<MapPage> {
   bool _menuExpanded = false;
   bool _snapEnabled = false;
   bool _addingPoint = false;
+  bool _pickingMovePoint = false;
+  bool _pickingDeletePoint = false;
   bool _rubberRecordedPointsOnly = false;
   bool _rubberFileSnap = false; // tap snaps to uploaded-file vertices
   bool _rubberAuto = false; // live nearest-5 uploaded-file points
+  LatLng? _rubberSnapIndicator;
   List<LatLng>? _fileVertexCache;
   List<LatLng> _plotRing = const [];
   double _plotSqM = 0.0;
@@ -4318,16 +4537,21 @@ class MapPageState extends State<MapPage> {
 
     if (widget.toolNonce != oldWidget.toolNonce ||
         widget.initialTool != oldWidget.initialTool) {
-      _tool = widget.initialTool;
+      final requestedRubber = widget.initialTool == 'rubber' &&
+          widget.toolNonce != oldWidget.toolNonce;
+      _tool = requestedRubber ? '' : widget.initialTool;
       _stakeIdx = widget.initialStakeoutIndex;
       _cogoTarget = widget.customStakeoutTarget;
       _cogoLabel = widget.customStakeoutLabel;
       _movingPointIdx = null;
+      _pickingMovePoint = false;
+      _pickingDeletePoint = false;
+      _addingPoint = false;
+      _rubberSnapIndicator = null;
       if (_tool == 'area' || _tool == 'dist') {
         _measurePts.clear();
       }
-      if (widget.initialTool == 'rubber' &&
-          widget.toolNonce != oldWidget.toolNonce) {
+      if (requestedRubber) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_chooseRubberBandMode());
         });
@@ -4339,8 +4563,15 @@ class MapPageState extends State<MapPage> {
       _cogoLabel = widget.customStakeoutLabel;
     }
 
-    if (widget.projectLocked && _movingPointIdx != null) {
+    if (widget.projectLocked &&
+        (_movingPointIdx != null ||
+            _pickingMovePoint ||
+            _pickingDeletePoint ||
+            _addingPoint)) {
       _movingPointIdx = null;
+      _pickingMovePoint = false;
+      _pickingDeletePoint = false;
+      _addingPoint = false;
     }
 
     // Stakeout proximity sound cue
@@ -4742,20 +4973,129 @@ class MapPageState extends State<MapPage> {
     }
   }
 
+  bool get _hasCadPdfOrVectorLayer => widget.layers.layers.any(
+        (layer) =>
+            !layer.isRecordedFeature &&
+            (layer.kind == LayerKind.vector ||
+                (layer.kind == LayerKind.image &&
+                    !layer.name.startsWith('Photo_'))),
+      );
+
+  String _nextManualPointName() {
+    final re = RegExp(r'^P(\d+)$');
+    var maxNum = 0;
+    for (final s in widget.savedNames) {
+      final m = re.firstMatch(s);
+      if (m != null) {
+        final v = int.tryParse(m.group(1)!) ?? 0;
+        if (v > maxNum) maxNum = v;
+      }
+    }
+    return 'P${maxNum + 1}';
+  }
+
+  Future<void> _promptAndAddManualPoint(LatLng point) async {
+    final nameCtrl = TextEditingController(text: _nextManualPointName());
+    final remarksCtrl = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Point'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${point.latitude.toStringAsFixed(7)}, '
+                '${point.longitude.toStringAsFixed(7)}',
+                style: const TextStyle(fontSize: 11, color: Colors.white70),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Point Name',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: remarksCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Remarks',
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    final name = nameCtrl.text.trim().isEmpty
+        ? _nextManualPointName()
+        : nameCtrl.text.trim();
+    final remarks = remarksCtrl.text.trim();
+    nameCtrl.dispose();
+    remarksCtrl.dispose();
+    if (saved != true || !mounted) return;
+    final withRemarks = widget.onAddManualPointWithRemarks;
+    if (withRemarks != null) {
+      withRemarks(name, point.latitude, point.longitude, remarks);
+    } else {
+      widget.onAddManualPoint(name, point.latitude, point.longitude);
+    }
+    _showMsg('Added point $name');
+    _safeSetState(() {});
+  }
+
+  Future<void> _confirmDeletePoint(int idx) async {
+    if (idx < 0 || idx >= widget.savedPoints.length || !mounted) return;
+    final name =
+        idx < widget.savedNames.length ? widget.savedNames[idx] : 'P${idx + 1}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Point'),
+        content: Text('Delete point $name?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    widget.onDeletePoint(idx);
+    _showMsg('Deleted point $name');
+  }
+
   void _handleMapTap(LatLng tapPoint) {
     if (_addingPoint) {
-      _addingPoint = false;
+      _safeSetState(() => _addingPoint = false);
       if (widget.projectLocked) {
         _showLockedWarning();
         return;
       }
       final point = _snapTapPoint(tapPoint);
-      widget.onAddManualPoint(
-        'P${widget.savedPoints.length + 1}',
-        point.latitude,
-        point.longitude,
-      );
-      _safeSetState(() {});
+      unawaited(_promptAndAddManualPoint(point));
       return;
     }
 
@@ -4806,6 +5146,46 @@ class MapPageState extends State<MapPage> {
       return;
     }
 
+    if (_pickingMovePoint) {
+      if (widget.projectLocked) {
+        _safeSetState(() => _pickingMovePoint = false);
+        _showLockedWarning();
+        return;
+      }
+      final tol = math.max(_screenTolerance(tapPoint, 32), 15.0 * 0.3048);
+      final idx = _nearestSavedPointIndex(tapPoint, tol);
+      if (idx == null) {
+        _showMsg('Tap closer to a saved point.');
+        return;
+      }
+      final name = idx < widget.savedNames.length
+          ? widget.savedNames[idx]
+          : 'P${idx + 1}';
+      _safeSetState(() {
+        _pickingMovePoint = false;
+        _movingPointIdx = idx;
+      });
+      _showMsg('Tap new location on map for $name');
+      return;
+    }
+
+    if (_pickingDeletePoint) {
+      if (widget.projectLocked) {
+        _safeSetState(() => _pickingDeletePoint = false);
+        _showLockedWarning();
+        return;
+      }
+      final tol = math.max(_screenTolerance(tapPoint, 32), 15.0 * 0.3048);
+      final idx = _nearestSavedPointIndex(tapPoint, tol);
+      if (idx == null) {
+        _showMsg('Tap closer to a saved point.');
+        return;
+      }
+      _safeSetState(() => _pickingDeletePoint = false);
+      unawaited(_confirmDeletePoint(idx));
+      return;
+    }
+
     if (_movingPointIdx != null) {
       if (widget.projectLocked) {
         _safeSetState(() => _movingPointIdx = null);
@@ -4829,25 +5209,18 @@ class MapPageState extends State<MapPage> {
       return;
     }
     if (_tool == 'rubber') {
-      if (_rubberAuto) {
-        _showMsg('Auto mode: 5 nearest file points update live.');
-        return;
-      }
-      LatLng? point = tapPoint;
-      if (_rubberFileSnap) {
-        final tol = _screenTolerance(tapPoint, 32);
-        final near = _nearestFileVertices(tapPoint, 1, maxMeters: tol);
-        point = near.isEmpty ? null : near.first;
-        if (point == null) {
-          _showMsg('Tap near a point/vertex of the uploaded file.');
-          return;
-        }
-      } else if (_rubberRecordedPointsOnly) {
-        point = _nearestSavedPoint(tapPoint, 15.0 * 0.3048);
-        if (point == null) {
+      LatLng point = tapPoint;
+      if (_rubberRecordedPointsOnly) {
+        final idx = _nearestSavedPointIndex(tapPoint, 15.0 * 0.3048);
+        if (idx == null) {
+          _safeSetState(() => _rubberSnapIndicator = null);
           _showMsg('Tap within 15 ft of a recorded point.');
           return;
         }
+        point = widget.savedPoints[idx];
+        _rubberSnapIndicator = point;
+      } else {
+        _rubberSnapIndicator = null;
       }
       _appendRubberPoint(point);
     }
@@ -4930,6 +5303,134 @@ class MapPageState extends State<MapPage> {
     return inside;
   }
 
+  List<LatLng>? _closedRingFromSegmentIndex(
+    VectorSegmentIndex index,
+    LatLng tapPoint,
+  ) {
+    final bounds = _ready ? _map.camera.visibleBounds : null;
+    final queryBounds = bounds ??
+        LatLngBounds(
+          LatLng(tapPoint.latitude - 0.005, tapPoint.longitude - 0.005),
+          LatLng(tapPoint.latitude + 0.005, tapPoint.longitude + 0.005),
+        );
+    final segmentIds = index.spatialIndex.query(
+      queryBounds.west,
+      queryBounds.south,
+      queryBounds.east,
+      queryBounds.north,
+    );
+    if (segmentIds.isEmpty || segmentIds.length > 6000) return null;
+
+    final cosLat =
+        math.cos(tapPoint.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
+    String keyOf(double lon, double lat) =>
+        '${(lon * 1e7).round()},${(lat * 1e7).round()}';
+
+    final nodes = <String, LatLng>{};
+    final adj = <String, Set<String>>{};
+    final edgeKeys = <String>{};
+    final candidates = <({double dx, String a, String b})>[];
+    final py = tapPoint.latitude;
+    final px = tapPoint.longitude;
+
+    for (final segId in segmentIds) {
+      final offset = segId * 4;
+      if (offset + 3 >= index.vertices.length) continue;
+      final x1 = index.vertices[offset];
+      final y1 = index.vertices[offset + 1];
+      final x2 = index.vertices[offset + 2];
+      final y2 = index.vertices[offset + 3];
+      if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
+        continue;
+      }
+      final k1 = keyOf(x1, y1);
+      final k2 = keyOf(x2, y2);
+      if (k1 == k2) continue;
+      nodes.putIfAbsent(k1, () => LatLng(y1, x1));
+      nodes.putIfAbsent(k2, () => LatLng(y2, x2));
+      final edgeId = k1.compareTo(k2) < 0 ? '$k1|$k2' : '$k2|$k1';
+      if (!edgeKeys.add(edgeId)) continue;
+      adj.putIfAbsent(k1, () => <String>{}).add(k2);
+      adj.putIfAbsent(k2, () => <String>{}).add(k1);
+
+      if ((y1 > py) != (y2 > py)) {
+        final hx = x1 + (py - y1) * (x2 - x1) / (y2 - y1);
+        if (hx > px) {
+          candidates.add((dx: hx - px, a: k1, b: k2));
+        }
+      }
+    }
+    if (candidates.isEmpty) return null;
+    candidates.sort((l, r) => l.dx.compareTo(r.dx));
+
+    List<LatLng>? bestRing;
+    var bestArea = double.infinity;
+    final maxAttempts = math.min(candidates.length, 10);
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      final c = candidates[attempt];
+      final pa = nodes[c.a]!;
+      final pb = nodes[c.b]!;
+      final cross = ((pb.longitude - pa.longitude) * cosLat) *
+              (py - pa.latitude) -
+          (pb.latitude - pa.latitude) * ((px - pa.longitude) * cosLat);
+      final startU = cross >= 0 ? c.a : c.b;
+      final startV = cross >= 0 ? c.b : c.a;
+
+      final ring = <LatLng>[nodes[startU]!];
+      final visitedDirected = <String>{'$startU>$startV'};
+      var prev = startU;
+      var curr = startV;
+      var closed = false;
+
+      for (var step = 0; step < 256; step++) {
+        final currPt = nodes[curr]!;
+        ring.add(currPt);
+        if (curr == startU) {
+          closed = ring.length >= 4;
+          break;
+        }
+        final neighbors = adj[curr];
+        if (neighbors == null || neighbors.isEmpty) break;
+        final prevPt = nodes[prev]!;
+        final backAngle = math.atan2(
+          prevPt.latitude - currPt.latitude,
+          (prevPt.longitude - currPt.longitude) * cosLat,
+        );
+        String? nextKey;
+        var bestCw = double.infinity;
+        for (final cand in neighbors) {
+          if (cand == prev) continue;
+          final candPt = nodes[cand]!;
+          final outAngle = math.atan2(
+            candPt.latitude - currPt.latitude,
+            (candPt.longitude - currPt.longitude) * cosLat,
+          );
+          var cw = (backAngle - outAngle) % (2 * math.pi);
+          if (cw <= 1e-12) cw += 2 * math.pi;
+          if (cw < bestCw) {
+            bestCw = cw;
+            nextKey = cand;
+          }
+        }
+        if (nextKey == null) break;
+        final dirKey = '$curr>$nextKey';
+        if (!visitedDirected.add(dirKey)) break;
+        prev = curr;
+        curr = nextKey;
+      }
+
+      if (!closed) continue;
+      final poly = ring.sublist(0, ring.length - 1);
+      if (poly.length < 3 || !_pointInRing(tapPoint, poly)) continue;
+      final area = _polygonAreaSqM(poly);
+      if (area > 0 && area < bestArea) {
+        bestArea = area;
+        bestRing = poly;
+      }
+    }
+    return bestRing;
+  }
+
   void _handlePlotTap(LatLng tapPoint) {
     final rings = <List<LatLng>>[];
     for (final l in widget.layers.layers) {
@@ -4950,6 +5451,13 @@ class MapPageState extends State<MapPage> {
                 0.05) {
           rings.add(pts);
         }
+      }
+      if (l.polygons.isEmpty &&
+          l.lines.isEmpty &&
+          l.vectorSegmentIndex.segmentCount > 0) {
+        final derived =
+            _closedRingFromSegmentIndex(l.vectorSegmentIndex, tapPoint);
+        if (derived != null) rings.add(derived);
       }
     }
     List<LatLng>? chosen;
@@ -5051,10 +5559,11 @@ class MapPageState extends State<MapPage> {
     _safeSetState(() => _measurePts.add(point));
   }
 
-  LatLng? _nearestSavedPoint(LatLng point, double toleranceMeters) {
-    LatLng? nearest;
+  int? _nearestSavedPointIndex(LatLng point, double toleranceMeters) {
+    int? nearestIdx;
     var nearestDistance = toleranceMeters;
-    for (final saved in widget.savedPoints) {
+    for (var i = 0; i < widget.savedPoints.length; i++) {
+      final saved = widget.savedPoints[i];
       final distance = SurveyUnits.haversineMeters(
         point.latitude,
         point.longitude,
@@ -5062,11 +5571,11 @@ class MapPageState extends State<MapPage> {
         saved.longitude,
       );
       if (distance <= nearestDistance) {
-        nearest = saved;
+        nearestIdx = i;
         nearestDistance = distance;
       }
     }
-    return nearest;
+    return nearestIdx;
   }
 
   void _placeGeorefAtCurrentView(MapLayer pending) {
@@ -5272,13 +5781,38 @@ class MapPageState extends State<MapPage> {
 
   void openImportMenu() => _openImportMenu();
 
+  void _clearAndStopRubberBand() {
+    _safeSetState(() {
+      _tool = '';
+      _rubberRecordedPointsOnly = false;
+      _rubberFileSnap = false;
+      _rubberAuto = false;
+      _rubberSnapIndicator = null;
+      _measurePts.clear();
+    });
+    _showMsg('Rubber-Band OFF');
+  }
+
   void activateTool(String tool) {
+    _menuExpanded = false;
+    _pickingMovePoint = false;
+    _pickingDeletePoint = false;
+    _addingPoint = false;
+    _movingPointIdx = null;
     if (tool == 'rubber') {
-      unawaited(_chooseRubberBandMode());
+      if (_tool == 'rubber') {
+        _clearAndStopRubberBand();
+      } else {
+        unawaited(_chooseRubberBandMode());
+      }
       return;
     }
     _safeSetState(() {
       _tool = tool;
+      _rubberRecordedPointsOnly = false;
+      _rubberFileSnap = false;
+      _rubberAuto = false;
+      _rubberSnapIndicator = null;
       _plotRing = const [];
       _plotSqM = 0.0;
       _measurePts.clear();
@@ -5297,34 +5831,17 @@ class MapPageState extends State<MapPage> {
           children: [
             ListTile(
               leading: const Icon(Icons.touch_app, color: Colors.cyanAccent),
-              title: const Text('Random Screen Tap (कहीं भी टैप करें)'),
-              subtitle: const Text('Tap anywhere; saved-point snapping is off'),
+              title: const Text('Random Rubber-Band'),
+              subtitle: const Text('Tap anywhere on map to add point (max 5)'),
               onTap: () => Navigator.pop(ctx, 0),
             ),
             ListTile(
               leading: const Icon(Icons.gps_fixed, color: Colors.amberAccent),
-              title: const Text('Recorded Points Only'),
+              title: const Text('Record Point Rubber-Band (चुंबक)'),
               subtitle: const Text(
-                'Only saved GNSS/GPS points within 15 ft can be selected',
+                'Snaps only to saved points within 15 ft radius (max 5)',
               ),
               onTap: () => Navigator.pop(ctx, 1),
-            ),
-            ListTile(
-              leading:
-                  const Icon(Icons.upload_file, color: Colors.lightGreenAccent),
-              title: const Text('Uploaded File Points (चुनें)'),
-              subtitle: const Text(
-                'Tap near a point/vertex of your uploaded file; up to 5',
-              ),
-              onTap: () => Navigator.pop(ctx, 2),
-            ),
-            ListTile(
-              leading: const Icon(Icons.near_me, color: Colors.pinkAccent),
-              title: const Text('Auto 5 Nearest File Points (Live)'),
-              subtitle: const Text(
-                'Live distance to the 5 closest points of the uploaded file',
-              ),
-              onTap: () => Navigator.pop(ctx, 3),
             ),
           ],
         ),
@@ -5340,8 +5857,9 @@ class MapPageState extends State<MapPage> {
     _safeSetState(() {
       _tool = 'rubber';
       _rubberRecordedPointsOnly = mode == 1;
-      _rubberFileSnap = mode == 2;
-      _rubberAuto = mode == 3;
+      _rubberFileSnap = false;
+      _rubberAuto = false;
+      _rubberSnapIndicator = null;
       _fileVertexCache = null;
       _measurePts.clear();
       _drawingFeatureName = null;
@@ -5349,12 +5867,8 @@ class MapPageState extends State<MapPage> {
     });
     _showMsg(
       mode == 1
-          ? 'Rubber-Band: recorded points only (15 ft snap)'
-          : mode == 2
-              ? 'Rubber-Band: tap uploaded-file points (max 5)'
-              : mode == 3
-                  ? 'Rubber-Band: live 5 nearest uploaded-file points'
-                  : 'Rubber-Band: screen tap mode',
+          ? 'Rubber-Band ON: Record Point (15 ft magnet snap)'
+          : 'Rubber-Band ON: Random tap mode',
     );
   }
 
@@ -5417,7 +5931,7 @@ class MapPageState extends State<MapPage> {
       _measurePts.clear();
       _drawingFeatureName = null;
       _drawingFeatureRemarks = '';
-      _tool = 'rubber';
+      _tool = '';
     });
     _showMsg('${layer.name} saved to feature list');
   }
@@ -5453,10 +5967,72 @@ class MapPageState extends State<MapPage> {
     }
     _safeSetState(() {
       _movingPointIdx = index;
-      _tool = 'rubber';
+      _pickingMovePoint = false;
+      _pickingDeletePoint = false;
+      _addingPoint = false;
+      _rubberSnapIndicator = null;
+      _tool = '';
     });
     _showMsg(
       'Tap a new location for ${index < widget.savedNames.length ? widget.savedNames[index] : 'P${index + 1}'}',
+    );
+  }
+
+  Widget _bgMapRadioOption({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected ? Colors.cyanAccent : Colors.white54,
+                    width: 2,
+                  ),
+                ),
+                child: selected
+                    ? Center(
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.cyanAccent,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                    color: selected ? Colors.cyanAccent : Colors.white70,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -5464,70 +6040,73 @@ class MapPageState extends State<MapPage> {
     showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
-          title: const Text('Layers'),
-          content: SizedBox(
-            width: 360,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.62,
-              ),
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  DropdownButtonFormField<int>(
-                    value: widget.layers.baseMapMode,
-                    isDense: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Background map',
+        builder: (ctx, setDialog) {
+          final isHybrid = widget.layers.baseMapMode != 0;
+          return AlertDialog(
+            title: const Text('Layers'),
+            content: SizedBox(
+              width: 360,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.62,
+                ),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1F2837),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: Row(
+                        children: [
+                          _bgMapRadioOption(
+                            label: 'Google Hybrid',
+                            selected: isHybrid,
+                            onTap: () {
+                              widget.layers.baseMapMode = 3;
+                              widget.layers.changed();
+                              setDialog(() {});
+                            },
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            tooltip: 'Switch background map',
+                            icon: const Icon(
+                              Icons.swap_horiz,
+                              size: 18,
+                              color: Colors.cyanAccent,
+                            ),
+                            onPressed: () {
+                              widget.layers.baseMapMode = isHybrid ? 0 : 3;
+                              widget.layers.changed();
+                              setDialog(() {});
+                            },
+                          ),
+                          _bgMapRadioOption(
+                            label: 'Satellite',
+                            selected: !isHybrid,
+                            onTap: () {
+                              widget.layers.baseMapMode = 0;
+                              widget.layers.changed();
+                              setDialog(() {});
+                            },
+                          ),
+                        ],
+                      ),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 3, child: Text('Google Hybrid')),
-                      DropdownMenuItem(value: 0, child: Text('Satellite')),
-                      DropdownMenuItem(value: 1, child: Text('Street')),
-                      DropdownMenuItem(value: 2, child: Text('Dark Offline')),
-                    ],
-                    onChanged: (value) {
-                      if (value == null) return;
-                      widget.layers.baseMapMode = value;
-                      widget.layers.changed();
-                      setDialog(() {});
-                    },
-                  ),
-                  CheckboxListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Tracks'),
-                    value: widget.layers.showTracks,
-                    onChanged: (value) {
-                      widget.layers.showTracks = value ?? true;
-                      widget.layers.changed();
-                      setDialog(() {});
-                    },
-                  ),
-                  CheckboxListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Photos'),
-                    value: widget.layers.showPhotos,
-                    onChanged: (value) {
-                      widget.layers.showPhotos = value ?? true;
-                      widget.layers.changed();
-                      setDialog(() {});
-                    },
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _openImportMenu();
-                      },
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add layer'),
-                    ),
-                  ),
-                  for (final layer in widget.layers.layers)
+                    const SizedBox(height: 8),
+                    for (final layer in widget.layers.layers)
                     Card(
                       color: const Color(0xFF1F2837),
                       child: ListTile(
@@ -5602,17 +6181,18 @@ class MapPageState extends State<MapPage> {
                         ),
                       ),
                     ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -5854,128 +6434,6 @@ class MapPageState extends State<MapPage> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openManualPointDialog() async {
-    if (widget.projectLocked) {
-      _showLockedWarning();
-      return;
-    }
-    final nameCtrl = TextEditingController(
-      text: 'M${widget.savedPoints.length + 1}',
-    );
-    final latOrNCtrl = TextEditingController(
-      text: _currentCenter.latitude.toStringAsFixed(7),
-    );
-    final lonOrECtrl = TextEditingController(
-      text: _currentCenter.longitude.toStringAsFixed(7),
-    );
-    var useUtm = false;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('Add Manual Point'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Point Name'),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(useUtm ? 'UTM 45N (m)' : 'WGS84 Lat / Lon'),
-                  value: useUtm,
-                  onChanged: (v) {
-                    setDlg(() {
-                      useUtm = v;
-                      if (useUtm) {
-                        final utm = SurveyUnits.latLonToUtm45N(
-                          _currentCenter.latitude,
-                          _currentCenter.longitude,
-                        );
-                        latOrNCtrl.text = utm[0].toStringAsFixed(3);
-                        lonOrECtrl.text = utm[1].toStringAsFixed(3);
-                      } else {
-                        latOrNCtrl.text =
-                            _currentCenter.latitude.toStringAsFixed(7);
-                        lonOrECtrl.text =
-                            _currentCenter.longitude.toStringAsFixed(7);
-                      }
-                    });
-                  },
-                ),
-                TextField(
-                  controller: latOrNCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: useUtm ? 'Northing (N)' : 'Latitude',
-                  ),
-                ),
-                TextField(
-                  controller: lonOrECtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: useUtm ? 'Easting (E)' : 'Longitude',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final name = nameCtrl.text.trim().isEmpty
-                    ? 'M${widget.savedPoints.length + 1}'
-                    : nameCtrl.text.trim();
-                final v1 = double.tryParse(latOrNCtrl.text.trim());
-                final v2 = double.tryParse(lonOrECtrl.text.trim());
-                if (v1 == null || v2 == null || !v1.isFinite || !v2.isFinite) {
-                  _showMsg('Enter valid coordinates');
-                  return;
-                }
-                double lat = v1;
-                double lon = v2;
-                if (useUtm) {
-                  final ll = SurveyUnits.utm45NToLatLon(v1, v2);
-                  lat = ll[0];
-                  lon = ll[1];
-                }
-                if (!lat.isFinite ||
-                    !lon.isFinite ||
-                    lat.abs() > 90 ||
-                    lon.abs() > 180) {
-                  _showMsg('Invalid coordinate range');
-                  return;
-                }
-                Navigator.pop(ctx);
-                widget.onAddManualPoint(name, lat, lon);
-                if (_ready) {
-                  final p = LatLng(lat, lon);
-                  _followGps = false;
-                  _map.move(p, _currentZoom);
-                  _safeSetState(() => _currentCenter = p);
-                }
-              },
-              child: const Text('Add Point'),
-            ),
-          ],
         ),
       ),
     );
@@ -6244,6 +6702,27 @@ class MapPageState extends State<MapPage> {
         ] else if (_activeDxfGeoref != null) ...[
           const SizedBox(height: 6),
           _dxfGeoreferencePanel(_activeDxfGeoref!),
+        ] else if (_addingPoint) ...[
+          const SizedBox(height: 6),
+          _infoBanner(
+            color: Colors.blueGrey.shade900,
+            text: 'Tap the map to add a point',
+            onClose: () => _safeSetState(() => _addingPoint = false),
+          ),
+        ] else if (_pickingMovePoint) ...[
+          const SizedBox(height: 6),
+          _infoBanner(
+            color: Colors.amber.shade900,
+            text: 'Tap nearest saved point to move',
+            onClose: () => _safeSetState(() => _pickingMovePoint = false),
+          ),
+        ] else if (_pickingDeletePoint) ...[
+          const SizedBox(height: 6),
+          _infoBanner(
+            color: Colors.red.shade900,
+            text: 'Tap nearest saved point to delete',
+            onClose: () => _safeSetState(() => _pickingDeletePoint = false),
+          ),
         ] else if (_movingPointIdx != null) ...[
           const SizedBox(height: 6),
           _infoBanner(
@@ -6258,9 +6737,7 @@ class MapPageState extends State<MapPage> {
         ] else if (_tool == 'plot') ...[
           const SizedBox(height: 6),
           _plotBanner(),
-        ] else if (_tool == 'dist' ||
-            _tool == 'area' ||
-            (_tool == 'rubber' && _rubberAuto)) ...[
+        ] else if (_tool == 'dist' || _tool == 'area' || _tool == 'rubber') ...[
           const SizedBox(height: 6),
           _measureBanner(),
         ],
@@ -6479,7 +6956,7 @@ class MapPageState extends State<MapPage> {
           const SizedBox(width: 6),
           InkWell(
             onTap: () => _safeSetState(() {
-              _tool = 'rubber';
+              _tool = '';
               _stakeIdx = null;
               _cogoTarget = null;
             }),
@@ -6492,13 +6969,12 @@ class MapPageState extends State<MapPage> {
 
   Widget _measureBanner() {
     String summary;
-    if (_tool == 'rubber' && _rubberAuto) {
-      summary = 'Rubber-Band: live 5 nearest uploaded-file points';
-    } else if (_tool == 'rubber') {
+    if (_tool == 'rubber') {
+      final modeLabel =
+          _rubberRecordedPointsOnly ? 'Magnet 15 ft' : 'Random';
       summary = _measurePts.length < 2
-          ? 'Rubber-Band (${_rubberRecordedPointsOnly ? 'Recorded Points' : _rubberFileSnap ? 'File Points' : 'Screen Tap'}): '
-                '${5 - _measurePts.length} points remaining • Feet'
-          : 'Rubber-Band: ${_measurePts.length} points • '
+          ? 'Rubber-Band ON ($modeLabel) • ${_measurePts.length}/5 pts • Feet'
+          : 'Rubber-Band ON ($modeLabel) • ${_measurePts.length}/5 pts • '
                 '${(_polylineLengthMeters(_measurePts) * 3.280839895).toStringAsFixed(2)} ft';
     } else if (_tool == 'area') {
       if (_measurePts.length < 3) {
@@ -6538,14 +7014,24 @@ class MapPageState extends State<MapPage> {
           if (_measurePts.isNotEmpty) ...[
             const SizedBox(width: 6),
             InkWell(
-              onTap: () => _safeSetState(() => _measurePts.removeLast()),
+              onTap: () => _safeSetState(() {
+                _measurePts.removeLast();
+                _rubberSnapIndicator =
+                    _measurePts.isEmpty ? null : _measurePts.last;
+              }),
               child: const Padding(
                 padding: EdgeInsets.all(2),
                 child: Icon(Icons.undo, size: 18, color: Colors.amberAccent),
               ),
             ),
             InkWell(
-              onTap: () => _safeSetState(() => _measurePts.clear()),
+              onTap: () {
+                if (_tool == 'rubber') {
+                  _clearAndStopRubberBand();
+                } else {
+                  _safeSetState(() => _measurePts.clear());
+                }
+              },
               child: const Padding(
                 padding: EdgeInsets.all(2),
                 child: Icon(
@@ -6570,12 +7056,18 @@ class MapPageState extends State<MapPage> {
             ),
           const SizedBox(width: 4),
           InkWell(
-            onTap: () => _safeSetState(() {
-              _measurePts.clear();
-              _drawingFeatureName = null;
-              _drawingFeatureRemarks = '';
-              _tool = 'rubber';
-            }),
+            onTap: () {
+              if (_tool == 'rubber') {
+                _clearAndStopRubberBand();
+              } else {
+                _safeSetState(() {
+                  _measurePts.clear();
+                  _drawingFeatureName = null;
+                  _drawingFeatureRemarks = '';
+                  _tool = '';
+                });
+              }
+            },
             child: const Icon(Icons.close, size: 18),
           ),
         ],
@@ -6678,14 +7170,45 @@ class MapPageState extends State<MapPage> {
   }
 
   Widget _buildRightFloatingMenu() {
+    final hasEditableLayer = _hasCadPdfOrVectorLayer;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_menuExpanded) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => _safeSetState(() => _menuExpanded = false),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black87,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.close, size: 14, color: Colors.white70),
+                    SizedBox(width: 4),
+                    Text(
+                      'Close',
+                      style: TextStyle(fontSize: 10, color: Colors.white70),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           _speedDialAction(
             Icons.square_foot,
             'Open Bhu Meter',
-            widget.onOpenBhuMeter,
+            () {
+              _safeSetState(() => _menuExpanded = false);
+              widget.onOpenBhuMeter();
+            },
             color: Colors.cyanAccent,
           ),
           _speedDialAction(
@@ -6696,45 +7219,47 @@ class MapPageState extends State<MapPage> {
           _speedDialAction(
             Icons.gps_fixed,
             'Record Using GPS',
-            widget.onRecordPoint,
+            () {
+              _safeSetState(() => _menuExpanded = false);
+              widget.onRecordPoint();
+            },
           ),
           _speedDialAction(
             Icons.layers,
             widget.layers.layers.isEmpty
                 ? 'Active Layer'
                 : widget.layers.layers.last.name,
-            _openCompactLayersDialog,
+            () {
+              _safeSetState(() => _menuExpanded = false);
+              _openCompactLayersDialog();
+            },
           ),
-          _speedDialAction(
-            Icons.open_with,
-            'Move Point',
-            _choosePointToMove,
-          ),
-          _speedDialAction(
-            Icons.delete_outline,
-            'Delete Point',
-            _choosePointToDelete,
-          ),
-          _speedDialAction(
-            Icons.edit_location_alt,
-            'Add Coordinate',
-            _openManualPointDialog,
-          ),
-          _speedDialAction(Icons.add_location_alt, 'Add Point', () {
-            if (widget.projectLocked) {
-              _showLockedWarning();
-              return;
-            }
-            _safeSetState(() => _addingPoint = true);
-            _showMsg('Tap the map to add a point');
-          }),
-          _speedDialAction(
-            Icons.straighten,
-            'Measure Distance',
-            () => activateTool('dist'),
-            color: _tool == 'dist' ? Colors.cyanAccent : Colors.white,
-            active: _tool == 'dist',
-          ),
+          if (hasEditableLayer) ...[
+            _speedDialAction(
+              Icons.open_with,
+              'Move Point',
+              _choosePointToMove,
+            ),
+            _speedDialAction(
+              Icons.delete_outline,
+              'Delete Point',
+              _choosePointToDelete,
+            ),
+            _speedDialAction(Icons.add_location_alt, 'Add Point', () {
+              if (widget.projectLocked) {
+                _showLockedWarning();
+                return;
+              }
+              _safeSetState(() {
+                _menuExpanded = false;
+                _pickingMovePoint = false;
+                _pickingDeletePoint = false;
+                _movingPointIdx = null;
+                _addingPoint = true;
+              });
+              _showMsg('Tap the map to add a point');
+            }),
+          ],
           _speedDialAction(
             Icons.pentagon_outlined,
             'Measure Area',
@@ -6758,30 +7283,20 @@ class MapPageState extends State<MapPage> {
           ),
           _speedDialAction(
             Icons.linear_scale,
-            'Rubber-Band',
+            _tool == 'rubber' ? 'Rubber-Band (ON)' : 'Rubber-Band',
             () => activateTool('rubber'),
             color: _tool == 'rubber' ? Colors.cyanAccent : Colors.white,
             active: _tool == 'rubber',
           ),
-          if (_tool == 'rubber')
-            _speedDialAction(
-              Icons.cleaning_services_outlined,
-              'Stop / Clear Rubber-Band',
-              () => _safeSetState(() {
-                _measurePts.clear();
-                _tool = '';
-              }),
-            ),
-        ],
-        _floatBtn(
-          icon: _menuExpanded ? Icons.remove : Icons.edit,
-          tip: _menuExpanded ? 'Close survey tools' : 'Survey tools',
-          color: Colors.lightBlueAccent,
-          active: _menuExpanded,
-          size: 52,
-          iconSize: 28,
-          onTap: () => _safeSetState(() => _menuExpanded = !_menuExpanded),
-        ),
+        ] else
+          _floatBtn(
+            icon: Icons.edit,
+            tip: 'Survey tools',
+            color: Colors.lightBlueAccent,
+            size: 52,
+            iconSize: 28,
+            onTap: () => _safeSetState(() => _menuExpanded = true),
+          ),
       ],
     );
   }
@@ -6799,9 +7314,7 @@ class MapPageState extends State<MapPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            constraints: BoxConstraints(
-              maxWidth: label.startsWith('Stop / Clear') ? 190 : 130,
-            ),
+            constraints: const BoxConstraints(maxWidth: 140),
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
             decoration: BoxDecoration(
               color: Colors.black87,
@@ -6821,7 +7334,6 @@ class MapPageState extends State<MapPage> {
             color: widget.projectLocked &&
                     (label == 'Move Point' ||
                         label == 'Delete Point' ||
-                        label == 'Add Coordinate' ||
                         label == 'Add Point')
                 ? Colors.white38
                 : color,
@@ -6854,27 +7366,54 @@ class MapPageState extends State<MapPage> {
     ),
   );
 
-  Future<void> _choosePointToMove() async {
+  void _choosePointToMove() {
     if (widget.projectLocked) {
       _showLockedWarning();
       return;
     }
-    final idx = await _choosePoint();
-    if (idx == null) return;
-    _safeSetState(() => _movingPointIdx = idx);
-    _showMsg('Tap new location for the selected point');
+    if (widget.savedPoints.isEmpty) {
+      _showMsg('No saved points to move.');
+      return;
+    }
+    _safeSetState(() {
+      _menuExpanded = false;
+      _pickingMovePoint = true;
+      _pickingDeletePoint = false;
+      _addingPoint = false;
+      _movingPointIdx = null;
+      _rubberSnapIndicator = null;
+      _tool = '';
+    });
+    _showMsg('Tap nearest saved point to move');
   }
 
-  Future<void> _choosePointToDelete() async {
+  void _choosePointToDelete() {
     if (widget.projectLocked) {
       _showLockedWarning();
       return;
     }
-    final idx = await _choosePoint();
-    if (idx != null) widget.onDeletePoint(idx);
+    if (widget.savedPoints.isEmpty) {
+      _showMsg('No saved points to delete.');
+      return;
+    }
+    _safeSetState(() {
+      _menuExpanded = false;
+      _pickingDeletePoint = true;
+      _pickingMovePoint = false;
+      _addingPoint = false;
+      _movingPointIdx = null;
+      _rubberSnapIndicator = null;
+      _tool = '';
+    });
+    _showMsg('Tap nearest saved point to delete');
   }
 
   Future<void> _choosePointForStakeout() async {
+    _safeSetState(() => _menuExpanded = false);
+    if (widget.savedPoints.isEmpty) {
+      _showMsg('No saved points for stakeout.');
+      return;
+    }
     final idx = await _choosePoint();
     if (idx == null || idx >= widget.savedPoints.length) return;
     final name = idx < widget.savedNames.length
@@ -6884,6 +7423,11 @@ class MapPageState extends State<MapPage> {
       _tool = 'stakeout';
       _stakeIdx = idx;
       _cogoTarget = null;
+      _pickingMovePoint = false;
+      _pickingDeletePoint = false;
+      _addingPoint = false;
+      _movingPointIdx = null;
+      _rubberSnapIndicator = null;
     });
     widget.onSpeak('Stakeout $name');
   }
@@ -7145,15 +7689,7 @@ class MapPageState extends State<MapPage> {
           maxZoom: _maxMapZoom,
           tileProvider: NetworkTileProvider(),
         )
-      else if (widget.layers.baseMapMode == 1)
-        TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{y}/{x}.png',
-          userAgentPackageName: 'com.mfplus.survey',
-          maxNativeZoom: 20,
-          maxZoom: _maxMapZoom,
-          tileProvider: NetworkTileProvider(),
-        )
-      else if (widget.layers.baseMapMode == 3)
+      else
         TileLayer(
           urlTemplate:
               'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
@@ -7281,6 +7817,43 @@ class MapPageState extends State<MapPage> {
         ),
       if (rubberLines.isNotEmpty) PolylineLayer(polylines: rubberLines),
       if (rubberLabels.isNotEmpty) MarkerLayer(markers: rubberLabels),
+      if (_tool == 'rubber' &&
+          _rubberRecordedPointsOnly &&
+          (_rubberSnapIndicator != null || _measurePts.isNotEmpty))
+        MarkerLayer(
+          markers: [
+            for (final pt in <LatLng>{
+              ..._measurePts,
+              if (_rubberSnapIndicator != null) _rubberSnapIndicator!,
+            })
+              Marker(
+                point: pt,
+                width: 24,
+                height: 24,
+                child: IgnorePointer(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.yellowAccent,
+                        width: 2.2,
+                      ),
+                    ),
+                    child: Center(
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.yellowAccent,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
 
       // Distance / Area measurement overlays
       if (_tool == 'area' && _measurePts.length >= 3)
@@ -7405,7 +7978,13 @@ class MapPageState extends State<MapPage> {
                 height: 42,
                 rotate: true,
                 child: IgnorePointer(
-                  ignoring: _tool == 'rubber',
+                  ignoring: _tool == 'rubber' ||
+                      _pickingMovePoint ||
+                      _pickingDeletePoint ||
+                      _addingPoint ||
+                      _movingPointIdx != null ||
+                      _tool == 'area' ||
+                      _tool == 'plot',
                   child: GestureDetector(
                     onTap: () => _openPointActions(i),
                     child: Column(

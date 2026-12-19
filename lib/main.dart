@@ -266,7 +266,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     'area': 'Katha / Decimal',
   };
 
-  String _mapTool = 'rubber';
+  String _mapTool = '';
   int? _stakeIndex;
   LatLng? _cogoStakeTarget;
   String? _cogoStakeLabel;
@@ -318,6 +318,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _bgWarned = false;
   String _bgLastText = '';
   bool _lastRtkFixed = false;
+  DateTime _lastSupervisorRun = DateTime.fromMillisecondsSinceEpoch(0);
+  final Map<String, DateTime> _lastSupervisorAlertAt = {};
+  bool _wasRoverConnected = false;
+  bool _wasNtripHealthy = false;
+  bool _wasLowBattery = false;
 
   @override
   void initState() {
@@ -910,6 +915,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         setState(() {});
         _handleFixQualityTransition();
       }
+      _runBackgroundSupervisor(now);
     });
   }
 
@@ -937,24 +943,50 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _switchToPhoneGps(String reason) {
     if (!mounted) return;
-    final needsStateChange =
-        !_usingInternalGps || _supervisorUsbMessage != reason;
+    final wasUsingPhoneGps = _usingInternalGps;
+    final wasRoverConnected = _roverConnected;
+    final wasUsbDisconnected = _usbDisconnected;
+    final isUsbDetach = reason == 'USB Disconnected';
+    final needsStateChange = !_usingInternalGps ||
+        _roverConnected ||
+        _supervisorUsbMessage != reason ||
+        (isUsbDetach && (!_usbDisconnected || _usbAttached));
     if (needsStateChange) {
       setState(() {
         _usingInternalGps = true;
         _supervisorUsbMessage = reason;
-        if (_connMode == 'USB') {
-          _usbDisconnected = reason == 'USB Disconnected';
+        if (isUsbDetach) {
+          _usbAttached = false;
+          _usbDisconnected = true;
+        }
+        if (_connMode == 'USB' || _usbPort != null) {
           _roverConnected = false;
           unawaited(_usbSub?.cancel());
           _usbSub = null;
           unawaited(_usbPort?.close());
           _usbPort = null;
         }
+        if (_connMode == 'BT' || _btConn != null) {
+          _roverConnected = false;
+          unawaited(_btSub?.cancel());
+          _btSub = null;
+          try {
+            _btConn?.dispose();
+          } catch (_) {}
+          _btConn = null;
+        }
       });
     }
     if (_ntripConnected) {
       _stopNtrip(status: 'Stopped: GNSS fallback');
+    }
+    if (!wasUsingPhoneGps ||
+        wasRoverConnected ||
+        (isUsbDetach && !wasUsbDisconnected)) {
+      _speakSupervisorAlert(
+        'fallback_$reason',
+        '$reason. Switching to Phone GPS.',
+      );
     }
     _toast(reason, seconds: 3);
   }
@@ -964,14 +996,114 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _ntripDataWatchdog.clear();
     _ntripRetry?.cancel();
     _supervisorHeartbeat?.cancel();
-    _usbDeviceSub?.cancel();
     _ntripSocket?.destroy();
     _ntripSocket = null;
     setState(() {
       _ntripConnected = false;
       _ntripStatus = 'RTCM stalled. Reconnecting...';
     });
+    _speakSupervisorAlert('cors_stalled', 'CORS correction lost. Reconnecting.');
     _scheduleNtripRetry('RTCM data stalled');
+  }
+
+  void _speakSupervisorAlert(
+    String key,
+    String message, {
+    Duration cooldown = const Duration(seconds: 30),
+  }) {
+    final now = DateTime.now();
+    final last = _lastSupervisorAlertAt[key];
+    if (last != null && now.difference(last) < cooldown) return;
+    _lastSupervisorAlertAt[key] = now;
+    _speak(message);
+  }
+
+  AppSupervisorSnapshot _buildSupervisorSnapshot() => AppSupervisorSnapshot(
+        roverConnected: _roverConnected,
+        usingPhoneGps: _usingInternalGps,
+        usbConnected: _usbAttached,
+        bluetoothConnected: _btConn != null,
+        usbDisconnected: _usbDisconnected,
+        gnssFresh: _isRecentReceiverValue(_lastRoverPacketTime),
+        rtKFixed: _isRtkFixed,
+        satelliteCount: _fix.sats,
+        satelliteUsedCount: _currentSkyplotSatellites
+            .where((satellite) => satellite.usedInFix)
+            .length,
+        pdop: _fix.pdop,
+        ntripWanted: _ntripWanted,
+        ntripConnected: _ntripConnected,
+        correctionFresh: _isRecentReceiverValue(_lastCorrectionPacketTime),
+        corsBaseDistanceKm: _corsBaseDistanceKm,
+        batteryLevel: _batteryLevel,
+        lowPowerMode: _lowPowerMode,
+        projectLocked: _projectLocked,
+        savedPointCount: _savedPoints.length,
+        stakeoutActive: _stakeIndex != null || _cogoStakeTarget != null,
+        layerCount: _layers.layers.length,
+        vectorLayerCount: _layers.activeVectorLayerCount,
+        vectorSegmentCount: _layers.activeVectorSegmentCount,
+        vectorCullingActive: _layers.vectorViewportCullingActive,
+        lowPowerVectorThrottleActive:
+            _lowPowerMode || _layers.lowPowerVectorThrottleActive,
+        incompleteGeoreferenceCount: _layers.layers
+            .where(
+              (layer) =>
+                  (layer.isLocalDxf && !layer.dxfGeoreferenced) ||
+                  (layer.kind == LayerKind.image && layer.imageBounds == null),
+            )
+            .length,
+        ttsReady: _ttsReady,
+        databaseReady: true,
+      );
+
+  void _runBackgroundSupervisor(DateTime now) {
+    if (now.difference(_lastSupervisorRun).inSeconds < 2) return;
+    _lastSupervisorRun = now;
+    final snapshot = _buildSupervisorSnapshot();
+    AppSupervisorEngine.diagnose(snapshot);
+
+    if (snapshot.usbDisconnected && !snapshot.usingPhoneGps) {
+      _switchToPhoneGps('USB Disconnected');
+    } else if (_wasRoverConnected &&
+        !snapshot.roverConnected &&
+        !snapshot.usingPhoneGps) {
+      _switchToPhoneGps(
+        _connMode == 'USB' ? 'USB Disconnected' : 'Bluetooth Disconnected',
+      );
+    } else if (snapshot.roverConnected &&
+        !snapshot.gnssFresh &&
+        !snapshot.usingPhoneGps) {
+      _switchToPhoneGps(
+        _connMode == 'USB' ? 'USB Disconnected' : 'Bluetooth Disconnected',
+      );
+    }
+    _wasRoverConnected = snapshot.roverConnected;
+
+    final ntripHealthy = snapshot.ntripConnected && snapshot.correctionFresh;
+    if (snapshot.ntripWanted && _wasNtripHealthy && !ntripHealthy) {
+      _speakSupervisorAlert('cors_lost', 'CORS correction lost. Reconnecting.');
+    }
+    _wasNtripHealthy = ntripHealthy;
+
+    if (snapshot.batteryLevel < 15 && !_wasLowBattery) {
+      _lowPowerMode = true;
+      _speakSupervisorAlert(
+        'low_battery',
+        'Low battery. Low power mode enabled.',
+        cooldown: const Duration(minutes: 2),
+      );
+      if (mounted) setState(() {});
+    }
+    _wasLowBattery = snapshot.batteryLevel < 15;
+
+    if (!snapshot.ttsReady) {
+      final lastInit = _lastSupervisorAlertAt['tts_init'];
+      if (lastInit == null || now.difference(lastInit).inSeconds >= 60) {
+        _lastSupervisorAlertAt['tts_init'] = now;
+        unawaited(_initTts());
+      }
+    }
   }
 
   Future<void> _readBatteryLevel() async {
@@ -3172,7 +3304,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     setState(() {
       _drawingMode = drawing;
       _tabIndex = 2;
-      if (!drawing) _mapTool = 'rubber';
+      if (!drawing) _mapTool = '';
       _toolNonce++;
     });
     if (drawing) _toast('Drawing mode enabled — select a drawing tool');
@@ -3734,6 +3866,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   void _openImportSheet() {
     if (_projectLocked) {
       _showProjectLockedAlert();
+      return;
+    }
+    final mapState = _mapKey.currentState;
+    if (mapState != null) {
+      setState(() => _tabIndex = 2);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _mapKey.currentState?.openImportMenu();
+      });
       return;
     }
     showImportSheet(
@@ -5156,151 +5296,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-  Future<void> _showAppDoctor() async {
-    final findings = AppSupervisorEngine.diagnose(
-      AppSupervisorSnapshot(
-        roverConnected: _roverConnected,
-        usingPhoneGps: _usingInternalGps,
-        usbConnected: _usbAttached,
-        bluetoothConnected: _btConn != null,
-        usbDisconnected: _usbDisconnected,
-        gnssFresh: _isRecentReceiverValue(_lastRoverPacketTime),
-        rtKFixed: _isRtkFixed,
-        satelliteCount: _fix.sats,
-        satelliteUsedCount: _currentSkyplotSatellites
-            .where((satellite) => satellite.usedInFix)
-            .length,
-        pdop: _fix.pdop,
-        ntripWanted: _ntripWanted,
-        ntripConnected: _ntripConnected,
-        correctionFresh: _isRecentReceiverValue(_lastCorrectionPacketTime),
-        corsBaseDistanceKm: _corsBaseDistanceKm,
-        batteryLevel: _batteryLevel,
-        lowPowerMode: _lowPowerMode,
-        projectLocked: _projectLocked,
-        savedPointCount: _savedPoints.length,
-        stakeoutActive: _stakeIndex != null || _cogoStakeTarget != null,
-        layerCount: _layers.layers.length,
-        vectorLayerCount: _layers.activeVectorLayerCount,
-        vectorSegmentCount: _layers.activeVectorSegmentCount,
-        vectorCullingActive: _layers.vectorViewportCullingActive,
-        lowPowerVectorThrottleActive:
-            _lowPowerMode || _layers.lowPowerVectorThrottleActive,
-        incompleteGeoreferenceCount: _layers.layers
-            .where(
-              (layer) =>
-                  (layer.isLocalDxf && !layer.dxfGeoreferenced) ||
-                  (layer.kind == LayerKind.image && layer.imageBounds == null),
-            )
-            .length,
-        ttsReady: _ttsReady,
-        databaseReady: true,
-      ),
-    );
-    final Set<String> _seen = {};
-    final dedupedFindings = <_SupervisorFinding>[
-      for (final finding in findings)
-        if (_seen.add(finding.title)) finding,
-    ];
-    for (final finding in dedupedFindings) {
-      if (finding.autoFixType == _SupervisorAutoFix.usbReconnect) {
-        finding.autoFix = () async {
-          if (_connMode == 'USB') await _connectUsb();
-        };
-      } else if (finding.autoFixType == _SupervisorAutoFix.corsReconnect) {
-        finding.autoFix = () async {
-          _stopNtrip(status: 'Auto-fix restart');
-          await Future<void>.delayed(const Duration(milliseconds: 200));
-          await _toggleNtrip();
-        };
-      } else if (finding.autoFixType == _SupervisorAutoFix.phoneGps) {
-        finding.autoFix = () async {
-          _switchToPhoneGps('Phone GPS fallback');
-        };
-      } else if (finding.autoFixType == _SupervisorAutoFix.tts) {
-        finding.autoFix = () async {
-          await _initTts();
-          _toast('TTS engine initialized');
-        };
-      } else if (finding.autoFixType == _SupervisorAutoFix.powerMode) {
-        finding.autoFix = () async {
-          setState(() {
-            _lowPowerMode = true;
-            _batteryLevel = math.min(_batteryLevel, 14);
-          });
-          await _syncBackgroundService();
-          _toast('Low-power mode enabled');
-        };
-      }
-    }
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.psychology_alt, color: Colors.cyanAccent),
-            SizedBox(width: 8),
-            Text('AI Assistant / App Doctor'),
-          ],
-        ),
-        content: SizedBox(
-          width: 380,
-          height: 440,
-          child: ListView(
-            children: [
-              for (final finding in dedupedFindings)
-                Card(
-                  color: finding.critical
-                      ? const Color(0xFF4A1F25)
-                      : const Color(0xFF172A32),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          finding.title,
-                          style: TextStyle(
-                            color: finding.critical
-                                ? Colors.redAccent
-                                : Colors.cyanAccent,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(finding.hindiAdvice),
-                        if (finding.autoFix != null) ...[
-                          const SizedBox(height: 8),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton.icon(
-                              onPressed: () async {
-                                Navigator.pop(ctx);
-                                await finding.autoFix!();
-                              },
-                              icon: const Icon(Icons.auto_fix_high),
-                              label: const Text('1-Tap Auto-Fix'),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _statusAction({
     required IconData icon,
     required String label,
@@ -5369,6 +5364,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _layers.removeListener(_onLayersChanged);
     _layers.dispose();
     _watchdogTimer?.cancel();
+    _supervisorHeartbeat?.cancel();
+    _usbDeviceSub?.cancel();
     _phoneGpsSub?.cancel();
     _phoneGnssStatusSub?.cancel();
     _usbSub?.cancel();
@@ -7562,17 +7559,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                               ),
                             ),
                           ),
-                          InkWell(
-                            onTap: _showAppDoctor,
-                            child: const Padding(
-                              padding: EdgeInsets.only(left: 5),
-                              child: Icon(
-                                Icons.psychology_alt,
-                                size: 19,
-                                color: Colors.cyanAccent,
-                              ),
-                            ),
-                          ),
                         ],
                       ),
                       InkWell(
@@ -7662,6 +7648,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   onOpenBhuMeter: () => setState(() => _bhuMeterActive = true),
                   onOpenPointsTab: _openPointsDatabase,
                   onAddManualPoint: _addManualPoint,
+                  onAddManualPointWithRemarks: (name, lat, lon, remarks) =>
+                      _addManualPoint(name, lat, lon, remarks: remarks),
                   onMovePoint: _movePoint,
                   onDeletePoint: _deletePoint,
                   onSpeak: _speak,
