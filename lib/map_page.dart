@@ -3474,7 +3474,10 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
     LatLng point,
   ) {
     final camera = _camera;
-    if (camera == null) return (point: point, label: null);
+    final tapPoint = tapPosition.relative;
+    if (camera == null || tapPoint == null) {
+      return (point: point, label: null);
+    }
     var closestPoint = point;
     String? closestLabel;
     var closestPixels = 24.0;
@@ -3484,8 +3487,8 @@ class _SatellitePointPickerState extends State<_SatellitePointPicker> {
       bool allowBeyondPixelRadius = false,
     }) {
       final screen = camera.latLngToScreenPoint(candidate);
-      final dx = screen.x - tapPosition.relative.dx;
-      final dy = screen.y - tapPosition.relative.dy;
+      final dx = screen.x - tapPoint.dx;
+      final dy = screen.y - tapPoint.dy;
       final pixels = math.sqrt(dx * dx + dy * dy);
       if (pixels <= closestPixels ||
           (allowBeyondPixelRadius && closestLabel == null)) {
