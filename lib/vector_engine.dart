@@ -224,13 +224,13 @@ class CompactVectorDataset {
   }
 
   /// Fast local closed-plot lookup for tap-inside-plot Dismil/Katha area.
+  /// Uses ONLY plot boundary lines (ignores dots & plot numbers), splits T & X crossings.
   List<LatLng>? findClosedPlotRing(LatLng tapPoint) {
     if (isLocal) return null;
-    final cosLat =
-        math.cos(tapPoint.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
+    final cosLat = math.cos(tapPoint.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
     final py = tapPoint.latitude;
     final px = tapPoint.longitude;
-    const radiusMeters = 180.0;
+    const radiusMeters = 220.0;
     final dLat = radiusMeters / 111320.0;
     final dLon = radiusMeters / (111320.0 * cosLat);
     final ids = lineIndex.query(px - dLon, py - dLat, px + dLon, py + dLat);
@@ -239,133 +239,199 @@ class CompactVectorDataset {
     final verts = lod0.vertices;
     final starts = lod0.lineStarts;
 
-    // Pass 1: check explicitly closed rings first (smallest containing wins).
     List<LatLng>? bestClosed;
     var bestArea = double.infinity;
     for (final id in ids) {
       if (id < 0 || id + 1 >= starts.length) continue;
-      final s = starts[id];
-      final e = starts[id + 1];
+      final s = starts[id], e = starts[id + 1];
       if (e - s < 3) continue;
       final isClosed = closedFlags[id] == 1 ||
-          (_approxSame(verts[s * 2], verts[s * 2 + 1], verts[(e - 1) * 2],
-              verts[(e - 1) * 2 + 1]));
+          _approxSame(verts[s * 2], verts[s * 2 + 1], verts[(e - 1) * 2], verts[(e - 1) * 2 + 1]);
       if (!isClosed) continue;
       final base = id * 4;
-      if (px < lineBounds[base] ||
-          px > lineBounds[base + 2] ||
-          py < lineBounds[base + 1] ||
-          py > lineBounds[base + 3]) {
-        continue;
-      }
+      if (px < lineBounds[base] || px > lineBounds[base + 2] ||
+          py < lineBounds[base + 1] || py > lineBounds[base + 3]) continue;
       if (!_pointInFlatRing(px, py, verts, s, e)) continue;
       final area = _flatRingAreaSqM(verts, s, e, py, cosLat);
-      if (area > 0.5 && area < bestArea) {
+      if (area > 6.0 && area < bestArea) {
         bestArea = area;
-        bestClosed = [
-          for (var v = s; v < e; v++) LatLng(verts[v * 2 + 1], verts[v * 2]),
-        ];
+        bestClosed = [for (var v = s; v < e; v++) LatLng(verts[v * 2 + 1], verts[v * 2])];
       }
     }
     if (bestClosed != null) return bestClosed;
+    if (ids.length > 5000) return null;
 
-    // Pass 2: stitch nearby open line segments into a closed plot face.
-    if (ids.length > 4000) return null;
-    String keyOf(double lon, double lat) =>
-        '${(lon * 1e6).round()},${(lat * 1e6).round()}';
-    final nodes = <String, LatLng>{};
-    final adj = <String, Set<String>>{};
-    final edgeKeys = <String>{};
-    final candidates = <({double dx, String a, String b})>[];
-    var edgeCount = 0;
+    const mPerDegLat = 111320.0;
+    final mPerDegLon = 111320.0 * cosLat;
+    double toMx(double lon) => (lon - px) * mPerDegLon;
+    double toMy(double lat) => (lat - py) * mPerDegLat;
+    LatLng toLatLng(double mx, double my) => LatLng(py + my / mPerDegLat, px + mx / mPerDegLon);
 
+    final segAx = <double>[], segAy = <double>[], segBx = <double>[], segBy = <double>[];
     for (final id in ids) {
       if (id < 0 || id + 1 >= starts.length) continue;
-      final s = starts[id];
-      final e = starts[id + 1];
+      final s = starts[id], e = starts[id + 1];
+      if (e - s < 2) continue;
+      final base = id * 4;
+      final bw = (lineBounds[base + 2] - lineBounds[base]) * mPerDegLon;
+      final bh = (lineBounds[base + 3] - lineBounds[base + 1]) * mPerDegLat;
+      // Ignore dots (< 0.35m) and plot-number glyphs (< 3.5m)
+      if (bw < 3.5 && bh < 3.5) continue;
       for (var v = s + 1; v < e; v++) {
-        if (++edgeCount > 8000) break;
-        final x1 = verts[(v - 1) * 2];
-        final y1 = verts[(v - 1) * 2 + 1];
-        final x2 = verts[v * 2];
-        final y2 = verts[v * 2 + 1];
-        final k1 = keyOf(x1, y1);
-        final k2 = keyOf(x2, y2);
-        if (k1 == k2) continue;
-        nodes.putIfAbsent(k1, () => LatLng(y1, x1));
-        nodes.putIfAbsent(k2, () => LatLng(y2, x2));
-        final ek = k1.compareTo(k2) < 0 ? '$k1|$k2' : '$k2|$k1';
-        if (!edgeKeys.add(ek)) continue;
-        adj.putIfAbsent(k1, () => <String>{}).add(k2);
-        adj.putIfAbsent(k2, () => <String>{}).add(k1);
-        if ((y1 > py) != (y2 > py)) {
-          final hx = x1 + (py - y1) * (x2 - x1) / (y2 - y1);
-          if (hx > px) candidates.add((dx: hx - px, a: k1, b: k2));
+        final ax = toMx(verts[(v - 1) * 2]), ay = toMy(verts[(v - 1) * 2 + 1]);
+        final bx = toMx(verts[v * 2]), by = toMy(verts[v * 2 + 1]);
+        if ((bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 0.04) continue;
+        segAx.add(ax); segAy.add(ay); segBx.add(bx); segBy.add(by);
+        if (segAx.length >= 5500) break;
+      }
+      if (segAx.length >= 5500) break;
+    }
+    if (segAx.isEmpty) return null;
+
+    const snapTol = 0.65;
+    const snapTolSq = snapTol * snapTol;
+    final nodeX = <double>[], nodeY = <double>[];
+    int getOrAddNode(double x, double y) {
+      for (var i = 0; i < nodeX.length; i++) {
+        final dx = nodeX[i] - x, dy = nodeY[i] - y;
+        if (dx * dx + dy * dy <= snapTolSq) return i;
+      }
+      nodeX.add(x); nodeY.add(y);
+      return nodeX.length - 1;
+    }
+
+    final rawN1 = List<int>.generate(segAx.length, (i) => getOrAddNode(segAx[i], segAy[i]));
+    final rawN2 = List<int>.generate(segAx.length, (i) => getOrAddNode(segBx[i], segBy[i]));
+    final splits = List<List<({double t, int node})>>.generate(segAx.length, (_) => []);
+
+    for (var i = 0; i < segAx.length; i++) {
+      final n1 = rawN1[i], n2 = rawN2[i];
+      if (n1 == n2) continue;
+      final ax = nodeX[n1], ay = nodeY[n1], bx = nodeX[n2], by = nodeY[n2];
+      final abx = bx - ax, aby = by - ay;
+      final abLenSq = abx * abx + aby * aby;
+      if (abLenSq < 0.25) continue;
+      for (var k = 0; k < nodeX.length; k++) {
+        if (k == n1 || k == n2) continue;
+        final kx = nodeX[k], ky = nodeY[k];
+        if (kx < math.min(ax, bx) - snapTol || kx > math.max(ax, bx) + snapTol ||
+            ky < math.min(ay, by) - snapTol || ky > math.max(ay, by) + snapTol) continue;
+        final t = ((kx - ax) * abx + (ky - ay) * aby) / abLenSq;
+        if (t <= 0.02 || t >= 0.98) continue;
+        final dx = kx - (ax + t * abx), dy = ky - (ay + t * aby);
+        if (dx * dx + dy * dy <= snapTolSq) splits[i].add((t: t, node: k));
+      }
+    }
+
+    for (var i = 0; i < segAx.length; i++) {
+      final a1 = rawN1[i], a2 = rawN2[i];
+      if (a1 == a2) continue;
+      final x1 = nodeX[a1], y1 = nodeY[a1], x2 = nodeX[a2], y2 = nodeY[a2];
+      final rdx = x2 - x1, rdy = y2 - y1;
+      for (var j = i + 1; j < segAx.length; j++) {
+        final b1 = rawN1[j], b2 = rawN2[j];
+        if (b1 == b2 || a1 == b1 || a1 == b2 || a2 == b1 || a2 == b2) continue;
+        final x3 = nodeX[b1], y3 = nodeY[b1], x4 = nodeX[b2], y4 = nodeY[b2];
+        final denom = rdx * (y4 - y3) - rdy * (x4 - x3);
+        if (denom.abs() < 1e-9) continue;
+        final t = ((x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3)) / denom;
+        final u = ((x3 - x1) * rdy - (y3 - y1) * rdx) / denom;
+        if (t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98) {
+          final cn = getOrAddNode(x1 + t * rdx, y1 + t * rdy);
+          splits[i].add((t: t, node: cn));
+          splits[j].add((t: u, node: cn));
         }
       }
-      if (edgeCount > 8000) break;
     }
+
+    final adj = <int, Set<int>>{};
+    final edgeSeen = <int>{};
+    void addEdge(int u, int v) {
+      if (u == v) return;
+      final a = u < v ? u : v, b = u < v ? v : u;
+      if (!edgeSeen.add((a << 16) | b)) return;
+      (adj[u] ??= <int>{}).add(v);
+      (adj[v] ??= <int>{}).add(u);
+    }
+
+    for (var i = 0; i < segAx.length; i++) {
+      final n1 = rawN1[i], n2 = rawN2[i];
+      if (n1 == n2) continue;
+      final sp = splits[i];
+      if (sp.isEmpty) {
+        addEdge(n1, n2);
+      } else {
+        sp.sort((l, r) => l.t.compareTo(r.t));
+        var prev = n1;
+        for (final item in sp) { addEdge(prev, item.node); prev = item.node; }
+        addEdge(prev, n2);
+      }
+    }
+
+    bool pruned;
+    do {
+      pruned = false;
+      final leaves = [for (final e in adj.entries) if (e.value.length <= 1) e.key];
+      if (leaves.isNotEmpty) {
+        pruned = true;
+        for (final leaf in leaves) {
+          for (final nb in adj.remove(leaf) ?? const <int>{}) { adj[nb]?.remove(leaf); }
+        }
+      }
+    } while (pruned);
+    if (adj.length < 3) return null;
+
+    final candidates = <({double dx, int u, int v})>[];
+    final raySeen = <int>{};
+    adj.forEach((u, nbrs) {
+      final ux = nodeX[u], uy = nodeY[u];
+      for (final v in nbrs) {
+        final a = u < v ? u : v, b = u < v ? v : u;
+        if (!raySeen.add((a << 16) | b)) continue;
+        final vx = nodeX[v], vy = nodeY[v];
+        if ((uy > 0.0) != (vy > 0.0)) {
+          final hx = ux + (0.0 - uy) * (vx - ux) / (vy - uy);
+          if (hx > 0.0) candidates.add((dx: hx, u: u, v: v));
+        }
+      }
+    });
     if (candidates.isEmpty) return null;
     candidates.sort((l, r) => l.dx.compareTo(r.dx));
 
-    final maxAttempts = math.min(candidates.length, 10);
-    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    for (var attempt = 0; attempt < math.min(candidates.length, 16); attempt++) {
       final c = candidates[attempt];
-      final pa = nodes[c.a]!;
-      final pb = nodes[c.b]!;
-      final cross = ((pb.longitude - pa.longitude) * cosLat) *
-              (py - pa.latitude) -
-          (pb.latitude - pa.latitude) * ((px - pa.longitude) * cosLat);
-      final startU = cross >= 0 ? c.a : c.b;
-      final startV = cross >= 0 ? c.b : c.a;
-      final ring = <LatLng>[nodes[startU]!];
-      final visited = <String>{'$startU>$startV'};
-      var prev = startU;
-      var curr = startV;
-      var closed = false;
-      for (var step = 0; step < 300; step++) {
-        final cp = nodes[curr]!;
-        ring.add(cp);
-        if (curr == startU) {
-          closed = ring.length >= 4;
-          break;
-        }
+      final ux = nodeX[c.u], uy = nodeY[c.u], vx = nodeX[c.v], vy = nodeY[c.v];
+      final cross = (vx - ux) * (0.0 - uy) - (vy - uy) * (0.0 - ux);
+      final startU = cross >= 0 ? c.u : c.v;
+      final startV = cross >= 0 ? c.v : c.u;
+      final ringNodes = <int>[startU];
+      final dirSeen = <int>{(startU << 16) | startV};
+      var prev = startU, curr = startV, closed = false;
+
+      for (var step = 0; step < 360; step++) {
+        ringNodes.add(curr);
+        if (curr == startU) { closed = ringNodes.length >= 4; break; }
         final nbrs = adj[curr];
-        if (nbrs == null || nbrs.isEmpty) break;
-        final pp = nodes[prev]!;
-        final back = math.atan2(
-          pp.latitude - cp.latitude,
-          (pp.longitude - cp.longitude) * cosLat,
-        );
-        String? nextKey;
+        if (nbrs == null || nbrs.length < 2) break;
+        final cx = nodeX[curr], cy = nodeY[curr];
+        final back = math.atan2(nodeY[prev] - cy, nodeX[prev] - cx);
+        int? nextNode;
         var bestCw = double.infinity;
         for (final cand in nbrs) {
           if (cand == prev) continue;
-          final candPt = nodes[cand]!;
-          final out = math.atan2(
-            candPt.latitude - cp.latitude,
-            (candPt.longitude - cp.longitude) * cosLat,
-          );
+          final out = math.atan2(nodeY[cand] - cy, nodeX[cand] - cx);
           var cw = (back - out) % (2 * math.pi);
-          if (cw <= 1e-12) cw += 2 * math.pi;
-          if (cw < bestCw) {
-            bestCw = cw;
-            nextKey = cand;
-          }
+          if (cw <= 1e-9) cw += 2 * math.pi;
+          if (cw < bestCw) { bestCw = cw; nextNode = cand; }
         }
-        if (nextKey == null || !visited.add('$curr>$nextKey')) break;
-        prev = curr;
-        curr = nextKey;
+        if (nextNode == null || !dirSeen.add((curr << 16) | nextNode)) break;
+        prev = curr; curr = nextNode;
       }
       if (!closed) continue;
-      final poly = ring.sublist(0, ring.length - 1);
-      if (poly.length < 3) continue;
-      if (!_pointInLatLngRing(py, px, poly)) continue;
+      final poly = [for (var k = 0; k < ringNodes.length - 1; k++) toLatLng(nodeX[ringNodes[k]], nodeY[ringNodes[k]])];
+      if (poly.length < 3 || !_pointInLatLngRing(py, px, poly)) continue;
       final area = _latLngRingAreaSqM(poly);
-      if (area > 0.5 && area < bestArea) {
-        bestArea = area;
-        bestClosed = poly;
-      }
+      if (area > 6.0 && area < bestArea) { bestArea = area; bestClosed = poly; }
     }
     return bestClosed;
   }
