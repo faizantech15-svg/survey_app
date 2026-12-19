@@ -11,6 +11,7 @@ class GnssFix {
   double vdop;
   double hAcc;
   double vAcc;
+  bool usesProvisionalAccuracy;
   double? diffAgeSeconds;
   bool hasMeasuredAccuracy;
   double? geoidSeparation;
@@ -30,6 +31,7 @@ class GnssFix {
     this.vdop = 99.9,
     this.hAcc = 99.9,
     this.vAcc = 99.9,
+    this.usesProvisionalAccuracy = false,
     this.diffAgeSeconds,
     this.hasMeasuredAccuracy = false,
     this.geoidSeparation,
@@ -72,10 +74,9 @@ class NmeaParser {
         _current.lon = lon;
       }
       _current.fixQuality = q;
-      final gsaSatIds = <int>{
-        for (final constellation in const ['GP', 'GL', 'GA', 'GB', 'GN'])
-          if (_gsaInUseByConstellation[constellation] != null)
-            ..._gsaInUseByConstellation[constellation]!,
+      final gsaSatIds = <String>{
+        for (final system in _gsaInUseByConstellation.entries)
+          for (final id in system.value) '${system.key}:$id',
       };
       final gsaSatCount = gsaSatIds.length;
       if (gsaSatCount == 0) {
@@ -102,6 +103,9 @@ class NmeaParser {
           _current.hAcc = 0.012 * hFactor;
           _current.vAcc = 0.020 * hFactor;
           _current.hasMeasuredAccuracy = true;
+          _current.usesProvisionalAccuracy = true;
+        } else {
+          _current.usesProvisionalAccuracy = false;
         }
       }
       return _snapshot();
@@ -109,6 +113,7 @@ class NmeaParser {
       final pdop = double.tryParse(parts[15]);
       final hdop = double.tryParse(parts[16]);
       final vdop = double.tryParse(parts[17]);
+      final systemId = parts.length > 18 ? int.tryParse(parts[18]) : null;
       final constellation = type.startsWith('GP')
           ? 'GP'
           : type.startsWith('GL')
@@ -120,6 +125,19 @@ class NmeaParser {
                       : type.startsWith('GN')
                           ? 'GN'
                           : type.substring(0, 2);
+      final resolvedConstellation = constellation == 'GN' &&
+              systemId != null
+          ? switch (systemId) {
+              1 => 'GP',
+              2 => 'GL',
+              3 => 'GA',
+              4 => 'GB',
+              5 => 'GQ',
+              6 => 'GI',
+              7 => 'GS',
+              _ => 'GN',
+            }
+          : constellation;
       final constellationIds = <int>{};
       for (var index = 3; index <= 14 && index < parts.length; index++) {
         final id = int.tryParse(parts[index]);
@@ -127,11 +145,10 @@ class NmeaParser {
           constellationIds.add(id);
         }
       }
-      _gsaInUseByConstellation[constellation] = constellationIds;
-      _current.sats = <int>{
-        for (final constellation in const ['GP', 'GL', 'GA', 'GB', 'GN'])
-          if (_gsaInUseByConstellation[constellation] != null)
-            ..._gsaInUseByConstellation[constellation]!,
+      _gsaInUseByConstellation[resolvedConstellation] = constellationIds;
+      _current.sats = <String>{
+        for (final system in _gsaInUseByConstellation.entries)
+          for (final id in system.value) '${system.key}:$id',
       }.length;
       _current.pdop = pdop != null && pdop.isFinite ? pdop : 99.9;
       _current.hdop = hdop != null && hdop.isFinite ? hdop : 99.9;
@@ -140,6 +157,7 @@ class NmeaParser {
     } else if (type.endsWith('GST')) {
       _hasGst = false;
       _current.hasMeasuredAccuracy = false;
+      _current.usesProvisionalAccuracy = false;
       if (parts.length < 9) return _snapshot();
       final sigmaNorth = double.tryParse(parts[6]);
       final sigmaEast = double.tryParse(parts[7]);
@@ -159,6 +177,7 @@ class NmeaParser {
         );
         _current.vAcc = sigmaUp;
         _current.hasMeasuredAccuracy = true;
+        _current.usesProvisionalAccuracy = false;
       }
       return _snapshot();
     } else if (type.endsWith('RMC') && parts.length >= 7) {
@@ -196,22 +215,27 @@ class NmeaParser {
       _current.hAcc = 0.012 * hFactor;
       _current.vAcc = 0.020 * hFactor;
       _current.hasMeasuredAccuracy = true;
+      _current.usesProvisionalAccuracy = true;
     } else if (_current.fixQuality == 5) {
       _current.hAcc = 0.22 * hFactor;
       _current.vAcc = 0.35 * hFactor;
       _current.hasMeasuredAccuracy = false;
+      _current.usesProvisionalAccuracy = false;
     } else if (_current.fixQuality == 2) {
       _current.hAcc = 0.60 * hFactor;
       _current.vAcc = 1.00 * hFactor;
       _current.hasMeasuredAccuracy = false;
+      _current.usesProvisionalAccuracy = false;
     } else if (_current.fixQuality == 1) {
       _current.hAcc = 1.80 * hFactor;
       _current.vAcc = 2.80 * hFactor;
       _current.hasMeasuredAccuracy = false;
+      _current.usesProvisionalAccuracy = false;
     } else {
       _current.hAcc = 99.9;
       _current.vAcc = 99.9;
       _current.hasMeasuredAccuracy = false;
+      _current.usesProvisionalAccuracy = false;
     }
   }
 
@@ -226,6 +250,7 @@ class NmeaParser {
     vdop: _current.vdop,
     hAcc: _current.hAcc,
     vAcc: _current.vAcc,
+    usesProvisionalAccuracy: _current.usesProvisionalAccuracy,
     diffAgeSeconds: _current.diffAgeSeconds,
     hasMeasuredAccuracy: _current.hasMeasuredAccuracy,
     geoidSeparation: _current.geoidSeparation,
@@ -298,10 +323,8 @@ class GnssQualityEngine {
         fix.vAcc.isFinite &&
         fix.vAcc >= 0 &&
         fix.vAcc <= 0.08 &&
-        age != null &&
-        age.isFinite &&
-        age >= 0 &&
-        age <= 5.0 &&
+        (age == null ||
+            (age.isFinite && age >= 0 && age <= 5.0)) &&
         ggaFresh &&
         gsaFresh &&
         gstFresh &&

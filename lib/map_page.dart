@@ -20,6 +20,7 @@ import 'package:xml/xml.dart';
 import 'dxf.dart';
 import 'nmea.dart';
 import 'units.dart';
+import 'utm.dart';
 
 Future<VectorSegmentIndex> _mergeDxfSegmentIndexes(
   VectorSegmentIndex first,
@@ -2050,12 +2051,14 @@ class _GeoreferenceDialog extends StatefulWidget {
     required this.savedPoints,
     required this.savedNames,
     required this.initialCenter,
+    required this.rover,
   });
 
   final MapLayer layer;
   final List<LatLng> savedPoints;
   final List<String> savedNames;
   final LatLng initialCenter;
+  final LatLng? rover;
 
   @override
   State<_GeoreferenceDialog> createState() => _GeoreferenceDialogState();
@@ -2068,6 +2071,11 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
   final GlobalKey _viewerKey = GlobalKey();
   String? _error;
   bool _showVectorTrace = false;
+  bool _snapCorners = true;
+  Offset? _snapNormalized;
+  late final Rect? _dxfSourceBounds = _finiteOffsetBounds(
+    widget.layer.dxfSourceLines.expand((line) => line),
+  );
 
   bool get _isDxf => widget.layer.isLocalDxf;
 
@@ -2081,7 +2089,7 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
     final currentScale =
         _transformationController.value.getMaxScaleOnAxis();
     if (!currentScale.isFinite || currentScale <= 0) return;
-    final targetScale = (currentScale * factor).clamp(0.2, 1000.0).toDouble();
+    final targetScale = (currentScale * factor).clamp(0.2, 10000.0).toDouble();
     if (!targetScale.isFinite) return;
     if (targetScale == currentScale) return;
     final renderObject = _viewerKey.currentContext?.findRenderObject();
@@ -2098,9 +2106,7 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
 
   double get _sourceAspect {
     if (!_isDxf) return widget.layer.imageAspectRatio;
-    final bounds = _finiteOffsetBounds(
-      widget.layer.dxfSourceLines.expand((line) => line),
-    );
+    final bounds = _dxfSourceBounds;
     if (bounds == null || bounds.width <= 0 || bounds.height <= 0) {
       return 1;
     }
@@ -2115,14 +2121,100 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
         -normalized.dy,
       );
     }
-    final bounds = _finiteOffsetBounds(
-      widget.layer.dxfSourceLines.expand((line) => line),
-    );
+    final bounds = _dxfSourceBounds;
     if (bounds == null) return const Offset(0.5, 0.5);
     return Offset(
       bounds.left + normalized.dx * bounds.width,
       bounds.bottom - normalized.dy * bounds.height,
     );
+  }
+
+  Offset _sourceNormalized(Offset source) {
+    if (!_isDxf) {
+      return Offset(source.dx / _sourceAspect, -source.dy);
+    }
+    final bounds = _dxfSourceBounds;
+    if (bounds == null) return const Offset(0.5, 0.5);
+    return Offset(
+      bounds.width == 0 ? 0.5 : (source.dx - bounds.left) / bounds.width,
+      bounds.height == 0 ? 0.5 : (bounds.bottom - source.dy) / bounds.height,
+    );
+  }
+
+  Offset _snapSource(Offset normalized) {
+    if (!_snapCorners) {
+      _snapNormalized = null;
+      return _sourceAt(normalized);
+    }
+    final renderObject = _viewerKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) {
+      _snapNormalized = null;
+      return _sourceAt(normalized);
+    }
+    var width = renderObject.size.width;
+    var height = width / _sourceAspect;
+    if (height > renderObject.size.height) {
+      height = renderObject.size.height;
+      width = height * _sourceAspect;
+    }
+    final scale = _transformationController.value.getMaxScaleOnAxis();
+    if (!scale.isFinite || scale <= 0 || width <= 0 || height <= 0) {
+      _snapNormalized = null;
+      return _sourceAt(normalized);
+    }
+    var nearestDistance = 24.0;
+    Offset? nearest;
+    void consider(Offset point) {
+      final candidate = _sourceNormalized(point);
+      final dx = (candidate.dx - normalized.dx) * width * scale;
+      final dy = (candidate.dy - normalized.dy) * height * scale;
+      final distance = math.sqrt(dx * dx + dy * dy);
+      if (distance <= nearestDistance) {
+        nearestDistance = distance;
+        nearest = candidate;
+      }
+    }
+
+    if (_isDxf) {
+      final bounds = _dxfSourceBounds;
+      final segmentIndex = widget.layer.dxfSegmentIndex;
+      if (bounds != null && segmentIndex != null) {
+        // Query the source-space index so large plans are not scanned per tap.
+        final source = _sourceAt(normalized);
+        final sourceRadiusX = nearestDistance * bounds.width / (width * scale);
+        final sourceRadiusY = nearestDistance * bounds.height / (height * scale);
+        final segmentIds = segmentIndex.spatialIndex.query(
+          source.dx - sourceRadiusX,
+          source.dy - sourceRadiusY,
+          source.dx + sourceRadiusX,
+          source.dy + sourceRadiusY,
+        );
+        for (final segmentId in segmentIds) {
+          final offset = segmentId * 4;
+          if (offset + 3 >= segmentIndex.vertices.length) continue;
+          consider(Offset(
+            segmentIndex.vertices[offset],
+            segmentIndex.vertices[offset + 1],
+          ));
+          consider(Offset(
+            segmentIndex.vertices[offset + 2],
+            segmentIndex.vertices[offset + 3],
+          ));
+        }
+      } else {
+        for (final point in widget.layer.dxfSourceVertices) {
+          consider(point);
+        }
+      }
+    } else {
+      for (final trace in widget.layer.imageSourceTraces) {
+        for (final point in trace) {
+          consider(Offset(point.dx * _sourceAspect, -point.dy));
+        }
+      }
+    }
+    _snapNormalized = nearest;
+    return nearest == null ? _sourceAt(normalized) : _sourceAt(nearest!);
   }
 
   Future<void> _addControlPoint(Offset source) async {
@@ -2174,10 +2266,19 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
     });
   }
 
-  Future<LatLng?> _pickSatellitePoint() => showDialog<LatLng>(
-        context: context,
-        builder: (ctx) => _SatellitePointPicker(
-          initialCenter: widget.initialCenter,
+  Future<LatLng?> _pickSatellitePoint() =>
+      Navigator.of(context).push<LatLng>(
+        MaterialPageRoute<LatLng>(
+          fullscreenDialog: true,
+          builder: (_) => _SatellitePointPicker(
+            initialCenter: widget.initialCenter,
+            rover: widget.rover,
+            savedPoints: widget.savedPoints,
+            snapCorners: _snapCorners,
+            sourceSegmentIndex: widget.layer.extent != null
+                ? widget.layer.vectorSegmentIndex
+                : null,
+          ),
         ),
       );
 
@@ -2520,6 +2621,19 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                 'Pinch to zoom and pan. Tap a source point, then choose its real-world location.',
                 style: TextStyle(fontSize: 12),
               ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Snap to corners (चुंबक)',
+                  style: TextStyle(fontSize: 12),
+                ),
+                value: _snapCorners,
+                onChanged: (enabled) => setState(() {
+                  _snapCorners = enabled;
+                  _snapNormalized = null;
+                }),
+              ),
               if (!_isDxf && widget.layer.imageSourceTraces.isNotEmpty)
                 CheckboxListTile(
                   dense: true,
@@ -2545,7 +2659,7 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                           transformationController:
                               _transformationController,
                           minScale: 0.2,
-                          maxScale: 1000.0,
+                          maxScale: 10000.0,
                           boundaryMargin: const EdgeInsets.all(100000),
                           child: _GeorefSourcePreview(
                             layer: widget.layer,
@@ -2554,11 +2668,27 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                             transformationController:
                                 _transformationController,
                             viewerKey: _viewerKey,
-                            onTap: (normalized) =>
-                                _addControlPoint(_sourceAt(normalized)),
+                            onTap: (normalized) => setState(() {
+                              final source = _snapSource(normalized);
+                              unawaited(_addControlPoint(source));
+                            }),
                           ),
                         ),
                       ),
+                      if (_snapNormalized != null)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: CustomPaint(
+                              painter: _GeorefSnapIndicatorPainter(
+                                normalized: _snapNormalized!,
+                                aspectRatio: _sourceAspect,
+                              transformationController:
+                                  _transformationController,
+                              viewerKey: _viewerKey,
+                              ),
+                            ),
+                          ),
+                        ),
                       Positioned(
                         right: 8,
                         bottom: 8,
@@ -2571,14 +2701,24 @@ class _GeoreferenceDialogState extends State<_GeoreferenceDialog> {
                               IconButton(
                                 tooltip: 'Zoom in',
                                 visualDensity: VisualDensity.compact,
-                                onPressed: () => _zoomBy(1.5),
+                                onPressed: () => _zoomBy(2),
                                 icon: const Icon(Icons.add),
                               ),
                               IconButton(
                                 tooltip: 'Zoom out',
                                 visualDensity: VisualDensity.compact,
-                                onPressed: () => _zoomBy(1 / 1.5),
+                                onPressed: () => _zoomBy(0.5),
                                 icon: const Icon(Icons.remove),
+                              ),
+                              IconButton(
+                                tooltip: 'Fit to view',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () {
+                                  _transformationController.value =
+                                      Matrix4.identity();
+                                  setState(() => _snapNormalized = null);
+                                },
+                                icon: const Icon(Icons.fit_screen),
                               ),
                             ],
                           ),
@@ -3234,92 +3374,497 @@ class _GeorefPointPainter extends CustomPainter {
       !listEquals(oldDelegate.points, points);
 }
 
+class _GeorefSnapIndicatorPainter extends CustomPainter {
+  const _GeorefSnapIndicatorPainter({
+    required this.normalized,
+    required this.aspectRatio,
+    required this.transformationController,
+    required this.viewerKey,
+  }) : super(repaint: transformationController);
+
+  final Offset normalized;
+  final double aspectRatio;
+  final TransformationController transformationController;
+  final GlobalKey viewerKey;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final renderObject = viewerKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return;
+    var childWidth = renderObject.size.width;
+    var childHeight = childWidth / aspectRatio;
+    if (childHeight > renderObject.size.height) {
+      childHeight = renderObject.size.height;
+      childWidth = childHeight * aspectRatio;
+    }
+    final sceneX =
+        (renderObject.size.width - childWidth) / 2 + normalized.dx * childWidth;
+    final sceneY = (renderObject.size.height - childHeight) / 2 +
+        normalized.dy * childHeight;
+    final matrix = transformationController.value.storage;
+    final center = Offset(
+      matrix[0] * sceneX + matrix[4] * sceneY + matrix[12],
+      matrix[1] * sceneX + matrix[5] * sceneY + matrix[13],
+    );
+    final radius = (8 + math.log(matrix[0].abs().clamp(1.0, 10000.0)) * 1.5)
+        .clamp(8.0, 16.0)
+        .toDouble();
+    final ringPaint = Paint()
+      ..color = Colors.yellowAccent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    canvas.drawCircle(center, radius, ringPaint);
+    canvas.drawCircle(
+      center,
+      2.5,
+      Paint()..color = Colors.yellowAccent,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GeorefSnapIndicatorPainter oldDelegate) =>
+      oldDelegate.normalized != normalized ||
+      oldDelegate.aspectRatio != aspectRatio ||
+      oldDelegate.transformationController != transformationController;
+}
+
 class _SatellitePointPicker extends StatefulWidget {
-  const _SatellitePointPicker({required this.initialCenter});
+  const _SatellitePointPicker({
+    required this.initialCenter,
+    required this.rover,
+    required this.savedPoints,
+    required this.snapCorners,
+    required this.sourceSegmentIndex,
+  });
+
   final LatLng initialCenter;
+  final LatLng? rover;
+  final List<LatLng> savedPoints;
+  final bool snapCorners;
+  final VectorSegmentIndex? sourceSegmentIndex;
 
   @override
   State<_SatellitePointPicker> createState() => _SatellitePointPickerState();
 }
 
 class _SatellitePointPickerState extends State<_SatellitePointPicker> {
+  final MapController _mapController = MapController();
   LatLng? _selectedPoint;
+  MapCamera? _camera;
+  late LatLng _center = widget.initialCenter;
+  double _zoom = 17;
+  String? _snapLabel;
 
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    return Dialog(
-      insetPadding: const EdgeInsets.all(16),
-      child: SizedBox(
-        width: math.min(680.0, size.width - 40).toDouble(),
-        height: math.min(680.0, size.height - 40).toDouble(),
-        child: Column(
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                'Tap the satellite map to set the target point',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
+  static const double _maxZoom = 1000;
+
+  void _moveZoom(double delta) {
+    final target = (_zoom + delta).clamp(0.0, _maxZoom).toDouble();
+    _mapController.move(_center, target);
+    setState(() => _zoom = target);
+  }
+
+  void _setZoom(double target) {
+    final safeTarget = target.clamp(0.0, _maxZoom).toDouble();
+    _mapController.move(_center, safeTarget);
+    setState(() => _zoom = safeTarget);
+  }
+
+  ({LatLng point, String? label}) _snapPoint(
+    TapPosition tapPosition,
+    LatLng point,
+  ) {
+    final camera = _camera;
+    if (camera == null) return (point: point, label: null);
+    var closestPoint = point;
+    String? closestLabel;
+    var closestPixels = 24.0;
+    void consider(
+      LatLng candidate,
+      String label, {
+      bool allowBeyondPixelRadius = false,
+    }) {
+      final screen = camera.latLngToScreenPoint(candidate);
+      final dx = screen.x - tapPosition.relative.dx;
+      final dy = screen.y - tapPosition.relative.dy;
+      final pixels = math.sqrt(dx * dx + dy * dy);
+      if (pixels <= closestPixels ||
+          (allowBeyondPixelRadius && closestLabel == null)) {
+        closestPixels = pixels;
+        closestPoint = candidate;
+        closestLabel = label;
+      }
+    }
+
+    final segmentIndex = widget.snapCorners ? widget.sourceSegmentIndex : null;
+    if (segmentIndex != null) {
+      // Query the prebuilt spatial grid so large plans are not scanned per tap.
+      final metersPerPixel = 156543.03392 *
+          math.cos(point.latitude * math.pi / 180).abs() /
+          math.pow(2, camera.zoom);
+      if (metersPerPixel.isFinite && metersPerPixel > 0) {
+        final radiusMeters = 24 * metersPerPixel;
+        final latitudeDelta = radiusMeters / 111320;
+        final longitudeScale =
+            111320 * math.cos(point.latitude * math.pi / 180).abs();
+        final longitudeDelta = longitudeScale > 1e-6
+            ? radiusMeters / longitudeScale
+            : 180.0;
+        final segmentIds = segmentIndex.spatialIndex.query(
+          point.longitude - longitudeDelta,
+          point.latitude - latitudeDelta,
+          point.longitude + longitudeDelta,
+          point.latitude + latitudeDelta,
+        );
+        for (final segmentId in segmentIds) {
+          final offset = segmentId * 4;
+          if (offset + 3 >= segmentIndex.vertices.length) continue;
+          consider(
+            LatLng(
+              segmentIndex.vertices[offset + 1],
+              segmentIndex.vertices[offset],
             ),
-            Expanded(
-              child: FlutterMap(
-                options: MapOptions(
-                  initialCenter: widget.initialCenter,
-                  initialZoom: 17,
-                  maxZoom: 24,
-                  onTap: (_, point) => setState(() => _selectedPoint = point),
-                ),
-                children: [
-                  TileLayer(
-                    urlTemplate:
-                        'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-                    userAgentPackageName: 'com.mfplus.survey',
-                    maxNativeZoom: 19,
-                    maxZoom: 24,
-                  ),
-                  if (_selectedPoint != null)
-                    MarkerLayer(
-                      markers: [
-                        Marker(
-                          point: _selectedPoint!,
-                          width: 32,
-                          height: 32,
-                          child: const Icon(
-                            Icons.add_location,
-                            color: Colors.redAccent,
-                            size: 30,
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
+            'CORNER',
+          );
+          consider(
+            LatLng(
+              segmentIndex.vertices[offset + 3],
+              segmentIndex.vertices[offset + 2],
             ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    onPressed: _selectedPoint == null
-                        ? null
-                        : () => Navigator.pop(context, _selectedPoint),
-                    child: const Text('Confirm Point'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+            'CORNER',
+          );
+        }
+      }
+    }
+    for (var index = 0; index < widget.savedPoints.length; index++) {
+      final saved = widget.savedPoints[index];
+      final distance = SurveyUnits.haversineMeters(
+        point.latitude,
+        point.longitude,
+        saved.latitude,
+        saved.longitude,
+      );
+      if (distance <= 8) {
+        consider(
+          saved,
+          'P${index + 1}',
+          allowBeyondPixelRadius: true,
+        );
+      }
+    }
+    final rover = widget.rover;
+    if (rover != null &&
+        SurveyUnits.haversineMeters(
+              point.latitude,
+              point.longitude,
+              rover.latitude,
+              rover.longitude,
+            ) <=
+            5) {
+      consider(rover, 'ROVER', allowBeyondPixelRadius: true);
+    }
+    return (point: closestPoint, label: closestLabel);
+  }
+
+  Widget _scaleBar() {
+    const zoomOneMetersPerPixel = 156543.03392;
+    final metersPerPixel = zoomOneMetersPerPixel *
+        math.cos(_center.latitude * math.pi / 180).abs() /
+        math.pow(2, _zoom);
+    if (!metersPerPixel.isFinite || metersPerPixel <= 0) {
+      return const SizedBox.shrink();
+    }
+    const steps = <double>[
+      0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000,
+      2000, 5000, 10000, 25000, 50000, 100000,
+    ];
+    var chosen = steps.first;
+    var width = (steps.first / metersPerPixel).clamp(12.0, 120.0).toDouble();
+    var found = false;
+    for (final step in steps) {
+      final pixels = step / metersPerPixel;
+      if (pixels >= 48 && pixels <= 120) {
+        chosen = step;
+        width = pixels;
+        found = true;
+        break;
+      }
+    }
+    if (!found && steps.last / metersPerPixel < 48) {
+      chosen = steps.last;
+      width = (chosen / metersPerPixel).clamp(12.0, 120.0).toDouble();
+    }
+    final label = chosen >= 1000
+        ? '${(chosen / 1000).toStringAsFixed(chosen % 1000 == 0 ? 0 : 1)} km'
+        : '${chosen.toStringAsFixed(chosen < 1 ? 2 : 0)} m';
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.black87,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(color: Colors.white, fontSize: 11)),
+          Container(
+            width: width.clamp(12, 120).toDouble(),
+            height: 3,
+            color: Colors.white,
+          ),
+        ],
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final utm = toUtm(_center.latitude, _center.longitude, 45);
+    return Scaffold(
+      backgroundColor: const Color(0xFF0E131B),
+      appBar: AppBar(
+        title: const Text('Satellite Point Picker'),
+        actions: [
+          IconButton(
+            tooltip: 'Center on rover',
+            onPressed: widget.rover == null
+                ? null
+                : () {
+                    _mapController.move(widget.rover!, _zoom);
+                    setState(() => _center = widget.rover!);
+                  },
+            icon: const Icon(Icons.my_location),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            onPressed: _selectedPoint == null
+                ? null
+                : () => Navigator.pop(context, _selectedPoint),
+            child: const Text('Use point'),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ),
+      body: Stack(
+        children: [
+          FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: widget.initialCenter,
+              initialZoom: 17,
+              minZoom: 0,
+              maxZoom: _maxZoom,
+              interactionOptions: const InteractionOptions(
+                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+              ),
+              onPositionChanged: (camera, _) => setState(() {
+                _camera = camera;
+                _center = camera.center;
+                _zoom = camera.zoom;
+              }),
+              onTap: (tap, point) {
+                final snapped = _snapPoint(tap, point);
+                setState(() {
+                  _selectedPoint = snapped.point;
+                  _snapLabel = snapped.label;
+                });
+              },
+            ),
+            children: [
+              TileLayer(
+                urlTemplate:
+                    'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+                userAgentPackageName: 'com.mfplus.survey',
+                maxNativeZoom: 20,
+                maxZoom: _maxZoom,
+                tileProvider: NetworkTileProvider(),
+              ),
+              if (_selectedPoint != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: _selectedPoint!,
+                      width: 108,
+                      height: 48,
+                      child: _SnapMarker(label: _snapLabel ?? 'Selected'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const IgnorePointer(
+            child: Center(
+              child: CustomPaint(
+                size: Size(40, 40),
+                painter: _CenterCrosshairPainter(),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 10,
+            left: 10,
+            right: 10,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black87,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Zoom: ${_zoom.toStringAsFixed(1)}  ·  '
+                '${_center.latitude.toStringAsFixed(7)}, '
+                '${_center.longitude.toStringAsFixed(7)}  ·  '
+                'UTM 45N E ${utm.dx.toStringAsFixed(2)} N ${utm.dy.toStringAsFixed(2)}',
+                style: const TextStyle(color: Colors.white, fontSize: 12),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 10,
+            bottom: 56,
+            child: _scaleBar(),
+          ),
+          Positioned(
+            right: 10,
+            bottom: 56,
+            child: Column(
+              children: [
+                _PickerZoomButton(
+                  icon: Icons.add,
+                  onTap: () => _moveZoom(1),
+                ),
+                _PickerZoomButton(
+                  icon: Icons.remove,
+                  onTap: () => _moveZoom(-1),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 8,
+            child: Center(
+              child: Material(
+                color: Colors.black87,
+                borderRadius: BorderRadius.circular(24),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Wrap(
+                    spacing: 2,
+                    children: [
+                      for (final preset in const [1, 10, 100, 500, 1000])
+                        TextButton(
+                          onPressed: () => _setZoom(preset.toDouble()),
+                          child: Text('${preset}×'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SnapMarker extends StatelessWidget {
+  const _SnapMarker({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.black87,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              label,
+              style: const TextStyle(color: Colors.white, fontSize: 10),
+            ),
+          ),
+          if (label == 'CORNER')
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.yellowAccent, width: 2),
+              ),
+              child: Center(
+                child: Container(
+                  width: 5,
+                  height: 5,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.yellowAccent,
+                  ),
+                ),
+              ),
+            )
+          else
+            const Icon(Icons.add_location, color: Colors.redAccent, size: 30),
+        ],
+      );
+}
+
+class _PickerZoomButton extends StatelessWidget {
+  const _PickerZoomButton({
+    required this.icon,
+    required this.onTap,
+    this.onDoubleTap,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Material(
+          color: Colors.black87,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            onDoubleTap: onDoubleTap,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Icon(icon, color: Colors.white),
+            ),
+          ),
+        ),
+      );
+}
+
+class _CenterCrosshairPainter extends CustomPainter {
+  const _CenterCrosshairPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final paint = Paint()
+      ..color = Colors.yellowAccent
+      ..strokeWidth = 1.5;
+    canvas.drawLine(Offset(center.dx - 18, center.dy), Offset(center.dx + 18, center.dy), paint);
+    canvas.drawLine(Offset(center.dx, center.dy - 18), Offset(center.dx, center.dy + 18), paint);
+    canvas.drawCircle(center, 4, paint..style = PaintingStyle.stroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CenterCrosshairPainter oldDelegate) => false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3379,8 +3924,8 @@ class MapPage extends StatefulWidget {
 }
 
 class MapPageState extends State<MapPage> {
-  static const double _maxMapZoom = 28.0;
-  static const double _minMapZoom = 2.0;
+  static const double _maxMapZoom = 1000.0;
+  static const double _minMapZoom = 0.0;
 
   final MapController _map = MapController();
   bool _ready = false;
@@ -4238,6 +4783,27 @@ class MapPageState extends State<MapPage> {
     _safeSetState(() => _currentZoom = z);
   }
 
+  Future<void> _showZoomPresets() async {
+    final preset = await showModalBottomSheet<double>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            for (final zoom in const [100.0, 500.0, 1000.0])
+              ListTile(
+                leading: const Icon(Icons.zoom_in),
+                title: Text('Zoom $zoom'),
+                onTap: () => Navigator.pop(context, zoom),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (preset == null || !_ready) return;
+    _map.move(_currentCenter, preset);
+    _safeSetState(() => _currentZoom = preset);
+  }
+
   void _resetNorth() {
     if (!_ready) return;
     _map.rotate(0.0);
@@ -4307,6 +4873,7 @@ class MapPageState extends State<MapPage> {
             savedPoints: widget.savedPoints,
             savedNames: widget.savedNames,
             initialCenter: _roverLatLng ?? _currentCenter,
+            rover: _roverLatLng,
           ),
         ) ??
         false;
@@ -5187,6 +5754,7 @@ class MapPageState extends State<MapPage> {
     if (!mPerPx.isFinite || mPerPx <= 0) return const SizedBox.shrink();
 
     const steps = <double>[
+      0.05,
       0.1,
       0.2,
       0.5,
@@ -5206,24 +5774,27 @@ class MapPageState extends State<MapPage> {
       25000,
       50000,
     ];
-    var chosenM = steps.last;
-    var barPx = 80.0;
+    var chosenM = steps.first;
+    var barPx = (chosenM / mPerPx).clamp(48.0, 120.0).toDouble();
+    var found = false;
     for (final s in steps) {
       final px = s / mPerPx;
       if (px >= 48.0 && px <= 120.0) {
         chosenM = s;
         barPx = px;
+        found = true;
         break;
       }
     }
-    if (chosenM == steps.last) {
-      barPx = (chosenM / mPerPx).clamp(48.0, 120.0);
+    if (!found && steps.last / mPerPx < 48.0) {
+      chosenM = steps.last;
+      barPx = (chosenM / mPerPx).clamp(48.0, 120.0).toDouble();
     }
 
     final mLabel = chosenM >= 1000
         ? '${(chosenM / 1000).toStringAsFixed(chosenM % 1000 == 0 ? 0 : 1)} km'
         : chosenM < 1
-            ? '${(chosenM * 100).toStringAsFixed(0)} cm'
+            ? '${chosenM.toStringAsFixed(2)} m'
             : '${chosenM.toStringAsFixed(0)} m';
     final ftVal = chosenM * 3.280839895;
     final ftLabel = ftVal >= 100
@@ -5957,7 +6528,12 @@ class MapPageState extends State<MapPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _zoomClusterBtn(Icons.add, 'Zoom In', _zoomIn),
+          _zoomClusterBtn(
+            Icons.add,
+            'Zoom In (long-press for presets)',
+            _zoomIn,
+            onLongPress: _showZoomPresets,
+          ),
           const Divider(height: 1, color: Colors.white24),
           _zoomClusterBtn(Icons.remove, 'Zoom Out', _zoomOut),
           const Divider(height: 1, color: Colors.white24),
@@ -5979,11 +6555,13 @@ class MapPageState extends State<MapPage> {
     String tip,
     VoidCallback onTap, {
     Color color = Colors.white,
+    VoidCallback? onLongPress,
   }) {
     return Tooltip(
       message: tip,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: SizedBox(
           width: 42,
           height: 38,
@@ -6193,15 +6771,17 @@ class MapPageState extends State<MapPage> {
         TileLayer(
           urlTemplate:
               'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-          maxNativeZoom: 19,
+          maxNativeZoom: 20,
           maxZoom: _maxMapZoom,
+          tileProvider: NetworkTileProvider(),
         )
       else if (widget.layers.baseMapMode == 1)
         TileLayer(
           urlTemplate: 'https://tile.openstreetmap.org/{z}/{y}/{x}.png',
           userAgentPackageName: 'com.mfplus.survey',
-          maxNativeZoom: 19,
+          maxNativeZoom: 20,
           maxZoom: _maxMapZoom,
+          tileProvider: NetworkTileProvider(),
         )
       else if (widget.layers.baseMapMode == 3)
         TileLayer(
@@ -6210,6 +6790,7 @@ class MapPageState extends State<MapPage> {
           userAgentPackageName: 'com.mfplus.survey',
           maxNativeZoom: 20,
           maxZoom: _maxMapZoom,
+          tileProvider: NetworkTileProvider(),
         ),
 
       // Imported MBTiles
@@ -6592,7 +7173,7 @@ class MapPageState extends State<MapPage> {
             maxZoom: _maxMapZoom,
             backgroundColor: const Color(0xFF0E131B),
             interactionOptions: const InteractionOptions(
-              flags: InteractiveFlag.all,
+              flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
             ),
             onMapReady: () {
               _ready = true;
@@ -6657,6 +7238,28 @@ class MapPageState extends State<MapPage> {
           left: 10,
           bottom: 60,
           child: _scaleBar(),
+        ),
+
+        Positioned(
+          left: 10,
+          bottom: 112,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.72),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text(
+                'Z: ${_currentZoom.toStringAsFixed(1)}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
         ),
 
         // Bottom-right Compact Zoom Cluster (+, -, Fit, Rover)

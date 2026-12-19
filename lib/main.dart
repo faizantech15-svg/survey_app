@@ -625,7 +625,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       phoneGps: _usingInternalGps,
       ggaFresh: ggaFresh,
       gsaFresh: _isRecentReceiverValue(_lastGsaPacketTime),
-      gstFresh: _isRecentReceiverValue(_lastGstPacketTime),
+      // LG290P receivers may omit GST; their explicitly provisional GGA
+      // accuracy estimate is accepted while the RTK/CORS inputs remain fresh.
+      gstFresh: _isRecentReceiverValue(_lastGstPacketTime) ||
+          (_fix.fixQuality == 4 && _fix.usesProvisionalAccuracy),
       corsFresh: correctionsFresh,
       differentialAgeSeconds: _currentDiffAgeSeconds,
       newGgaEpoch: newGgaEpoch,
@@ -1188,17 +1191,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ? fields.first.substring(0, 2)
         : fields.first;
     // Map NMEA talker IDs to the skyplot constellation prefixes.
-    final prefix = switch (talkerId) {
-      'GP' => 'G',
-      'GL' => 'R',
-      'GA' => 'E',
-      'GB' => 'B',
-      'GQ' => 'J',
-      'GI' => 'I',
-      'GS' => 'S',
-      'GN' => 'G',
-      _ => talkerId.substring(0, 1),
-    };
+    // Keep the NMEA talker in the key: GP and GN satellite IDs can overlap.
+    final prefix = talkerId;
     if (fields.length > 2 && fields[2] == '1') {
       _satelliteSignals.removeWhere((_, signal) => signal.talker == prefix);
     }
@@ -1216,8 +1210,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         elevation: elevation.clamp(0, 90).toDouble(),
         azimuth: (azimuth % 360).toDouble(),
         snr: snr.clamp(0, 99).toDouble(),
-        usedInFix:
-            _usedSatellitesByTalker[prefix]?.contains(id) ?? false,
+        usedInFix: _usedSatellitesByTalker[prefix]?.contains(id) ??
+            _usedSatellitesByTalker['GN']?.contains(id) ??
+            false,
       );
     }
     if (mounted) {
@@ -1231,23 +1226,31 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final talkerId = fields.first.length >= 2
         ? fields.first.substring(0, 2)
         : fields.first;
-    final prefix = switch (talkerId) {
-      'GP' => 'G',
-      'GL' => 'R',
-      'GA' => 'E',
-      'GB' => 'B',
-      'GQ' => 'J',
-      'GI' => 'I',
-      'GS' => 'S',
-      'GN' => 'G',
-      _ => talkerId.substring(0, 1),
-    };
+    final systemId = fields.length > 18 ? int.tryParse(fields[18]) : null;
+    final prefix = talkerId == 'GN' && systemId != null
+        ? switch (systemId) {
+            1 => 'GP',
+            2 => 'GL',
+            3 => 'GA',
+            4 => 'GB',
+            5 => 'GQ',
+            6 => 'GI',
+            7 => 'GS',
+            _ => talkerId,
+          }
+        : talkerId;
     final usedIds = <int>{};
     for (var index = 3; index <= 14 && index < fields.length; index++) {
       final id = int.tryParse(fields[index]);
       if (id != null && id > 0) usedIds.add(id);
     }
     _usedSatellitesByTalker[prefix] = usedIds;
+    if (talkerId == 'GN' && systemId != null) {
+      _usedSatellitesByTalker['GN'] = {
+        ...?_usedSatellitesByTalker['GN'],
+        ...usedIds,
+      };
+    }
     for (final entry in _satelliteSignals.entries.toList()) {
       final satellite = entry.value;
       _satelliteSignals[entry.key] = _SatelliteSignal(
@@ -1258,6 +1261,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         snr: satellite.snr,
         usedInFix:
             _usedSatellitesByTalker[satellite.talker]?.contains(satellite.id) ??
+            _usedSatellitesByTalker['GN']?.contains(satellite.id) ??
             false,
       );
     }
