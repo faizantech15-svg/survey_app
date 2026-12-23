@@ -4945,8 +4945,7 @@ class MapPageState extends State<MapPage> {
     if (_tool == 'rubber' && rover != null && rubberPts.isNotEmpty) {
       for (var i = 0; i < rubberPts.length && i < 5; i++) {
         final target = rubberPts[i];
-        final c =
-            SurveyTheme.rubberPalette[i % SurveyTheme.rubberPalette.length];
+        const c = Color(0xFF00E5FF);
         rubberLines.add(
           Polyline(
             points: [rover, target],
@@ -5414,6 +5413,57 @@ class MapPageState extends State<MapPage> {
     ];
   }
 
+  LatLng _visibleEdgeAnchor(LatLng a, LatLng b) {
+    try {
+      final bounds = _mapCtrl.camera.visibleBounds;
+      final padLat = (bounds.north - bounds.south) * 0.08;
+      final padLng = (bounds.east - bounds.west) * 0.08;
+      final minLat = bounds.south + padLat;
+      final maxLat = bounds.north - padLat;
+      final minLng = bounds.west + padLng;
+      final maxLng = bounds.east - padLng;
+
+      final dx = b.longitude - a.longitude;
+      final dy = b.latitude - a.latitude;
+      double t0 = 0.0;
+      double t1 = 1.0;
+
+      bool clip(double p, double q) {
+        if (p.abs() < 1e-12) return q >= 0;
+        final r = q / p;
+        if (p < 0) {
+          if (r > t1) return false;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return false;
+          if (r < t1) t1 = r;
+        }
+        return true;
+      }
+
+      if (clip(-dx, a.longitude - minLng) &&
+          clip(dx, maxLng - a.longitude) &&
+          clip(-dy, a.latitude - minLat) &&
+          clip(dy, maxLat - a.latitude) &&
+          t0 <= t1) {
+        final tm = (t0 + t1) * 0.5;
+        return LatLng(a.latitude + dy * tm, a.longitude + dx * tm);
+      }
+    } catch (_) {}
+    return LatLng(
+      (a.latitude + b.latitude) * 0.5,
+      (a.longitude + b.longitude) * 0.5,
+    );
+  }
+
+  static const List<Shadow> _crispLabelShadows = [
+    Shadow(color: Colors.black, offset: Offset(-1.1, -1.1), blurRadius: 1.5),
+    Shadow(color: Colors.black, offset: Offset(1.1, -1.1), blurRadius: 1.5),
+    Shadow(color: Colors.black, offset: Offset(-1.1, 1.1), blurRadius: 1.5),
+    Shadow(color: Colors.black, offset: Offset(1.1, 1.1), blurRadius: 1.5),
+    Shadow(color: Colors.black, offset: Offset(0, 0), blurRadius: 4.0),
+  ];
+
   Marker _rubberDistanceLabel(
     LatLng start,
     LatLng end,
@@ -5438,31 +5488,22 @@ class MapPageState extends State<MapPage> {
     final distTxt = SurveySettings.formatSmartDistance(meters);
 
     return Marker(
-      point: LatLng(
-        (start.latitude + end.latitude) * 0.5,
-        (start.longitude + end.longitude) * 0.5,
-      ),
-      width: meters >= 1000.0 ? 186 : 124,
-      height: 26,
+      point: _visibleEdgeAnchor(start, end),
+      width: meters >= 1000.0 ? 170 : 120,
+      height: 24,
       child: Transform.rotate(
         angle: angle,
         child: IgnorePointer(
           child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: const Color(0xE6060A12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: color, width: 1.4),
-              ),
-              child: Text(
-                'L$index: $distTxt',
-                maxLines: 1,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                ),
+            child: Text(
+              distTxt,
+              maxLines: 1,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFFFFEA00),
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.2,
+                shadows: _crispLabelShadows,
               ),
             ),
           ),
@@ -5485,29 +5526,20 @@ class MapPageState extends State<MapPage> {
       );
       labels.add(
         Marker(
-          point: LatLng(
-            (a.latitude + b.latitude) * 0.5,
-            (a.longitude + b.longitude) * 0.5,
-          ),
-          width: d >= 1000.0 ? 156 : 86,
+          point: _visibleEdgeAnchor(a, b),
+          width: d >= 1000.0 ? 156 : 100,
           height: 22,
           child: IgnorePointer(
             child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xE6060A12),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: color, width: 1.3),
-                ),
-                child: Text(
-                  SurveySettings.formatSmartDistance(d),
-                  maxLines: 1,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                  ),
+              child: Text(
+                SurveySettings.formatSmartDistance(d),
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFFFFEA00),
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.2,
+                  shadows: _crispLabelShadows,
                 ),
               ),
             ),
