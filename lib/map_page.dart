@@ -46,10 +46,11 @@ class MapTextLabel {
 }
 
 class DxfControlPair {
-  const DxfControlPair({required this.source, required this.target});
+  const DxfControlPair({required this.source, required this.target, this.active = true});
 
   final Offset source;
   final LatLng target;
+  final bool active;
 }
 
 class MapLayer {
@@ -553,6 +554,7 @@ class _SimilarityFit {
       : switch (model!.model) {
           GeorefModel.helmert => 'Helmert',
           GeorefModel.affine => 'Affine',
+          GeorefModel.polynomial1 => 'Polynomial 1',
           GeorefModel.polynomial2 => 'Polynomial 2',
           GeorefModel.thinPlateSpline => 'TPS',
         };
@@ -625,7 +627,7 @@ _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
 
 /// New georeferences use the shared automatic Helmert/Affine/Polynomial/TPS
 /// engine. This is intentionally separate from the legacy restore path above.
-_SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs) {
+_SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs, {GeorefModel? model}) {
   if (pairs.length < 2) return null;
   final sx = _finiteMean(pairs.map((p) => p.source.dx));
   final sy = _finiteMean(pairs.map((p) => p.source.dy));
@@ -642,17 +644,17 @@ _SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs) {
         n: _latLngToLocalMeters(pair.target, targetOrigin).dy,
       ),
   ];
-  final model = fitGeorefTransform(samples);
-  if (model == null) return null;
+  final modelFit = fitGeorefTransform(samples, model: model);
+  if (modelFit == null) return null;
   return _SimilarityFit(
     sourceOrigin: Offset(sx, sy),
     targetOrigin: targetOrigin,
     a: 1,
     b: 0,
     scale: 1,
-    affine: model.model != GeorefModel.helmert,
-    model: model,
-    rmsErrorMeters: model.rms,
+    affine: modelFit.model != GeorefModel.helmert,
+    model: modelFit,
+    rmsErrorMeters: modelFit.rms,
   );
 }
 
@@ -1593,6 +1595,11 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   final MapController _mapCtrl = MapController();
   final GlobalKey _sourceKey = GlobalKey();
   final List<DxfControlPair> _pairs = [];
+  GeorefModel? _chosenModel; // null = automatic model by active GCP count
+  bool _showGcpTable = true;
+  bool _editingActive = true;
+
+  List<DxfControlPair> get _activePairs => _pairs.where((p) => p.active).toList(growable: false);
 
   int _tab = 0; // 0 = Pick on Plan, 1 = Align on Satellite
   Offset? _pendingSource;
@@ -1768,7 +1775,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   }
 
   double _rmsOf(_SimilarityFit fit) {
-    final errors = fit.residuals(_pairs, _extraRotationDeg * math.pi / 180.0);
+    final usedPairs = _activePairs;
+    final errors = fit.residuals(usedPairs, _extraRotationDeg * math.pi / 180.0);
     return math
         .sqrt(errors.fold<double>(0, (a, e) => a + e * e) / errors.length);
   }
@@ -1783,7 +1791,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       final pair = _pairs.removeAt(index);
       _pendingSource = pair.source;
       _sourceSnapNorm = _sourceToNorm(pair.source);
-      _pendingTarget = pair.target;
+      _pendingTarget = null; // Re-pick target through any of the four target modes.
+      _editingActive = pair.active;
       _snapBadge = null;
       _tab = 0;
       _error = null;
@@ -1803,12 +1812,13 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     final dst = _pendingTarget;
     if (src == null || dst == null) return;
     setState(() {
-      _pairs.add(DxfControlPair(source: src, target: dst));
+      _pairs.add(DxfControlPair(source: src, target: dst, active: _editingActive));
+      _editingActive = true;
       _pendingSource = null;
       _sourceSnapNorm = null;
       _pendingTarget = null;
       _error = null;
-      if (_pairs.length < 2) _tab = 0;
+      _tab = 0; // QGIS workflow: return to Source Canvas for the next GCP.
     });
   }
 
@@ -1848,6 +1858,54 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       _snapBadge = widget.isRtkFixed() ? 'LIVE RTK FIXED' : 'LIVE GNSS (NOT FIXED)';
       _tab = 1;
       _error = null;
+    });
+  }
+
+  Future<void> _selectSavedRtkTarget() async {
+    final source = _pendingSource;
+    if (source == null) {
+      setState(() => _error = 'पहले Source Canvas पर GCP pin करें।');
+      return;
+    }
+    if (widget.savedPoints.isEmpty) {
+      setState(() => _error = 'कोई Saved RTK Point उपलब्ध नहीं है।');
+      return;
+    }
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Saved RTK Points'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: math.min(420, widget.savedPoints.length * 64.0),
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: widget.savedPoints.length,
+            itemBuilder: (_, i) {
+              final point = widget.savedPoints[i];
+              final name = i < widget.savedNames.length ? widget.savedNames[i] : 'P${i + 1}';
+              return ListTile(
+                dense: true,
+                leading: const Icon(Icons.gps_fixed, color: SurveyTheme.cyan),
+                title: Text(name),
+                subtitle: Text('${point.latitude.toStringAsFixed(7)}, ${point.longitude.toStringAsFixed(7)}'),
+                onTap: () => Navigator.pop(ctx, i),
+              );
+            },
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))],
+      ),
+    );
+    if (selected == null || !mounted || selected >= widget.savedPoints.length) return;
+    setState(() {
+      _pairs.add(DxfControlPair(source: source, target: widget.savedPoints[selected], active: _editingActive));
+      _editingActive = true;
+      _pendingSource = null;
+      _pendingTarget = null;
+      _sourceSnapNorm = null;
+      _error = null;
+      _tab = 0;
     });
   }
 
@@ -2034,23 +2092,25 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
     if (chosen == null || !mounted) return;
     setState(() {
-      _pairs.add(DxfControlPair(source: pending, target: chosen));
+      _pairs.add(DxfControlPair(source: pending, target: chosen, active: _editingActive));
+      _editingActive = true;
       _pendingSource = null;
       _sourceSnapNorm = null;
       _error = null;
-      if (_pairs.length < 2) _tab = 0;
+      _tab = 0; // QGIS workflow: return to Source Canvas for the next GCP.
     });
   }
 
   Future<void> _apply() async {
-    final fit = _fitAdvancedTransform(_pairs);
+    final fit = _fitAdvancedTransform(_activePairs, model: _chosenModel);
     if (fit == null) {
       const err = 'Need at least 2 distinct control pairs.';
       SurveyAI.error('Georeference Error', err, source: 'Georef');
       setState(() => _error = err);
       return;
     }
-    final errors = fit.residuals(_pairs, _extraRotationDeg * math.pi / 180.0);
+    final usedPairs = _activePairs;
+    final errors = fit.residuals(usedPairs, _extraRotationDeg * math.pi / 180.0);
     final rms =
         math.sqrt(errors.fold<double>(0, (a, e) => a + e * e) / errors.length);
     if (rms > 0.5) {
@@ -2078,7 +2138,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     }
     SurveyAI.checkGeorefRms(rms, layerName: widget.layer.name);
     SurveyAudit.auditGeorefControl(
-      targets: _pairs.map((p) => p.target).toList(),
+      targets: usedPairs.map((p) => p.target).toList(),
       rmsMeters: rms,
       layerName: widget.layer.name,
     ); // FIX70
@@ -2121,7 +2181,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
   @override
   Widget build(BuildContext context) {
-    final fit = _pairs.length >= 2 ? _fitAdvancedTransform(_pairs) : null;
+    final fit = _activePairs.length >= 2 ? _fitAdvancedTransform(_activePairs, model: _chosenModel) : null;
     final extraRad = _extraRotationDeg * math.pi / 180.0;
     final canApply = fit != null;
 
@@ -2239,16 +2299,28 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 ),
                 if (_pendingSource != null && _pendingTarget == null) ...[
                   TextButton.icon(
-                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 5), minimumSize: const Size(42, 44)),
-                    onPressed: _captureLiveRtkTarget,
-                    icon: const Icon(Icons.gps_fixed, size: 17),
-                    label: const Text('RTK', style: TextStyle(fontSize: 11)),
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                    onPressed: () => setState(() { _tab = 1; _error = null; }),
+                    icon: const Icon(Icons.satellite_alt, size: 16),
+                    label: const Text('Map', style: TextStyle(fontSize: 10)),
                   ),
                   TextButton.icon(
-                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 5), minimumSize: const Size(42, 44)),
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                    onPressed: _captureLiveRtkTarget,
+                    icon: const Icon(Icons.gps_fixed, size: 17),
+                    label: const Text('Live RTK', style: TextStyle(fontSize: 10)),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                    onPressed: _selectSavedRtkTarget,
+                    icon: const Icon(Icons.bookmark, size: 16),
+                    label: const Text('Saved', style: TextStyle(fontSize: 10)),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
                     onPressed: _enterTargetManually,
-                    icon: const Icon(Icons.edit_location_alt, size: 17),
-                    label: const Text('Manual / Saved', style: TextStyle(fontSize: 11)),
+                    icon: const Icon(Icons.edit_location_alt, size: 16),
+                    label: const Text('Manual', style: TextStyle(fontSize: 10)),
                   ),
                 ],
                 if ((_tab == 0 && _pendingSource != null) ||
@@ -2284,6 +2356,95 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
               ],
             ),
           ),
+          // Transformation model selector: automatic by default, explicit QGIS models optional.
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            color: SurveyTheme.surface,
+            child: Row(children: [
+              const Icon(Icons.transform, size: 16, color: SurveyTheme.cyan),
+              const SizedBox(width: 8),
+              const Text('Transformation', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 8),
+              Expanded(child: DropdownButtonHideUnderline(child: DropdownButton<GeorefModel?>(
+                isExpanded: true,
+                value: _chosenModel,
+                style: const TextStyle(fontSize: 11, color: SurveyTheme.textPrimary),
+                items: const [
+                  DropdownMenuItem(value: null, child: Text('Automatic (2 Helmert / 3–5 Affine / 6+ Polynomial 2)')),
+                  DropdownMenuItem(value: GeorefModel.helmert, child: Text('Helmert / Similarity (2+ GCP)')),
+                  DropdownMenuItem(value: GeorefModel.affine, child: Text('Affine (3+ GCP)')),
+                  DropdownMenuItem(value: GeorefModel.polynomial1, child: Text('Polynomial 1 (3+ GCP)')),
+                  DropdownMenuItem(value: GeorefModel.polynomial2, child: Text('Polynomial 2 (6+ GCP)')),
+                  DropdownMenuItem(value: GeorefModel.thinPlateSpline, child: Text('Thin Plate Spline (3+ GCP)')),
+                ],
+                onChanged: (v) => setState(() { _chosenModel = v; _error = null; }),
+              ))),
+            ]),
+          ),
+          // Collapsible GCP management table. Existing points remain in project format.
+          if (_pairs.isNotEmpty)
+            Container(
+              color: SurveyTheme.bgElevated,
+              child: Column(children: [
+                InkWell(
+                  onTap: () => setState(() => _showGcpTable = !_showGcpTable),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    child: Row(children: [
+                      Icon(_showGcpTable ? Icons.expand_less : Icons.expand_more, size: 18),
+                      const SizedBox(width: 6),
+                      Text('GCP TABLE  •  ${_pairs.length} points  •  ${_activePairs.length} active', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                      const Spacer(),
+                      if (fit != null) Text('RMS ${fit.rmsErrorMeters.toStringAsFixed(3)} m', style: const TextStyle(fontSize: 10, color: SurveyTheme.fixedGreen)),
+                    ]),
+                  ),
+                ),
+                if (_showGcpTable)
+                  SizedBox(
+                    height: math.min(190.0, 54.0 + _pairs.length * 45.0),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SingleChildScrollView(
+                        child: DataTable(
+                          headingRowHeight: 30,
+                          dataRowMinHeight: 36,
+                          dataRowMaxHeight: 44,
+                          columnSpacing: 12,
+                          horizontalMargin: 8,
+                          columns: const [
+                            DataColumn(label: Text('ID')),
+                            DataColumn(label: Text('Source X, Y')),
+                            DataColumn(label: Text('Target E, N')),
+                            DataColumn(label: Text('dX / dY (m)')),
+                            DataColumn(label: Text('Active')),
+                            DataColumn(label: Text('Actions')),
+                          ],
+                          rows: [
+                            for (var i = 0; i < _pairs.length; i++)
+                              DataRow(cells: [
+                                DataCell(Text('P${i + 1}')),
+                                DataCell(Text('${_pairs[i].source.dx.toStringAsFixed(3)}, ${_pairs[i].source.dy.toStringAsFixed(3)}')),
+                                DataCell(Text('${utmFromLatLng(_pairs[i].target, SurveySettings.zone, SurveySettings.north).easting.toStringAsFixed(3)}, ${utmFromLatLng(_pairs[i].target, SurveySettings.zone, SurveySettings.north).northing.toStringAsFixed(3)}')),
+                                DataCell(Text(() {
+                                  if (fit == null) return 'N/A';
+                                  final predicted = fit.transform(_pairs[i].source, extraRotationRad: _extraRotationDeg * math.pi / 180.0);
+                                  final d = _latLngToLocalMeters(predicted, _pairs[i].target);
+                                  return '${d.dx.toStringAsFixed(3)} / ${d.dy.toStringAsFixed(3)}';
+                                }())),
+                                DataCell(Checkbox(value: _pairs[i].active, onChanged: (v) => setState(() { final p = _pairs[i]; _pairs[i] = DxfControlPair(source: p.source, target: p.target, active: v ?? true); }))),
+                                DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
+                                  IconButton(tooltip: 'Edit GCP', visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit, size: 17), onPressed: () => _editPair(i)),
+                                  IconButton(tooltip: 'Delete GCP', visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, size: 17), onPressed: () => setState(() { _pairs.removeAt(i); _error = null; })),
+                                ])),
+                              ]),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
           // Bottom control deck (opacity slider + rotation + pairs + apply)
           Container(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
@@ -2437,6 +2598,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
               return _LoupePicker(
                 enabled: true,
                 tapToPick: true,
+                fixedCenterPick: true,
                 onPick: (p, size) {
                   final box = _sourceKey.currentContext?.findRenderObject();
                   if (box is! RenderBox || !box.hasSize) return;
@@ -6364,6 +6526,7 @@ class _LoupePicker extends StatefulWidget {
   final bool tapToPick;
   const _LoupePicker({
     this.tapToPick = false,
+    this.fixedCenterPick = false,
     required this.enabled,
     required this.onPick,
     required this.child,
@@ -6412,7 +6575,7 @@ class _LoupePickerState extends State<_LoupePicker> {
         !_tapMoved &&
         !_multiPointerGesture &&
         !_longPressTriggered;
-    final position = event.localPosition;
+    final position = widget.fixedCenterPick ? size.center(Offset.zero) : event.localPosition;
     _tapPointer = null;
     _tapDownPosition = null;
     _tapMoved = false;
@@ -6460,16 +6623,16 @@ class _LoupePickerState extends State<_LoupePicker> {
                 onLongPressStart: on
                     ? (d) {
                         _longPressTriggered = true;
-                        _finger.value = d.localPosition;
+                        _finger.value = widget.fixedCenterPick ? size.center(Offset.zero) : d.localPosition;
                       }
                     : null,
                 onLongPressMoveUpdate:
-                    on ? (d) => _finger.value = d.localPosition : null,
+                    on ? (d) => _finger.value = widget.fixedCenterPick ? size.center(Offset.zero) : d.localPosition : null,
                 onLongPressEnd: on
                     ? (d) {
                         _finger.value = null;
                         _longPressTriggered = true;
-                        widget.onPick(d.localPosition, size);
+                        widget.onPick(widget.fixedCenterPick ? size.center(Offset.zero) : d.localPosition, size);
                       }
                     : null,
                 onLongPressCancel: on ? () => _finger.value = null : null,
@@ -6487,11 +6650,33 @@ class _LoupePickerState extends State<_LoupePicker> {
                 ),
               ),
             ),
+            if (widget.fixedCenterPick)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(painter: _FixedCenterReticlePainter()),
+                ),
+              ),
           ],
         );
       },
     );
   }
+}
+
+class _FixedCenterReticlePainter extends CustomPainter {
+  const _FixedCenterReticlePainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final p = Paint()..color = const Color(0xFFFF1744)..strokeWidth = 1.6..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(c.dx - 15, c.dy), Offset(c.dx - 4, c.dy), p);
+    canvas.drawLine(Offset(c.dx + 4, c.dy), Offset(c.dx + 15, c.dy), p);
+    canvas.drawLine(Offset(c.dx, c.dy - 15), Offset(c.dx, c.dy - 4), p);
+    canvas.drawLine(Offset(c.dx, c.dy + 4), Offset(c.dx, c.dy + 15), p);
+    canvas.drawCircle(c, 2.0, p);
+  }
+  @override
+  bool shouldRepaint(covariant _FixedCenterReticlePainter oldDelegate) => false;
 }
 
 class _LoupeBubble extends StatelessWidget {
@@ -6593,7 +6778,7 @@ List<DxfControlPair> _fix66DecodePairs(Object? raw) {
     final lat = (it['lat'] as num?)?.toDouble();
     final lon = (it['lon'] as num?)?.toDouble();
     if (sx == null || sy == null || lat == null || lon == null) continue;
-    out.add(DxfControlPair(source: Offset(sx, sy), target: LatLng(lat, lon)));
+    out.add(DxfControlPair(source: Offset(sx, sy), target: LatLng(lat, lon), active: it['active'] is bool ? it['active'] as bool : true));
   }
   return out;
 }
@@ -6631,6 +6816,7 @@ Map<String, dynamic>? mapLayerToProjectJson(MapLayer l) {
           'sy': p.source.dy,
           'lat': p.target.latitude,
           'lon': p.target.longitude,
+          'active': p.active,
         },
     ];
     j['rot'] = l.dxfExtraRotationDeg;

@@ -15,7 +15,7 @@ typedef GeorefSolution = ({
   double rms,
 });
 
-enum GeorefModel { helmert, affine, polynomial2, thinPlateSpline }
+enum GeorefModel { helmert, affine, polynomial1, polynomial2, thinPlateSpline }
 
 /// Immutable fitted transform. Coordinates passed to [transform] must use the
 /// same source origin and target origin used while fitting.
@@ -98,7 +98,7 @@ GeorefTransform? fitGeorefTransform(
           ? GeorefModel.affine
           : GeorefModel.polynomial2);
   if (chosen == GeorefModel.helmert && points.length < 2) return null;
-  if (chosen == GeorefModel.affine && points.length < 3) return null;
+  if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) && points.length < 3) return null;
   if (chosen == GeorefModel.polynomial2 && points.length < 6) return null;
   if (chosen == GeorefModel.thinPlateSpline && points.length < 3) return null;
 
@@ -140,7 +140,7 @@ GeorefTransform? fitGeorefTransform(
     }
     ce = _leastSquares(rows, ev);
     cn = _leastSquares(rows, nv);
-    if (chosen == GeorefModel.affine && ce != null && cn != null) {
+    if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) && ce != null && cn != null) {
       final det = ce[1] * cn[2] - ce[2] * cn[1];
       if (!det.isFinite || det <= 1e-12) return null;
     }
