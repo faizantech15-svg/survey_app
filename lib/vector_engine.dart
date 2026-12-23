@@ -324,10 +324,7 @@ class CompactVectorDataset {
       final bw = (lineBounds[base + 2] - lineBounds[base]) * mPerDegLon;
       final bh = (lineBounds[base + 3] - lineBounds[base + 1]) * mPerDegLat;
       // Anti-leak: keep boundary stubs >= 1.2m while ignoring dots/text strokes.
-      final isClosedStroke = (verts[s * 2] - verts[(e - 1) * 2]).abs() < 1e-7 &&
-        (verts[s * 2 + 1] - verts[(e - 1) * 2 + 1]).abs() < 1e-7;
-      if (!isClosedStroke && bw < 5.5 && bh < 5.5) continue;
-      if (bw < 1.2 && bh < 1.2) continue;
+      if (bw < 1.3 && bh < 1.3) continue;
       for (var v = s + 1; v < e; v++) {
         final ax = toMx(verts[(v - 1) * 2]), ay = toMy(verts[(v - 1) * 2 + 1]);
         final bx = toMx(verts[v * 2]), by = toMy(verts[v * 2 + 1]);

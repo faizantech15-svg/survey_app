@@ -5186,9 +5186,21 @@ class MapPageState extends State<MapPage> {
           polygons: [
             Polygon(
               points: _plotRing,
-              color: SurveyTheme.blueAccent.withOpacity(0.30),
-              borderColor: SurveyTheme.blueAccent,
-              borderStrokeWidth: 3.0,
+              color: const Color(0xFF00E5FF).withOpacity(0.22),
+            ),
+          ],
+        ),
+        PolylineLayer(
+          polylines: [
+            Polyline(
+              points: [..._plotRing, _plotRing.first],
+              strokeWidth: 5.5,
+              color: Colors.black.withOpacity(0.85),
+            ),
+            Polyline(
+              points: [..._plotRing, _plotRing.first],
+              strokeWidth: 3.2,
+              color: const Color(0xFF00E5FF),
             ),
           ],
         ),
