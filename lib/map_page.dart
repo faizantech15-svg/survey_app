@@ -2758,7 +2758,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 urlTemplate:
                     'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
                 userAgentPackageName: 'com.mfplus.survey',
-                maxNativeZoom: 20,
+                maxNativeZoom: widget.layers.baseMapMode == 0 ? 18 : 19,
                 maxZoom: 28,
               ),
               ...previewWidgets,
