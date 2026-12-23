@@ -4615,46 +4615,42 @@ class MapPageState extends State<MapPage> {
       backgroundColor: SurveyTheme.surface,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
-          final mode = widget.layers.baseMapMode;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            12,
-            16,
-            16 + MediaQuery.of(ctx).padding.bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.72,
               ),
-              Row(
-                children: [
-                  const Icon(Icons.layers, color: SurveyTheme.cyan),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Map Layers',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SegmentedButton<int>(
+                    Row(
+                      children: [
+                        const Icon(Icons.layers, color: SurveyTheme.cyan),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Map Layers',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SegmentedButton<int>(
                 segments: const [
                   ButtonSegment(
                     value: 3,
@@ -4672,7 +4668,11 @@ class MapPageState extends State<MapPage> {
                     label: Text('Esri'),
                   ),
                 ],
-                selected: {mode == 2 ? 2 : (mode == 0 ? 0 : 3)},
+                selected: {
+                  widget.layers.baseMapMode == 2
+                      ? 2
+                      : (widget.layers.baseMapMode == 0 ? 0 : 3)
+                },
                       onSelectionChanged: (s) {
                         widget.layers.baseMapMode = s.first;
                         widget.layers.changed();
