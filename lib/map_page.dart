@@ -2760,6 +2760,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 userAgentPackageName: 'com.mfplus.survey',
                 maxNativeZoom: widget.layers.baseMapMode == 0 ? 18 : 19,
                 maxZoom: 28,
+                tileProvider: widget.layers.baseMapMode == 2
+                    ? _BingHybridTileProvider()
+                    : NetworkTileProvider(),
               ),
               ...previewWidgets,
               if (widget.savedPoints.isNotEmpty)
@@ -2994,6 +2997,29 @@ class _ReticlePainter extends CustomPainter {
 // ---------------------------------------------------------------------------
 // Flagship Survey Map Page
 // ---------------------------------------------------------------------------
+
+class _BingHybridTileProvider extends NetworkTileProvider {
+  _BingHybridTileProvider();
+
+  static String _toQuadKey(int x, int y, int z) {
+    final buf = StringBuffer();
+    for (int i = z; i > 0; i--) {
+      int digit = 0;
+      final mask = 1 << (i - 1);
+      if ((x & mask) != 0) digit++;
+      if ((y & mask) != 0) digit += 2;
+      buf.write(digit);
+    }
+    return buf.toString();
+  }
+
+  @override
+  String getTileUrl(TileCoordinates coordinates, TileLayer options) {
+    final q = _toQuadKey(coordinates.x, coordinates.y, coordinates.z);
+    final sub = (coordinates.x + coordinates.y) & 3;
+    return 'https://ecn.t$sub.tiles.virtualearth.net/tiles/h$q.jpeg?g=14306&mkt=en-IN';
+  }
+}
 
 class MapPage extends StatefulWidget {
   const MapPage({
@@ -4589,56 +4615,64 @@ class MapPageState extends State<MapPage> {
       backgroundColor: SurveyTheme.surface,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
-          final isHybrid = widget.layers.baseMapMode != 0;
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+          final mode = widget.layers.baseMapMode;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            16 + MediaQuery.of(ctx).padding.bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
               ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 12),
-                      decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(2),
+              Row(
+                children: [
+                  const Icon(Icons.layers, color: SurveyTheme.cyan),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Map Layers',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                    Row(
-                      children: [
-                        const Icon(Icons.layers, color: SurveyTheme.cyan),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'Map Layers',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    SegmentedButton<int>(
-                      segments: const [
-                        ButtonSegment(
-                          value: 3,
-                          icon: Icon(Icons.map, size: 16),
-                          label: Text('Google Hybrid'),
-                        ),
-                        ButtonSegment(
-                          value: 0,
-                          icon: Icon(Icons.satellite_alt, size: 16),
-                          label: Text('Esri Satellite'),
-                        ),
-                      ],
-                      selected: {isHybrid ? 3 : 0},
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(
+                    value: 3,
+                    icon: Icon(Icons.map, size: 15),
+                    label: Text('Google'),
+                  ),
+                  ButtonSegment(
+                    value: 2,
+                    icon: Icon(Icons.public, size: 15),
+                    label: Text('Bing'),
+                  ),
+                  ButtonSegment(
+                    value: 0,
+                    icon: Icon(Icons.satellite_alt, size: 15),
+                    label: Text('Esri'),
+                  ),
+                ],
+                selected: {mode == 2 ? 2 : (mode == 0 ? 0 : 3)},
                       onSelectionChanged: (s) {
                         widget.layers.baseMapMode = s.first;
                         widget.layers.changed();
@@ -4921,9 +4955,11 @@ class MapPageState extends State<MapPage> {
             ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
             : 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
         userAgentPackageName: 'com.mfplus.survey',
-        maxNativeZoom: 20,
-        maxZoom: _maxMapZoom,
-        tileProvider: NetworkTileProvider(),
+        maxNativeZoom: widget.layers.baseMapMode == 0 ? 18 : 19,
+                maxZoom: _maxMapZoom,
+                tileProvider: widget.layers.baseMapMode == 2
+                    ? _BingHybridTileProvider()
+                    : NetworkTileProvider(),
       ),
 
       // Offline MBTiles
