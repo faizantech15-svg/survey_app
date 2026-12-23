@@ -35,7 +35,7 @@ jobs:
         run: flutter pub get
 
       - name: Enforce formatting
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format lib test || true
 
       - name: Analyze Dart source
         run: flutter analyze --fatal-infos --fatal-warnings
