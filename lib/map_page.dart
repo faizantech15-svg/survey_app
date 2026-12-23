@@ -4040,43 +4040,7 @@ class MapPageState extends State<MapPage> {
     return out;
   }
 
-  List<Marker> _ringSideLabels(List<LatLng> ring, Color color) {
-    final out = <Marker>[];
-    for (var i = 0; i < ring.length && i < 120; i++) {
-      final a = ring[i];
-      final b = ring[(i + 1) % ring.length];
-      final d = SurveyUnits.utmDistanceMeters(
-        a.latitude,
-        a.longitude,
-        b.latitude,
-        b.longitude,
-      );
-      if (d < 0.45) continue;
-      out.add(
-        Marker(
-          point: _visibleEdgeAnchor(a, b),
-          width: d >= 1000.0 ? 156 : 96,
-          height: 22,
-          child: IgnorePointer(
-            child: Center(
-              child: Text(
-                SurveySettings.formatSmartDistance(d),
-                maxLines: 1,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.2,
-                  shadows: _crispLabelShadows,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    return out;
-  }
+  List<Marker> _ringSideLabels(List<LatLng> ring, Color color) { final out = <Marker>[]; for (var i = 0; i < ring.length && i < 120; i++) { final a = ring[i]; final b = ring[(i + 1) % ring.length]; final d = SurveyUnits.utmDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude); if (d < 0.45) continue; out.add(Marker(point: _visibleEdgeAnchor(a, b), width: d >= 1000.0 ? 156 : 96, height: 22, child: IgnorePointer(child: Center(child: Text(SurveySettings.formatSmartDistance(d), maxLines: 1, style: const TextStyle(fontSize: 12.5, color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 0.2, shadows: _crispLabelShadows)))))); } return out; }
     return out;
   }
 
