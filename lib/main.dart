@@ -7947,7 +7947,7 @@ Future<Directory> _projectMapsDir(String project) async {
                   height: primary ? 44 : 32,
                   decoration: BoxDecoration(
                     color: primary
-                        ? SurveyTheme.record
+                        ? SurveyTheme.cyan
                         : (isActive ? SurveyTheme.cyanSoft : null),
                     borderRadius: BorderRadius.circular(22),
                   ),
@@ -7959,7 +7959,7 @@ Future<Directory> _projectMapsDir(String project) async {
                 FittedBox(
                   child: Text(label,
                       style: TextStyle(
-                          color: primary ? SurveyTheme.record : fg,
+                          color: primary ? SurveyTheme.cyan : fg,
                           fontSize: 12,
                           fontWeight: FontWeight.w700)),
                 ),
