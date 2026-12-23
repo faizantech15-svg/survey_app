@@ -4042,35 +4042,32 @@ class MapPageState extends State<MapPage> {
 
   List<Marker> _ringSideLabels(List<LatLng> ring, Color color) {
     final out = <Marker>[];
-    for (var i = 0; i < ring.length && out.length < 120; i++) {
+    for (var i = 0; i < ring.length && i < 120; i++) {
       final a = ring[i];
       final b = ring[(i + 1) % ring.length];
       final d = SurveyUnits.utmDistanceMeters(
-          a.latitude, a.longitude, b.latitude, b.longitude);
+        a.latitude,
+        a.longitude,
+        b.latitude,
+        b.longitude,
+      );
       if (d < 0.45) continue;
       out.add(
         Marker(
-          point: LatLng((a.latitude + b.latitude) * 0.5,
-              (a.longitude + b.longitude) * 0.5),
-          width: d >= 1000.0 ? 156 : 86,
+          point: _visibleEdgeAnchor(a, b),
+          width: d >= 1000.0 ? 156 : 96,
           height: 22,
           child: IgnorePointer(
             child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xE6060A12),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: color, width: 1.3),
-                ),
-                child: Text(
-                  SurveySettings.formatSmartDistance(d),
-                  maxLines: 1,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                  ),
+              child: Text(
+                SurveySettings.formatSmartDistance(d),
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.2,
+                  shadows: _crispLabelShadows,
                 ),
               ),
             ),
@@ -4078,6 +4075,8 @@ class MapPageState extends State<MapPage> {
         ),
       );
     }
+    return out;
+  }
     return out;
   }
 
@@ -5500,7 +5499,7 @@ class MapPageState extends State<MapPage> {
               maxLines: 1,
               style: const TextStyle(
                 fontSize: 12.5,
-                color: Color(0xFFFFEA00),
+                color: Colors.white,
                 fontWeight: FontWeight.w900,
                 letterSpacing: 0.2,
                 shadows: _crispLabelShadows,
@@ -5536,7 +5535,7 @@ class MapPageState extends State<MapPage> {
                 maxLines: 1,
                 style: const TextStyle(
                   fontSize: 12.5,
-                  color: Color(0xFFFFEA00),
+                  color: Colors.white,
                   fontWeight: FontWeight.w900,
                   letterSpacing: 0.2,
                   shadows: _crispLabelShadows,
