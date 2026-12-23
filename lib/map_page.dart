@@ -4211,26 +4211,40 @@ class MapPageState extends State<MapPage> {
               style: TextStyle(fontSize: 12, color: SurveyTheme.textMuted),
             ),
           ],
-          Text(
-            'Area: ${SurveySettings.formatKathaDhur(sqM)}',
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w900,
-              color: SurveyTheme.fixedGreen,
+          Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      SurveySettings.formatKathaDhur(sqM)
+                          .replaceAll(' Katha ', 'k ')
+                          .replaceAll(' Katha', 'k')
+                          .replaceAll(' Dhur', 'd'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        color: SurveyTheme.fixedGreen,
+                      ),
+                    ),
+                    const Text(
+                      ' | ',
+                      style: TextStyle(fontSize: 12, color: SurveyTheme.textMuted),
+                    ),
+                    Text(
+                      '${dismil.toStringAsFixed(2)} Dismil',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: SurveyTheme.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-          const Text(
-            '  |  ',
-            style: TextStyle(fontSize: 12, color: SurveyTheme.textMuted),
-          ),
-          Text(
-            '${dismil.toStringAsFixed(2)} Dismil',
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
-              color: SurveyTheme.textPrimary,
-            ),
-          ),
           const SizedBox(width: 3),
           if (onUndo != null) icon(Icons.undo, SurveyTheme.floatAmber, onUndo),
           icon(Icons.close, SurveyTheme.textPrimary, onClose),
@@ -5843,7 +5857,11 @@ class MapPageState extends State<MapPage> {
         text = '${_measurePts.length} pts';
       } else {
         final sqM = _polygonAreaSqM(_measurePts);
-        text = 'Area: ${SurveySettings.formatKathaDhur(sqM)}';
+        final kdShort = SurveySettings.formatKathaDhur(sqM)
+          .replaceAll(' Katha ', 'k ')
+          .replaceAll(' Katha', 'k')
+          .replaceAll(' Dhur', 'd');
+      text = '$kdShort | ${(sqM / 40.468564224).toStringAsFixed(2)} Dismil';
       }
     } else if (_measurePts.length < 2) {
       text = SurveySettings.formatSmartDistance(0);
