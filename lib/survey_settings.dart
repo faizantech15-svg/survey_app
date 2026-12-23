@@ -249,13 +249,16 @@ class SurveySettings {
       ((z - 1) * 6 - 180 + 3) * math.pi / 180.0;
 
   /// WGS84 lat/lon (deg) -> `[northing, easting]` (m).
+  static bool _isValidLatLon(double lat, double lon) =>
+      lat.isFinite &&
+      lon.isFinite &&
+      lat >= -80 &&
+      lat <= 84 &&
+      lon >= -180 &&
+      lon <= 180;
+
   static void _validateLatLon(double lat, double lon) {
-    if (!lat.isFinite ||
-        !lon.isFinite ||
-        lat < -80 ||
-        lat > 84 ||
-        lon < -180 ||
-        lon > 180) {
+    if (!_isValidLatLon(lat, lon)) {
       throw ArgumentError('Invalid WGS84 latitude/longitude');
     }
   }
@@ -263,8 +266,8 @@ class SurveySettings {
   static double utmDistanceMeters(
       double lat1, double lon1, double lat2, double lon2,
       {bool? groundCorrected}) {
-    _validateLatLon(lat1, lon1);
-    _validateLatLon(lat2, lon2);
+    // A bad fix must not crash a live readout: report no distance.
+    if (!_isValidLatLon(lat1, lon1) || !_isValidLatLon(lat2, lon2)) return 0.0;
     final a = latLonToUtm(lat1, lon1);
     final b = latLonToUtm(lat2, lon2);
     final dn = b[0] - a[0];
