@@ -1666,6 +1666,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _watchdogTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
       if (!mounted) return;
       final now = DateTime.now();
+      if (!_roverConnected && !_ntripWanted && !_ntripConnected && !_trackRecord) {
+        unawaited(_syncBackgroundService());
+        return;
+      }
       if (_roverConnected && _lastRoverPacketTime != null) {
         final missingFor = now.difference(_lastRoverPacketTime!).inMilliseconds;
         if (missingFor >= 5000 && !_usingInternalGps) {
@@ -1716,7 +1720,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (!mounted) return;
     _clearRover();
     final wasUsingPhoneGps = _usingInternalGps;
-    if (!wasUsingPhoneGps) unawaited(_startInternalGpsFallback());
+    // Battery Saver: Do NOT auto-start internal phone GPS when external rover disconnects
     final wasRoverConnected = _roverConnected;
     final wasUsbDisconnected = _usbDisconnected;
     final isUsbDetach = hardDetach;
@@ -1750,12 +1754,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         }
       });
     }
-    if (_connMode == 'BT' && _btWanted && !_btConnecting) {
-      _scheduleBluetoothReconnect();
-    }
-    if (_ntripConnected) {
-      // Keep NTRIP alive; corrections resume when the rover returns.
-    }
+    // Manual-only reconnect: never auto-reconnect BT/USB or keep NTRIP draining battery
+  _btWanted = false;
+  if ((_ntripWanted || _ntripConnected) && !_trackRecord) {
+    _stopNtrip(status: 'Paused (Rover Disconnected)', announce: false);
+  }
+  unawaited(_syncBackgroundService());
     if (!wasUsingPhoneGps ||
         wasRoverConnected ||
         (isUsbDetach && !wasUsbDisconnected)) {
@@ -1768,7 +1772,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _recoverStalledNtrip() {
-    if (!_ntripWanted || !_ntripConnected) return;
+  if (!_ntripWanted && !_ntripConnected) return;
+  _stopNtrip(status: 'Disconnected (Manual Reconnect)', announce: false);
+  unawaited(_syncBackgroundService());
+  return;
     _ntripDataWatchdog.clear();
     _ntripRetry?.cancel();
     _ntripSocket?.destroy();
@@ -1777,6 +1784,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _ntripConnected = false;
       _ntripStatus = 'RTCM stalled. Reconnecting...';
     });
+    // Manual-only Base Station: never auto-retry after disconnect
+    _stopNtrip(status: 'Disconnected (Manual Reconnect)', announce: false);
+    unawaited(_syncBackgroundService());
+    return;
     _ntripRetryCount++;
     if (_ntripRetryCount > 3) {
       _stopNtrip(status: 'Paused (Offline)', announce: false);
