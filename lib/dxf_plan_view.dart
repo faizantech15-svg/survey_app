@@ -401,13 +401,15 @@ class _PinPainter extends CustomPainter {
     final inv = 1.0 / math.max(controller.value.getMaxScaleOnAxis(), 0.001);
     final hit = highlight;
     if (hit != null) {
-      canvas.drawCircle(
-        fit.point(hit),
-        7 * inv,
+      final c = fit.point(hit);
+      // Green endpoint lock indicator, kept at a constant screen size.
+      final half = 6.0 * inv;
+      canvas.drawRect(
+        Rect.fromCenter(center: c, width: half * 2, height: half * 2),
         Paint()
-          ..color = const Color(0xFFFFD600)
+          ..color = const Color(0xFF00E676)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2 * inv,
+          ..strokeWidth = 2.0 * inv,
       );
     }
     for (var i = 0; i < points.length; i++) {

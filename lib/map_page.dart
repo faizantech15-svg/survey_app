@@ -66,6 +66,8 @@ class MapLayer {
   String coordSystem = '';
   String sourcePath = ''; // FIX66: imported file, stored per project
   double dxfExtraRotationDeg = 0.0; // FIX66
+  // Persist the solver used for newly georeferenced layers; null means legacy project.
+  GeorefModel? dxfTransformModel;
 
   // Primary high-speed multi-LOD vector store (DXF / KML / KMZ / GeoJSON)
   CompactVectorDataset? compactDataset;
@@ -1700,13 +1702,20 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     if (_snapEnabled && _isLocalVector) {
       final b = _vectorBounds;
       final scale = _sourceCtrl.value.getMaxScaleOnAxis().clamp(0.1, 10000.0);
-      final tolX = 24.0 * b.width / (drawW * scale);
-      final tolY = 24.0 * b.height / (drawH * scale);
+      // Strict endpoint snap: a candidate must be within a 12px radius
+      // of the actual crosshair in screen space (not a loose world-space box).
+      const snapRadiusPx = 12.0;
+      final tolX = snapRadiusPx * b.width / (drawW * scale);
+      final tolY = snapRadiusPx * b.height / (drawH * scale);
       final snapped = widget.layer.compactDataset!
           .findNearestLocalVertex(srcPt, tolX, tolY);
       if (snapped != null) {
-        srcPt = snapped;
-        snapNorm = _sourceToNorm(snapped);
+        final dxPx = (snapped.dx - srcPt.dx) * drawW * scale / b.width;
+        final dyPx = (snapped.dy - srcPt.dy) * drawH * scale / b.height;
+        if (dxPx * dxPx + dyPx * dyPx <= snapRadiusPx * snapRadiusPx) {
+          srcPt = snapped;
+          snapNorm = _sourceToNorm(snapped);
+        }
       }
     }
 
@@ -2173,6 +2182,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
         ..clear()
         ..addAll(_pairs);
       widget.layer.dxfExtraRotationDeg = _extraRotationDeg; // FIX66
+      widget.layer.dxfTransformModel = _chosenModel;
       Navigator.of(context).pop(true);
     } catch (e) {
       setState(() => _error = 'Could not apply georeference: $e');
@@ -6821,6 +6831,9 @@ Map<String, dynamic>? mapLayerToProjectJson(MapLayer l) {
         },
     ];
     j['rot'] = l.dxfExtraRotationDeg;
+    if (l.dxfTransformModel != null) {
+      j['transformModel'] = l.dxfTransformModel!.name;
+    }
   }
   return j;
 }
@@ -6856,7 +6869,21 @@ Future<MapLayer?> mapLayerFromProjectJson(
       ..extent = ds.geoBounds;
     if (ds.isLocal) {
       final pairs = _fix66DecodePairs(j['pairs']);
-      final fit = pairs.length >= 2 ? _fitSimilarityTransform(pairs) : null;
+      final savedModelName = j['transformModel'] as String?;
+      GeorefModel? savedModel;
+      if (savedModelName != null) {
+        for (final candidate in GeorefModel.values) {
+          if (candidate.name == savedModelName) {
+            savedModel = candidate;
+            break;
+          }
+        }
+      }
+      final fit = pairs.length >= 2
+          ? (savedModel == null
+              ? _fitSimilarityTransform(pairs)
+              : _fitAdvancedTransform(pairs, model: savedModel))
+          : null;
       if (fit == null) return null;
       final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
       final rad = rotDeg * math.pi / 180.0;
@@ -6869,7 +6896,8 @@ Future<MapLayer?> mapLayerFromProjectJson(
         ..dxfGeoreferenced = true
         ..coordSystem = 'GEOREF'
         ..extent = g.geoBounds
-        ..dxfExtraRotationDeg = rotDeg;
+        ..dxfExtraRotationDeg = rotDeg
+        ..dxfTransformModel = savedModel;
       layer.dxfControlPairs
         ..clear()
         ..addAll(pairs);
@@ -6897,7 +6925,21 @@ Future<MapLayer?> mapLayerFromProjectJson(
         layer.isLocalDxf &&
         layer.compactDataset != null) {
       final pairs = _fix66DecodePairs(j['pairs']);
-      final fit = pairs.length >= 2 ? _fitSimilarityTransform(pairs) : null;
+      final savedModelName = j['transformModel'] as String?;
+      GeorefModel? savedModel;
+      if (savedModelName != null) {
+        for (final candidate in GeorefModel.values) {
+          if (candidate.name == savedModelName) {
+            savedModel = candidate;
+            break;
+          }
+        }
+      }
+      final fit = pairs.length >= 2
+          ? (savedModel == null
+              ? _fitSimilarityTransform(pairs)
+              : _fitAdvancedTransform(pairs, model: savedModel))
+          : null;
       if (fit != null) {
         final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
         final rad = rotDeg * math.pi / 180.0;
@@ -6910,7 +6952,8 @@ Future<MapLayer?> mapLayerFromProjectJson(
           ..dxfGeoreferenced = true
           ..coordSystem = 'GEOREF'
           ..extent = g.geoBounds
-          ..dxfExtraRotationDeg = rotDeg;
+          ..dxfExtraRotationDeg = rotDeg
+          ..dxfTransformModel = savedModel;
         layer.dxfControlPairs
           ..clear()
           ..addAll(pairs);
