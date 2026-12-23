@@ -4105,37 +4105,7 @@ class MapPageState extends State<MapPage> {
     );
   }
 
-  Widget _modeActionChip(IconData icon, String label, VoidCallback onTap) =>
-      InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          child: Container(
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: SurveyTheme.glassPanel(
-                borderColor: SurveyTheme.floatAmber,
-                radius: 10,
-                borderWidth: 1.3),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 17, color: SurveyTheme.floatAmber),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: SurveyTheme.textPrimary),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
+  
   Widget _measureCard() {
     // FIX66: ultra-compact [Manual | Auto] pill + tiny Dismil/Katha pill
     if (_tool != 'area' || _drawingFeatureName != null) {
