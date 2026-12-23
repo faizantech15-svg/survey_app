@@ -1663,7 +1663,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   void _startWatchdog() {
     _watchdogTimer?.cancel();
     _batteryIdleTimer?.cancel();
-    _watchdogTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
+    _watchdogTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
       if (!mounted) return;
       final now = DateTime.now();
       if (!_roverConnected && !_ntripWanted && !_ntripConnected && !_trackRecord) {

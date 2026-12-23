@@ -56,7 +56,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
     super.initState();
     widget.fixes?.addListener(_onFix);
     _compute();
-    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) => _tick());
+    _timer = Timer.periodic(const Duration(milliseconds: 350), (_) => _tick());
   }
 
   @override

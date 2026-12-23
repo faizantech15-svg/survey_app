@@ -73,11 +73,7 @@ class _RoverMarkerLayerState extends State<RoverMarkerLayer>
       _from = snap ? next : shown;
       _to = next;
     });
-    if (snap) {
-      _anim.value = 1;
-    } else {
-      _anim.forward(from: 0);
-    }
+    _anim.value = 1; // Battery Saver: direct snap (no 60fps GPU tween)
   }
 
   RoverPose? get _current {
