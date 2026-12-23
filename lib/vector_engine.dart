@@ -5225,7 +5225,6 @@ class _CompactVectorPainter extends CustomPainter {
     final strokePaths = <int, ui.Path>{};
 
     // Guard very zoomed-out whole-county views by dropping sub-pixel dust first.
-    final cullTiny = minDiagSkip > 0.0;
     for (final id in candidateIds) {
       if (id < 0 || id + 1 >= starts.length) continue;
       final s = starts[id];
