@@ -4246,126 +4246,23 @@ class MapPageState extends State<MapPage> {
   }
 
   Widget _plotCard() {
-    // FIX66: compact toggle + Dismil/Katha pill (no instruction banner)
     final hasRing = _plotRing.length >= 3;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _areaTogglePill(onClose: _closeAreaTool),
-            if (hasRing) _plotCardCore(),
-          ],
-        ),
+        _areaTogglePill(onClose: _closeAreaTool),
         if (hasRing) ...[
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _modeActionChip(Icons.pin_drop, 'Save corners',
-                  () => unawaited(_saveRingCorners())),
-              _modeActionChip(Icons.flag, 'Stakeout corner',
-                  () => unawaited(_pickRingCornerStakeout())),
-            ],
-          ),
+          const SizedBox(width: 6),
+          Flexible(child: _plotCardCore()),
         ],
       ],
     );
   }
 
-  Future<void> _saveRingCorners() async {
-    if (_plotRing.length < 3) return;
-    if (widget.projectLocked) {
-      _showLockedWarning();
-      return;
-    }
-    final ring = List<LatLng>.of(_plotRing);
-    final n = ring.length;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Save plot corners'),
-        content: Text('Save $n corners as survey points?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    final re = RegExp(r'^P(\d+)$');
-    var mx = 0;
-    for (final nm in widget.savedNames) {
-      final m = re.firstMatch(nm.trim());
-      if (m != null) {
-        final v = int.tryParse(m.group(1) ?? '') ?? 0;
-        if (v > mx) mx = v;
-      }
-    }
-    for (var i = 0; i < n; i++) {
-      final p = ring[i];
-      final name = 'P${mx + 1 + i}';
-      if (widget.onAddManualPointWithRemarks != null) {
-        widget.onAddManualPointWithRemarks!(
-            name, p.latitude, p.longitude, 'Plot corner ${i + 1}');
-      } else {
-        widget.onAddManualPoint(name, p.latitude, p.longitude);
-      }
-    }
-    _showMsg('Saved $n corners (P${mx + 1} - P${mx + n})');
-  }
+  
 
-  Future<void> _pickRingCornerStakeout() async {
-    if (_plotRing.length < 3) return;
-    final ring = List<LatLng>.of(_plotRing);
-    final rover = _roverLatLng;
-    final idx = await showModalBottomSheet<int>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: ring.length,
-          itemBuilder: (_, i) {
-            var sub = '';
-            if (rover != null) {
-              final d = SurveyUnits.utmDistanceMeters(rover.latitude,
-                  rover.longitude, ring[i].latitude, ring[i].longitude);
-              sub = '${SurveySettings.formatSmartDistance(d)} from Rover';
-            }
-            return ListTile(
-              dense: true,
-              leading: CircleAvatar(
-                radius: 13,
-                child: Text('${i + 1}', style: const TextStyle(fontSize: 12)),
-              ),
-              title: Text('Corner ${i + 1}'),
-              subtitle: sub.isEmpty ? null : Text(sub),
-              onTap: () => Navigator.pop(ctx, i),
-            );
-          },
-        ),
-      ),
-    );
-    if (idx == null || !mounted) return;
-    _safeSetState(() {
-      _tool = 'stakeout';
-      _stakeIdx = null;
-      _cogoTarget = ring[idx];
-      _cogoLabel = 'Corner ${idx + 1}';
-    });
-    widget.onSpeak('Stakeout corner ${idx + 1}');
-  }
+  
 
   // ---- Rubber-Band Tool ----
 
