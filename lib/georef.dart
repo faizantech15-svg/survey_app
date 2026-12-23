@@ -27,11 +27,14 @@ class GeorefTransform {
     required this.sourceOriginY,
     required this.targetOriginE,
     required this.targetOriginN,
-    required this._east,
-    required this._north,
-    this._tpsX = const [],
-    this._tpsY = const [],
-  });
+    required List<double> east,
+    required List<double> north,
+    List<(double, double)> tpsX = const [],
+    List<(double, double)> tpsY = const [],
+  })  : _east = east,
+        _north = north,
+        _tpsX = tpsX,
+        _tpsY = tpsY;
 
   final GeorefModel model;
   final double rms;
@@ -148,8 +151,8 @@ GeorefTransform? fitGeorefTransform(
   if (ce == null || cn == null || ce.any((v) => !v.isFinite) || cn.any((v) => !v.isFinite)) return null;
   final provisional = GeorefTransform._(
     model: chosen, rms: 0, sourceOriginX: sxv, sourceOriginY: syv,
-    targetOriginE: tev, targetOriginN: tnv, _east: ce, _north: cn,
-    _tpsX: tx, _tpsY: ty,
+    targetOriginE: tev, targetOriginN: tnv, east: ce, north: cn,
+    tpsX: tx, tpsY: ty,
   );
   var sum = 0.0;
   for (final p in points) {
@@ -160,8 +163,8 @@ GeorefTransform? fitGeorefTransform(
   final rms = math.sqrt(sum / points.length);
   return GeorefTransform._(
     model: chosen, rms: rms, sourceOriginX: sxv, sourceOriginY: syv,
-    targetOriginE: tev, targetOriginN: tnv, _east: ce, _north: cn,
-    _tpsX: tx, _tpsY: ty,
+    targetOriginE: tev, targetOriginN: tnv, east: ce, north: cn,
+    tpsX: tx, tpsY: ty,
   );
 }
 

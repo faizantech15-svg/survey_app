@@ -2425,7 +2425,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                               DataRow(cells: [
                                 DataCell(Text('P${i + 1}')),
                                 DataCell(Text('${_pairs[i].source.dx.toStringAsFixed(3)}, ${_pairs[i].source.dy.toStringAsFixed(3)}')),
-                                DataCell(Text('${utmFromLatLng(_pairs[i].target, SurveySettings.zone, SurveySettings.north).easting.toStringAsFixed(3)}, ${utmFromLatLng(_pairs[i].target, SurveySettings.zone, SurveySettings.north).northing.toStringAsFixed(3)}')),
+                                DataCell(Text('${toUtm(_pairs[i].target.latitude, _pairs[i].target.longitude, SurveySettings.zone, north: SurveySettings.north).dx.toStringAsFixed(3)}, ${toUtm(_pairs[i].target.latitude, _pairs[i].target.longitude, SurveySettings.zone, north: SurveySettings.north).dy.toStringAsFixed(3)}')),
                                 DataCell(Text(() {
                                   if (fit == null) return 'N/A';
                                   final predicted = fit.transform(_pairs[i].source, extraRotationRad: _extraRotationDeg * math.pi / 180.0);
@@ -6524,6 +6524,7 @@ LatLng _loupeScreenToLatLng(
 
 class _LoupePicker extends StatefulWidget {
   final bool tapToPick;
+  final bool fixedCenterPick;
   const _LoupePicker({
     this.tapToPick = false,
     this.fixedCenterPick = false,
