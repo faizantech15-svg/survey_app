@@ -1,0 +1,57 @@
+M.F PLUS - repair and verification report
+
+VERIFIED HERE
+- Format: dart_style revision pinned by Dart 3.5.4 (Flutter 3.24.5): no changes.
+- Analyze: "No issues found" with --fatal-infos, lib + test. Run with the Dart
+  3.14.5 analyzer against Flutter 3.24.5 and package sources fetched from
+  GitHub (some package versions approximate, not resolved by pub).
+- Tests: 21/21 passed in a minimal pure-Dart harness (not "flutter test"):
+  georef 5, gnss_quality 1, nmea_hardening 4, project_archive 4, rtk_core 5,
+  satellite_tracker 2.
+
+NOT RUN (no Flutter engine / pub.dev in this environment)
+- flutter pub get, flutter analyze, flutter test
+- utm_distance_test, rover_layer_test (need Flutter)
+- flutter build apk, GitHub Actions, any device test. No APK is included.
+
+LIMITATIONS
+- Not a line-by-line audit of DXF, PDF, photo, NMEA/NTRIP runtime behaviour,
+  performance or UI. No performance claims are made.
+- With exactly 3 points, affine residuals are always zero: add a 4th to check.
+- Large backups are built in memory and may fail on low-RAM phones.
+- CI needs the KEYSTORE_BASE64 and password secrets.
+
+FILES CHANGED (against MF_PLUS_Update_Source)
+M	lib/ai_copilot.dart
+M	lib/auto_topo.dart
+M	lib/cogo_tools.dart
+M	lib/data_safety.dart
+M	lib/dxf.dart
+M	lib/dxf_expand.dart
+M	lib/dxf_export.dart
+M	lib/dxf_plan_view.dart
+A	lib/georef.dart
+M	lib/line_stakeout.dart
+M	lib/main.dart
+M	lib/map_page.dart
+M	lib/nmea.dart
+M	lib/ntrip.dart
+M	lib/pdf_pages.dart
+M	lib/pro_survey.dart
+M	lib/project_archive.dart
+M	lib/public_storage.dart
+M	lib/rtk_core.dart
+A	lib/secret_prefs.dart
+M	lib/stakeout_pro.dart
+M	lib/survey_ai.dart
+M	lib/survey_settings.dart
+M	lib/survey_theme.dart
+M	lib/units.dart
+M	lib/vector_engine.dart
+M	pubspec.yaml
+A	test/georef_test.dart
+M	test/nmea_hardening_test.dart
+M	test/project_archive_test.dart
+M	test/satellite_tracker_test.dart
+M	test/utm_distance_test.dart
+A CHANGES_2026-12-23.txt

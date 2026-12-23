@@ -14,8 +14,7 @@ class NtripDataWatchdog {
   bool isStalled({required bool connected}) {
     if (!connected) return false;
     final last = _lastDataAt;
-    return last != null &&
-        DateTime.now().difference(last) >= timeout;
+    return last != null && DateTime.now().difference(last) >= timeout;
   }
 }
 
@@ -92,8 +91,7 @@ class RtcmBaseStationParser {
   static int _readUnsigned(Uint8List bytes, int start, int count) {
     var value = 0;
     for (var bit = start; bit < start + count; bit++) {
-      value = (value << 1) |
-          ((bytes[bit >> 3] >> (7 - (bit & 7))) & 1);
+      value = (value << 1) | ((bytes[bit >> 3] >> (7 - (bit & 7))) & 1);
     }
     return value;
   }

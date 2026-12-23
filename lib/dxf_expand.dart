@@ -117,8 +117,9 @@ Uint8List expandDxf(Uint8List bytes) {
             'DXF blocks expand to over $_maxNested entities; import stopped.');
       }
       final own = e.s(8);
-      final layer =
-          (own.isEmpty || own == '0') && parentLayer.isNotEmpty ? parentLayer : own;
+      final layer = (own.isEmpty || own == '0') && parentLayer.isNotEmpty
+          ? parentLayer
+          : own;
       switch (e.type) {
         case 'INSERT' || 'MINSERT':
           final b = blocks[e.s(2)];
@@ -165,7 +166,11 @@ Uint8List expandDxf(Uint8List bytes) {
             w(0, e.type);
             for (final (c, s) in e.g) {
               final coord = (c >= 10 && c <= 18) || (c >= 20 && c <= 28);
-              w(c, coord && scale != 1.0 ? (double.tryParse(s) ?? 0) * scale : s);
+              w(
+                  c,
+                  coord && scale != 1.0
+                      ? (double.tryParse(s) ?? 0) * scale
+                      : s);
             }
           }
         case 'LINE':

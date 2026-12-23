@@ -52,7 +52,8 @@ class CopilotData {
 
   List<String> get activeBoundaryNames {
     if (boundaryPoints != null && boundaryPoints!.isNotEmpty) {
-      if (boundaryNames != null && boundaryNames!.length == boundaryPoints!.length) {
+      if (boundaryNames != null &&
+          boundaryNames!.length == boundaryPoints!.length) {
         return boundaryNames!;
       }
       return [for (var i = 0; i < boundaryPoints!.length; i++) 'B${i + 1}'];
@@ -148,7 +149,9 @@ CopilotData scopeToSelectedBoundary(CopilotData d, [String? query]) {
     final ql = query.toLowerCase();
     for (final g in groups) {
       final tag = g.name.split(' ').first.toLowerCase();
-      if (tag.isNotEmpty && RegExp('(^|[^a-z0-9])${RegExp.escape(tag)}([^a-z0-9]|\d|\$)').hasMatch(ql)) {
+      if (tag.isNotEmpty &&
+          RegExp('(^|[^a-z0-9])${RegExp.escape(tag)}([^a-z0-9]|\d|\$)')
+              .hasMatch(ql)) {
         return d.withBoundary(pts: g.points, nms: g.names, groupName: g.name);
       }
     }
@@ -161,14 +164,17 @@ CopilotData scopeToSelectedBoundary(CopilotData d, [String? query]) {
       orElse: () => groups.first,
     ),
   );
-  return d.withBoundary(pts: primary.points, nms: primary.names, groupName: primary.name);
+  return d.withBoundary(
+      pts: primary.points, nms: primary.names, groupName: primary.name);
 }
 
 class Geometry {
   Geometry(CopilotData d) {
     final pts = List<LatLng>.of(d.activeBoundaryPoints);
     final nms = List<String>.of(d.activeBoundaryNames);
-    final p = [for (final x in pts) SurveyUnits.latLonToUtm(x.latitude, x.longitude)];
+    final p = [
+      for (final x in pts) SurveyUnits.latLonToUtm(x.latitude, x.longitude)
+    ];
     double dist(List<double> a, List<double> b) =>
         math.sqrt(math.pow(a[0] - b[0], 2) + math.pow(a[1] - b[1], 2));
     if (p.length > 3 && dist(p.first, p.last) <= 1.0) {
@@ -180,7 +186,8 @@ class Geometry {
     final n = p.length;
     const dupCell = 0.04;
     final buckets = <int, List<int>>{};
-    int packKey(int cx, int cy) => ((cx & 0x7FFFFFFF) << 31) ^ (cy & 0x7FFFFFFF);
+    int packKey(int cx, int cy) =>
+        ((cx & 0x7FFFFFFF) << 31) ^ (cy & 0x7FFFFFFF);
     for (var i = 0; i < n; i++) {
       final cx = (p[i][1] / dupCell).floor();
       final cy = (p[i][0] / dupCell).floor();
@@ -252,23 +259,35 @@ List<CopilotAlert> alerts(CopilotData d, [Geometry? geometry]) {
   final g = geometry ?? Geometry(scoped);
   int at(String name) => math.max(0, scoped.names.indexOf(name));
   return [
-    if (g.crosses) const CopilotAlert('Boundary crosses itself - check point order', 'zoom:0'),
+    if (g.crosses)
+      const CopilotAlert(
+          'Boundary crosses itself - check point order', 'zoom:0'),
     if (g.closure != null && g.closure! > 0.05)
-      CopilotAlert('Closure error ${g.closure!.toStringAsFixed(2)} m - inspect corner', 'zoom:${d.points.length - 1}'),
+      CopilotAlert(
+          'Closure error ${g.closure!.toStringAsFixed(2)} m - inspect corner',
+          'zoom:${d.points.length - 1}'),
     if (g.duplicates.isNotEmpty)
-      CopilotAlert('Duplicate points ${g.duplicates.first}', 'zoom:${at(g.duplicates.first.split('/').first)}'),
-    if (d.rover && d.fixQuality != 4) CopilotAlert('RTK not Fixed (${d.status})', d.ntrip ? null : 'ntrip', true),
-    if (d.rover && d.pdop > 3 && d.pdop < 99) CopilotAlert('High PDOP ${d.pdop.toStringAsFixed(1)} - move to open sky', null, true),
+      CopilotAlert('Duplicate points ${g.duplicates.first}',
+          'zoom:${at(g.duplicates.first.split('/').first)}'),
+    if (d.rover && d.fixQuality != 4)
+      CopilotAlert(
+          'RTK not Fixed (${d.status})', d.ntrip ? null : 'ntrip', true),
+    if (d.rover && d.pdop > 3 && d.pdop < 99)
+      CopilotAlert('High PDOP ${d.pdop.toStringAsFixed(1)} - move to open sky',
+          null, true),
   ];
 }
 
-List<String> warnings(CopilotData d, Geometry g) => [for (final a in alerts(d, g)) a.text];
+List<String> warnings(CopilotData d, Geometry g) =>
+    [for (final a in alerts(d, g)) a.text];
 
 /// Distances along side 1-2 (from point 1) of cut lines that are square to
 /// that side and give [shares] equal areas.
 List<double> equalCuts(CopilotData d, int shares) {
   final pts = d.activeBoundaryPoints;
-  final p = [for (final x in pts) SurveyUnits.latLonToUtm(x.latitude, x.longitude)];
+  final p = [
+    for (final x in pts) SurveyUnits.latLonToUtm(x.latitude, x.longitude)
+  ];
   if (p.length < 3 || shares < 2) return const [];
   final dn = p[1][0] - p[0][0], de = p[1][1] - p[0][1];
   final len = math.sqrt(dn * dn + de * de);
@@ -304,7 +323,8 @@ List<double> equalCuts(CopilotData d, int shares) {
   }
 
   final total = area(q);
-  final lo0 = q.map((x) => x[0]).reduce(math.min), hi0 = q.map((x) => x[0]).reduce(math.max);
+  final lo0 = q.map((x) => x[0]).reduce(math.min),
+      hi0 = q.map((x) => x[0]).reduce(math.max);
   return [
     for (var k = 1; k < shares; k++)
       () {
@@ -373,7 +393,8 @@ String _normalizeHindiNumbers(String input) {
     'paanch': '5',
   };
   wordNums.forEach((w, d) {
-    out = out.replaceAll(RegExp('(^|\\s)$w(\\s|\$)', caseSensitive: false), ' $d ');
+    out = out.replaceAll(
+        RegExp('(^|\\s)$w(\\s|\$)', caseSensitive: false), ' $d ');
   });
   return out;
 }
@@ -383,7 +404,8 @@ int? _parsePartitionShares(String normalizedLower) {
     RegExp(
       r'(\d+)\s*(?:equal|share|shares|part|parts|brother|brothers|bhai|bhaiya|plot|plots|भाई|भाइयों|हिस्सा|हिस्से|हिस्सों|भाग|भागों|टुकड़े|टुकड़ों|बराबर)',
     ),
-    RegExp(r'(?:into|in|by|में|बंटवारा|बटवारा|बांटो|बाँटो|split|divide)\s*(\d+)'),
+    RegExp(
+        r'(?:into|in|by|में|बंटवारा|बटवारा|बांटो|बाँटो|split|divide)\s*(\d+)'),
     RegExp(r'(\d+)\s*(?:में|मे)\s*(?:बांट|बाँट|divide|split)'),
   ];
   for (final re in patterns) {
@@ -433,7 +455,8 @@ Reply offlineAnswer(String q, CopilotData rawData) {
               'PDOP ${d.pdop.toStringAsFixed(1)}, HRMS ${d.hrms == null ? 'N/A (no \$GPGST)' : '${d.hrms!.toStringAsFixed(3)} m'}, '
               'correction age ${d.diffAge?.toStringAsFixed(1) ?? '-'} s, NTRIP ${d.ntrip ? 'connected' : 'disconnected'}.';
 
-  if (has(r'divid|division|batwara|split|partition|share|brother|bhai|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|टुकड़')) {
+  if (has(
+      r'divid|division|batwara|split|partition|share|brother|bhai|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|टुकड़')) {
     if (g.areaM2 == 0) {
       return Reply(hi
           ? '$groupTag में कम से कम 3 बॉर्डर पॉइंट रिकॉर्ड करें।'
@@ -446,7 +469,8 @@ Reply offlineAnswer(String q, CopilotData rawData) {
           : 'Specify the number of shares (e.g., "3 shares" or "3 भाई").');
     }
     if (n < 2 || n > 20) {
-      return Reply(hi ? '2 से 20 हिस्सों के बीच पूछें।' : 'Ask for 2 to 20 shares.');
+      return Reply(
+          hi ? '2 से 20 हिस्सों के बीच पूछें।' : 'Ask for 2 to 20 shares.');
     }
     if (g.crosses) {
       return Reply(hi
@@ -483,7 +507,9 @@ Reply offlineAnswer(String q, CopilotData rawData) {
   }
   if (has(r'dxf|export|autocad|डीएक्सएफ|एक्सपोर्ट')) {
     return Reply(
-      hi ? 'AutoCAD के लिए प्रोजेक्ट को DXF में एक्सपोर्ट करें।' : 'Export the project as DXF for AutoCAD.',
+      hi
+          ? 'AutoCAD के लिए प्रोजेक्ट को DXF में एक्सपोर्ट करें।'
+          : 'Export the project as DXF for AutoCAD.',
       'dxf',
     );
   }
@@ -499,7 +525,8 @@ Reply offlineAnswer(String q, CopilotData rawData) {
               '${w.isEmpty ? 'No problems detected.' : w.join('\n')}',
     );
   }
-  if (has(r'area|kattha|katha|dismil|bigha|dhur|side|rakba|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा')) {
+  if (has(
+      r'area|kattha|katha|dismil|bigha|dhur|side|rakba|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा')) {
     if (g.areaM2 == 0) {
       return Reply(hi
           ? '$groupTag में कम से कम 3 बॉर्डर पॉइंट रिकॉर्ड करें।'
@@ -519,7 +546,8 @@ Reply offlineAnswer(String q, CopilotData rawData) {
               'Sides: $sidesTxt',
     );
   }
-  if (has(r'rtk|fix|signal|gnss|satell|health|ntrip|cors|सिग्नल|सैटेलाइट|फिक्स|नेटवर्क|बेस')) {
+  if (has(
+      r'rtk|fix|signal|gnss|satell|health|ntrip|cors|सिग्नल|सैटेलाइट|फिक्स|नेटवर्क|बेस')) {
     final why = d.fixQuality == 4
         ? ''
         : (hi
@@ -562,17 +590,24 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
   final model = claude ? 'claude-sonnet-5-6' : 'gemini-3.5-flash-lite';
   final g = Geometry(d);
   final langRule = hi ? 'simple Hindi (Devanagari)' : 'clear English';
-  final system = 'You are a senior land surveyor and GNSS engineer working in Bihar. '
+  final system =
+      'You are a senior land surveyor and GNSS engineer working in Bihar. '
       'Reason carefully, then give only the conclusion and clear steps in $langRule. '
       'Use the given data and LOCAL RESULT numbers; do not recalculate them differently. '
       '1 Kattha = 4.366 Dismil = 1901.83 sq.ft. Never invent measurements. '
       'For boundary disputes, say that an official amin measurement and records decide.';
-  final p = [for (final x in pts) SurveyUnits.latLonToUtm(x.latitude, x.longitude)];
+  final p = [
+    for (final x in pts) SurveyUnits.latLonToUtm(x.latitude, x.longitude)
+  ];
   final user = '${jsonEncode({
         'boundary_group': d.boundaryGroupName,
         'points_east_north_m': [
           for (var i = 0; i < p.length; i++)
-            [nms[i], (p[i][1] - p[0][1]).toStringAsFixed(3), (p[i][0] - p[0][0]).toStringAsFixed(3)]
+            [
+              nms[i],
+              (p[i][1] - p[0][1]).toStringAsFixed(3),
+              (p[i][0] - p[0][0]).toStringAsFixed(3)
+            ]
         ],
         'total_boundary_points': pts.length,
         'area': g.areaM2 == 0 ? null : g.areaText,
@@ -594,20 +629,37 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         ? 'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent'
         : '$base/chat/completions'));
     req.headers.contentType = ContentType.json;
-    req.headers.set(gemini ? 'x-goog-api-key' : 'authorization', gemini ? key : 'Bearer $key');
+    req.headers.set(gemini ? 'x-goog-api-key' : 'authorization',
+        gemini ? key : 'Bearer $key');
     req.add(utf8.encode(jsonEncode(gemini
         ? {
-            'system_instruction': {'parts': [{'text': system}]},
-            'contents': [{'role': 'user', 'parts': [{'text': user}]}],
+            'system_instruction': {
+              'parts': [
+                {'text': system}
+              ]
+            },
+            'contents': [
+              {
+                'role': 'user',
+                'parts': [
+                  {'text': user}
+                ]
+              }
+            ],
           }
         : {
             'model': model,
-            'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
+            'messages': [
+              {'role': 'system', 'content': system},
+              {'role': 'user', 'content': user}
+            ],
           })));
     final res = await req.close().timeout(const Duration(seconds: 25));
     final bodyBytes = await res.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
-      if (b.length + chunk.length > 1024 * 1024) throw const FormatException('Cloud AI response exceeds 1 MiB');
-      b.add(chunk); return b;
+      if (b.length + chunk.length > 1024 * 1024)
+        throw const FormatException('Cloud AI response exceeds 1 MiB');
+      b.add(chunk);
+      return b;
     }).timeout(const Duration(seconds: 25));
     final body = utf8.decode(bodyBytes.takeBytes());
     if (res.statusCode != 200) {
@@ -659,7 +711,11 @@ Future<String?> cloudAnswer(String q, CopilotData d, String history) async =>
     (await cloudAnswerDetailed(q, d, history)).text;
 
 class CopilotSheet extends StatefulWidget {
-  const CopilotSheet({super.key, required this.read, required this.speak, required this.onAction});
+  const CopilotSheet(
+      {super.key,
+      required this.read,
+      required this.speak,
+      required this.onAction});
   final CopilotData Function() read;
   final void Function(String) speak;
   final void Function(String) onAction;
@@ -688,7 +744,8 @@ class _CopilotSheetState extends State<CopilotSheet> {
             final match = groups.where((g) => g.name == _selectedGroupName);
             if (match.isEmpty) return scopeToSelectedBoundary(raw);
             final g = match.first;
-            return raw.withBoundary(pts: g.points, nms: g.names, groupName: g.name);
+            return raw.withBoundary(
+                pts: g.points, nms: g.names, groupName: g.name);
           }();
     return chosen;
   }
@@ -702,10 +759,19 @@ class _CopilotSheetState extends State<CopilotSheet> {
     });
     final data = _scopedData(widget.read());
     final local = offlineAnswer(q, data);
-    final history = _chat.reversed.skip(1).take(4).toList().reversed.map((m) => '${m.badge}: ${m.text}').join('\n');
-    setState(() => _chat.add((text: local.text, badge: 'OFFLINE AI', action: local.action)));
+    final history = _chat.reversed
+        .skip(1)
+        .take(4)
+        .toList()
+        .reversed
+        .map((m) => '${m.badge}: ${m.text}')
+        .join('\n');
+    setState(() => _chat
+        .add((text: local.text, badge: 'OFFLINE AI', action: local.action)));
     CloudAnswerResult? cloud;
-    if (needsCloud(q) && SurveySettings.aiCloudEnabled && SurveySettings.aiApiKey.trim().isNotEmpty) {
+    if (needsCloud(q) &&
+        SurveySettings.aiCloudEnabled &&
+        SurveySettings.aiApiKey.trim().isNotEmpty) {
       final prefs = await SharedPreferences.getInstance();
       var consent = prefs.getBool('ai_cloud_privacy_consent_v1') ?? false;
       if (!consent && mounted) {
@@ -714,14 +780,20 @@ class _CopilotSheetState extends State<CopilotSheet> {
               builder: (ctx) => AlertDialog(
                 title: const Text('Cloud AI Privacy Notice'),
                 content: const SingleChildScrollView(
-                  child: Text('If you continue, selected survey information may be sent to the configured cloud AI provider, including point names, relative coordinates, survey measurements, GNSS/RTK status and recent chat context. Do not continue if this data must remain on this device.'),
+                  child: Text(
+                      'If you continue, selected survey information may be sent to the configured cloud AI provider, including point names, relative coordinates, survey measurements, GNSS/RTK status and recent chat context. Do not continue if this data must remain on this device.'),
                 ),
                 actions: [
-                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
-                  FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Allow cloud AI')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Not now')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Allow cloud AI')),
                 ],
               ),
-            ) ?? false;
+            ) ??
+            false;
         if (consent) await prefs.setBool('ai_cloud_privacy_consent_v1', true);
       }
       if (consent) cloud = await cloudAnswerDetailed(q, data, history);
@@ -730,9 +802,14 @@ class _CopilotSheetState extends State<CopilotSheet> {
     setState(() {
       _busy = false;
       if (cloud?.text != null) {
-        _chat.add((text: cloud!.text!, badge: 'CLOUD + LOCAL HYBRID AI', action: null));
+        _chat.add((
+          text: cloud!.text!,
+          badge: 'CLOUD + LOCAL HYBRID AI',
+          action: null
+        ));
       } else if (cloud?.errorReason != null) {
-        _chat.add((text: cloud!.errorReason!, badge: 'OFFLINE STATUS', action: null));
+        _chat.add(
+            (text: cloud!.errorReason!, badge: 'OFFLINE STATUS', action: null));
       }
     });
     if (_tts) widget.speak(cloud?.text ?? local.text);
@@ -747,20 +824,30 @@ class _CopilotSheetState extends State<CopilotSheet> {
     final found = alerts(d, g);
     final chips = [
       if (d.rover && d.fixQuality != 4) 'Why is RTK not Fixed?',
-      if (g.areaM2 > 0) ...['Plot Area & Sides', 'Divide into 3 equal shares', 'Full survey summary'],
+      if (g.areaM2 > 0) ...[
+        'Plot Area & Sides',
+        'Divide into 3 equal shares',
+        'Full survey summary'
+      ],
       'Survey Quality Check',
       'RTK Signal Diagnosis',
     ];
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
         height: MediaQuery.of(context).size.height * 0.7,
         child: Column(children: [
           ListTile(
             title: const Text('AI Copilot'),
-            subtitle: g.areaM2 == 0 ? null : Text('Ready to divide ${g.kattha.toStringAsFixed(2)} Kattha'),
+            subtitle: g.areaM2 == 0
+                ? null
+                : Text('Ready to divide ${g.kattha.toStringAsFixed(2)} Kattha'),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(tooltip: 'Read aloud', icon: Icon(_tts ? Icons.volume_up : Icons.volume_off), onPressed: () => setState(() => _tts = !_tts)),
+              IconButton(
+                  tooltip: 'Read aloud',
+                  icon: Icon(_tts ? Icons.volume_up : Icons.volume_off),
+                  onPressed: () => setState(() => _tts = !_tts)),
             ]),
           ),
           if (groups.length > 1)
@@ -769,14 +856,18 @@ class _CopilotSheetState extends State<CopilotSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  const Text('Boundary: ', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                  const Text('Boundary: ',
+                      style: TextStyle(fontSize: 12, color: Colors.white70)),
                   for (final grp in groups)
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
-                        label: Text(grp.name, style: const TextStyle(fontSize: 11)),
-                        selected: (d.boundaryGroupName ?? groups.first.name) == grp.name,
-                        onSelected: (_) => setState(() => _selectedGroupName = grp.name),
+                        label: Text(grp.name,
+                            style: const TextStyle(fontSize: 11)),
+                        selected: (d.boundaryGroupName ?? groups.first.name) ==
+                            grp.name,
+                        onSelected: (_) =>
+                            setState(() => _selectedGroupName = grp.name),
                       ),
                     ),
                 ],
@@ -791,21 +882,32 @@ class _CopilotSheetState extends State<CopilotSheet> {
               dense: true,
               leading: const Icon(Icons.warning_amber),
               title: Text(a.text),
-              trailing: a.action == null ? null : TextButton(onPressed: () => widget.onAction(a.action!), child: const Text('Fix')),
+              trailing: a.action == null
+                  ? null
+                  : TextButton(
+                      onPressed: () => widget.onAction(a.action!),
+                      child: const Text('Fix')),
             ),
           Expanded(
-            child: ListView(padding: const EdgeInsets.all(12), reverse: true, children: [
-              for (final m in _chat.reversed)
-                Card(
-                  child: ListTile(
-                    title: Text(m.badge, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                    subtitle: SelectableText(m.text),
-                    trailing: m.action == null
-                        ? null
-                        : TextButton(onPressed: () => widget.onAction(m.action!), child: const Text('Open')),
-                  ),
-                ),
-            ]),
+            child: ListView(
+                padding: const EdgeInsets.all(12),
+                reverse: true,
+                children: [
+                  for (final m in _chat.reversed)
+                    Card(
+                      child: ListTile(
+                        title: Text(m.badge,
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.bold)),
+                        subtitle: SelectableText(m.text),
+                        trailing: m.action == null
+                            ? null
+                            : TextButton(
+                                onPressed: () => widget.onAction(m.action!),
+                                child: const Text('Open')),
+                      ),
+                    ),
+                ]),
           ),
           if (_busy) const LinearProgressIndicator(),
           Padding(
@@ -815,7 +917,9 @@ class _CopilotSheetState extends State<CopilotSheet> {
               onSubmitted: _ask,
               decoration: InputDecoration(
                 hintText: 'Ask about this survey',
-                suffixIcon: IconButton(icon: const Icon(Icons.send), onPressed: () => _ask(_input.text)),
+                suffixIcon: IconButton(
+                    icon: const Icon(Icons.send),
+                    onPressed: () => _ask(_input.text)),
               ),
             ),
           ),

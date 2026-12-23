@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart' hide Path;
@@ -20,24 +19,40 @@ String buildDxf({
   required List<LatLng> track,
 }) {
   final sb = StringBuffer();
-  final all = <LatLng>[...points, ...track, for (final b in boundaries) ...b.pts];
+  final all = <LatLng>[
+    ...points,
+    ...track,
+    for (final b in boundaries) ...b.pts
+  ];
   var extent = 100.0;
   if (all.isNotEmpty) {
     final east = all.map((v) => En.of(v).e);
     final norths = all.map((v) => En.of(v).n);
-    extent = math.max(1.0, math.max(east.reduce((a, b) => math.max(a, b).toDouble()) - east.reduce((a, b) => math.min(a, b).toDouble()), norths.reduce((a, b) => math.max(a, b).toDouble()) - norths.reduce((a, b) => math.min(a, b).toDouble()))).toDouble();
+    extent = math
+        .max(
+            1.0,
+            math.max(
+                east.reduce((a, b) => math.max(a, b).toDouble()) -
+                    east.reduce((a, b) => math.min(a, b).toDouble()),
+                norths.reduce((a, b) => math.max(a, b).toDouble()) -
+                    norths.reduce((a, b) => math.min(a, b).toDouble())))
+        .toDouble();
   }
   final textHeight = (extent * 0.004).clamp(0.8, 8.0).toDouble();
   void g(int code, Object v) => sb.write('$code\r\n$v\r\n');
   String f(double v) => v.toStringAsFixed(4);
   String dxfText(String value) => value.runes.map((r) {
-    if (r >= 0x20 && r <= 0x7E) return String.fromCharCode(r);
-    if (r <= 0xFFFF) return r'\U+' + r.toRadixString(16).toUpperCase().padLeft(4, '0');
-    final v = r - 0x10000;
-    final hi = 0xD800 + (v >> 10);
-    final lo = 0xDC00 + (v & 0x3FF);
-    return r'\U+' + hi.toRadixString(16).toUpperCase() + r'\U+' + lo.toRadixString(16).toUpperCase();
-  }).join();
+        if (r >= 0x20 && r <= 0x7E) return String.fromCharCode(r);
+        if (r <= 0xFFFF)
+          return r'\U+' + r.toRadixString(16).toUpperCase().padLeft(4, '0');
+        final v = r - 0x10000;
+        final hi = 0xD800 + (v >> 10);
+        final lo = 0xDC00 + (v & 0x3FF);
+        return r'\U+' +
+            hi.toRadixString(16).toUpperCase() +
+            r'\U+' +
+            lo.toRadixString(16).toUpperCase();
+      }).join();
   void xyz(double e, double n, double z) {
     g(10, f(e));
     g(20, f(n));
@@ -127,6 +142,7 @@ Future<({String shown, String share})> saveDxf(String name, String text) async {
     'mime': 'application/octet-stream',
     'folder': 'M.F_PLUS',
   });
-  if (path == null || path.isEmpty) throw const FileSystemException('Save failed');
+  if (path == null || path.isEmpty)
+    throw const FileSystemException('Save failed');
   return (shown: path, share: tmp.path);
 }

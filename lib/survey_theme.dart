@@ -95,7 +95,6 @@ class SurveyTheme {
         ),
       ),
       dialogTheme: DialogTheme(
-        constraints: const BoxConstraints(maxWidth: 560),
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(

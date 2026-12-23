@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'survey_settings.dart';
@@ -26,6 +25,7 @@ import 'package:usb_serial/usb_serial.dart';
 import 'map_page.dart';
 import 'nmea.dart';
 import 'rtk_core.dart';
+import 'secret_prefs.dart';
 import 'rover_layer.dart';
 import 'ntrip.dart';
 import 'survey_ai.dart';
@@ -323,9 +323,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _gridLayout = true;
   bool _ttsReady = false;
   int _ttsInitGeneration = 0;
-  bool _ttsEngineSet = false;
   String _voiceGender = 'female';
-  String _activeVoiceName = 'Auto English (en-IN / en-US)';
   String _lastSpokenText = '';
   DateTime _lastSpokenAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -396,8 +394,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   // Scaffold / IndexedStack / FlutterMap never rebuild on GPS ticks.
   final ValueNotifier<GnssFix> _fixNotifier = ValueNotifier<GnssFix>(GnssFix());
   // PATCH_A: only external receiver epochs go into these.
-  final ValueNotifier<GnssFix> _roverNotifier = ValueNotifier<GnssFix>(GnssFix());
-  final ValueNotifier<GnssFix> _rawRoverNotifier = ValueNotifier<GnssFix>(GnssFix());
+  final ValueNotifier<GnssFix> _roverNotifier =
+      ValueNotifier<GnssFix>(GnssFix());
+  final ValueNotifier<GnssFix> _rawRoverNotifier =
+      ValueNotifier<GnssFix>(GnssFix());
   final Set<String> _corruptProjects = <String>{};
   // PATCH_B
   Timer? _uiTimer;
@@ -477,9 +477,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           key.startsWith('project_${project}_') ||
           key.startsWith('calibration_${project}_') ||
           key.startsWith('sv_') ||
-          key == 'units_distance' || key == 'units_area') {
+          key == 'units_distance' ||
+          key == 'units_area') {
         final value = prefs.get(key);
-        if (value is String || value is num || value is bool ||
+        if (value is String ||
+            value is num ||
+            value is bool ||
             value is List<String>) {
           projectPrefs[key] = value;
         }
@@ -513,7 +516,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         for (var i = 0; i < photoRows.length; i++) {
           final row = photoRows[i];
           if (row is! Map) continue;
-          final path = (row['path'] ?? row['file'] ?? row['imagePath'])?.toString() ?? '';
+          final path =
+              (row['path'] ?? row['file'] ?? row['imagePath'])?.toString() ??
+                  '';
           if (path.isEmpty) continue;
           final file = File(path);
           if (!await file.exists()) {
@@ -538,7 +543,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       'company': _companyName,
       'coordinateSystem': 'WGS84 / UTM Zone ${SurveySettings.zoneLabel}',
       'points': points,
-      'track': [for (final t in _track) [t.latitude, t.longitude]],
+      'track': [
+        for (final t in _track) [t.latitude, t.longitude]
+      ],
       'attributes': List<String>.from(_projectAttributeNames),
       'markerStyles': {
         'colors': List<int>.from(_savedMarkerColors),
@@ -548,7 +555,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       'recordedFeatures': prefs.getString('recorded_features_$project') ?? '[]',
       'photos': prefs.getString('photo_records_$project') ?? '[]',
       'calibration': {
-        for (final key in ['cal_de_$project', 'cal_dn_$project', 'cal_on_$project'])
+        for (final key in [
+          'cal_de_$project',
+          'cal_dn_$project',
+          'cal_on_$project'
+        ])
           if (prefs.containsKey(key)) key: prefs.get(key),
       },
       'settings': projectPrefs,
@@ -669,9 +680,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   GnssFix? get _liveRover {
     final f = _roverNotifier.value;
     final t = _lastGgaPacketTime;
-    if (!_roverConnected || _usingInternalGps || t == null ||
+    if (!_roverConnected ||
+        _usingInternalGps ||
+        t == null ||
         DateTime.now().difference(t).inSeconds >= 3 ||
-        f.fixQuality == 0 || f.lat == null || f.lon == null) {
+        f.fixQuality == 0 ||
+        f.lat == null ||
+        f.lon == null) {
       return null;
     }
     return f;
@@ -705,159 +720,160 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   final List<String> _savedQualities = [];
   final List<String> _savedRemarks = [];
   final List<Map<String, String>> _savedAttributes = [];
-final List<int> _savedMarkerColors = [];
-final List<String> _savedMarkerIcons = [];
+  final List<int> _savedMarkerColors = [];
+  final List<String> _savedMarkerIcons = [];
 
-static const List<Color> _kMarkerPalette = [
-  Colors.orange,
-  Colors.redAccent,
-  Color(0xFF00E676),
-  Colors.cyanAccent,
-  Colors.pinkAccent,
-  Colors.white,
-];
+  static const List<Color> _kMarkerPalette = [
+    Colors.orange,
+    Colors.redAccent,
+    Color(0xFF00E676),
+    Colors.cyanAccent,
+    Colors.pinkAccent,
+    Colors.white,
+  ];
 
-static const Map<String, IconData> _kMarkerIconMap = {
-  'flag': Icons.flag,
-  'pin': Icons.location_on,
-  'target': Icons.my_location,
-  'pillar': Icons.account_balance,
-  'tree': Icons.park,
-  'well': Icons.water_drop,
-};
+  static const Map<String, IconData> _kMarkerIconMap = {
+    'flag': Icons.flag,
+    'pin': Icons.location_on,
+    'target': Icons.my_location,
+    'pillar': Icons.account_balance,
+    'tree': Icons.park,
+    'well': Icons.water_drop,
+  };
 
-IconData _markerIconFor(int idx) {
-  final key = idx < _savedMarkerIcons.length ? _savedMarkerIcons[idx] : 'flag';
-  return _kMarkerIconMap[key] ?? Icons.flag;
-}
+  IconData _markerIconFor(int idx) {
+    final key =
+        idx < _savedMarkerIcons.length ? _savedMarkerIcons[idx] : 'flag';
+    return _kMarkerIconMap[key] ?? Icons.flag;
+  }
 
-Color _markerColorFor(int idx) {
-  final cIdx = idx < _savedMarkerColors.length ? _savedMarkerColors[idx] : 0;
-  return _kMarkerPalette[cIdx.clamp(0, _kMarkerPalette.length - 1)];
-}
+  Color _markerColorFor(int idx) {
+    final cIdx = idx < _savedMarkerColors.length ? _savedMarkerColors[idx] : 0;
+    return _kMarkerPalette[cIdx.clamp(0, _kMarkerPalette.length - 1)];
+  }
 
-void _loadMarkerStylesFromPrefs(SharedPreferences prefs) {
-  _savedMarkerColors.clear();
-  _savedMarkerIcons.clear();
-  final cRaw = prefs.getString('mcolors_$_projectName');
-  final iRaw = prefs.getString('micons_$_projectName');
-  if (cRaw != null && cRaw.isNotEmpty) {
-    for (final s in cRaw.split(',')) {
-      _savedMarkerColors.add(int.tryParse(s) ?? 0);
+  void _loadMarkerStylesFromPrefs(SharedPreferences prefs) {
+    _savedMarkerColors.clear();
+    _savedMarkerIcons.clear();
+    final cRaw = prefs.getString('mcolors_$_projectName');
+    final iRaw = prefs.getString('micons_$_projectName');
+    if (cRaw != null && cRaw.isNotEmpty) {
+      for (final s in cRaw.split(',')) {
+        _savedMarkerColors.add(int.tryParse(s) ?? 0);
+      }
+    }
+    if (iRaw != null && iRaw.isNotEmpty) {
+      _savedMarkerIcons.addAll(iRaw.split(','));
     }
   }
-  if (iRaw != null && iRaw.isNotEmpty) {
-    _savedMarkerIcons.addAll(iRaw.split(','));
-  }
-}
 
-Future<void> _saveMarkerStylesToPrefs(SharedPreferences prefs) async {
-  await prefs.setString('mcolors_$_projectName', _savedMarkerColors.join(','));
-  await prefs.setString('micons_$_projectName', _savedMarkerIcons.join(','));
-}
-
-Future<void> _pickMarkerStyle(BuildContext context, int index) async {
-  while (_savedMarkerColors.length <= index) {
-    _savedMarkerColors.add(0);
+  Future<void> _saveMarkerStylesToPrefs(SharedPreferences prefs) async {
+    await prefs.setString(
+        'mcolors_$_projectName', _savedMarkerColors.join(','));
+    await prefs.setString('micons_$_projectName', _savedMarkerIcons.join(','));
   }
-  while (_savedMarkerIcons.length <= index) {
-    _savedMarkerIcons.add('flag');
-  }
-  int selColor = _savedMarkerColors[index];
-  String selIcon = _savedMarkerIcons[index];
 
-  await showDialog<void>(
-    context: context,
-    builder: (dCtx) => StatefulBuilder(
-      builder: (dCtx, setDState) => AlertDialog(
-        backgroundColor: const Color(0xFF121826),
-        title: const Text('Marker Color & Icon',
-            style: TextStyle(color: Colors.white, fontSize: 16)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Select Color',
-                style: TextStyle(color: Colors.white70, fontSize: 12)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 10,
-              children: List.generate(_kMarkerPalette.length, (ci) {
-                final c = _kMarkerPalette[ci];
-                final active = selColor == ci;
-                return GestureDetector(
-                  onTap: () => setDState(() => selColor = ci),
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: c,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: active ? Colors.cyanAccent : Colors.white24,
-                        width: active ? 3 : 1,
+  Future<void> _pickMarkerStyle(BuildContext context, int index) async {
+    while (_savedMarkerColors.length <= index) {
+      _savedMarkerColors.add(0);
+    }
+    while (_savedMarkerIcons.length <= index) {
+      _savedMarkerIcons.add('flag');
+    }
+    int selColor = _savedMarkerColors[index];
+    String selIcon = _savedMarkerIcons[index];
+
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDState) => AlertDialog(
+          backgroundColor: const Color(0xFF121826),
+          title: const Text('Marker Color & Icon',
+              style: TextStyle(color: Colors.white, fontSize: 16)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Select Color',
+                  style: TextStyle(color: Colors.white70, fontSize: 12)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                children: List.generate(_kMarkerPalette.length, (ci) {
+                  final c = _kMarkerPalette[ci];
+                  final active = selColor == ci;
+                  return GestureDetector(
+                    onTap: () => setDState(() => selColor = ci),
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: active ? Colors.cyanAccent : Colors.white24,
+                          width: active ? 3 : 1,
+                        ),
                       ),
                     ),
-                  ),
-                );
-              }),
+                  );
+                }),
+              ),
+              const SizedBox(height: 16),
+              const Text('Select Icon',
+                  style: TextStyle(color: Colors.white70, fontSize: 12)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: _kMarkerIconMap.entries.map((e) {
+                  final active = selIcon == e.key;
+                  return GestureDetector(
+                    onTap: () => setDState(() => selIcon = e.key),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? Colors.cyanAccent.withOpacity(0.18)
+                            : Colors.white10,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: active ? Colors.cyanAccent : Colors.white24,
+                        ),
+                      ),
+                      child: Icon(
+                        e.value,
+                        color: _kMarkerPalette[selColor],
+                        size: 24,
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 16),
-            const Text('Select Icon',
-                style: TextStyle(color: Colors.white70, fontSize: 12)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: _kMarkerIconMap.entries.map((e) {
-                final active = selIcon == e.key;
-                return GestureDetector(
-                  onTap: () => setDState(() => selIcon = e.key),
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? Colors.cyanAccent.withOpacity(0.18)
-                          : Colors.white10,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: active ? Colors.cyanAccent : Colors.white24,
-                      ),
-                    ),
-                    child: Icon(
-                      e.value,
-                      color: _kMarkerPalette[selColor],
-                      size: 24,
-                    ),
-                  ),
-                );
-              }).toList(),
+            ElevatedButton(
+              onPressed: () {
+                _savedMarkerColors[index] = selColor;
+                _savedMarkerIcons[index] = selIcon;
+                SharedPreferences.getInstance().then(_saveMarkerStylesToPrefs);
+                setState(() {});
+                Navigator.pop(dCtx);
+              },
+              child: const Text('Apply'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dCtx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              _savedMarkerColors[index] = selColor;
-              _savedMarkerIcons[index] = selIcon;
-              SharedPreferences.getInstance().then(_saveMarkerStylesToPrefs);
-              setState(() {});
-              Navigator.pop(dCtx);
-            },
-            child: const Text('Apply'),
-          ),
-        ],
       ),
-    ),
-  );
-}
+    );
+  }
 
   final List<String> _projectAttributeNames = [];
-  bool _drawingMode = false;
   final Map<String, String> _displaySettings = {
     'distance': 'Meter',
     'area': 'Katha / Decimal',
@@ -890,11 +906,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   bool _usbDisconnected = false;
   int _batteryLevel = 100;
   DateTime _lastBatteryRead = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime _lastSupervisorSetState = DateTime.fromMillisecondsSinceEpoch(0);
   bool _lowPowerMode = false;
   String _supervisorUsbMessage = '';
-  final RtcmBaseStationParser _rtcmBaseStationParser =
-      RtcmBaseStationParser();
+  final RtcmBaseStationParser _rtcmBaseStationParser = RtcmBaseStationParser();
   ({double latitude, double longitude})? _corsBasePosition;
 
   // Background service (Foreground Service + WakeLock, native Kotlin)
@@ -902,16 +916,12 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     'mfplus/background_service',
   );
   static const MethodChannel _cameraChannel = MethodChannel('mfplus/camera');
-  static const EventChannel _compassChannel = EventChannel('mfplus/compass');
   static const EventChannel _gnssStatusChannel = EventChannel(
     'mfplus/gnss_status',
   );
   static const EventChannel _usbDeviceChannel = EventChannel(
     'mfplus/usb_device',
   );
-  late final Stream<double> _compassStream = _compassChannel
-      .receiveBroadcastStream()
-      .map((value) => (value as num).toDouble());
   bool _bgServiceOn = false;
   bool _bgSyncing = false;
   bool _bgSyncAgain = false;
@@ -937,7 +947,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     unawaited(_initTts());
     unawaited(_askBatteryExemptionOnce());
     _startInternalGpsFallback();
-    _lifecycle = AppLifecycleListener(onPause: _flushPoints, onDetach: _flushPoints);
+    _lifecycle =
+        AppLifecycleListener(onPause: _flushPoints, onDetach: _flushPoints);
     AutoTopo.state.addListener(_onAutoTopoState);
     _startUsbDeviceHeartbeat();
     _startWatchdog();
@@ -1063,23 +1074,25 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       if (vg == 'female') return true;
       if (vg == 'male') return false;
       return name.contains('female') ||
-          
           name.contains('-enc-') ||
-          
           name.contains('-sfg-') ||
-          
-          
           name.contains('veena') ||
           name.contains('lekha') ||
           name.contains('samantha') ||
           name.contains('karen');
     }
+
     bool isNet(Map<String, String> v) {
       final n = (v['name'] ?? '').toLowerCase();
-      return n.contains('network') || n.contains('neural') || n.contains('wavenet');
+      return n.contains('network') ||
+          n.contains('neural') ||
+          n.contains('wavenet');
     }
-    bool hasLocale(Map<String, String> v, String prefix) =>
-        (v['locale'] ?? '').toLowerCase().replaceAll('_', '-').startsWith(prefix);
+
+    bool hasLocale(Map<String, String> v, String prefix) => (v['locale'] ?? '')
+        .toLowerCase()
+        .replaceAll('_', '-')
+        .startsWith(prefix);
 
     for (final locale in ['en-in', 'en-us', 'en']) {
       final netFemale = voices
@@ -1094,22 +1107,25 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         ..sort((a, b) => (int.tryParse(b['quality'] ?? '') ?? 0)
             .compareTo(int.tryParse(a['quality'] ?? '') ?? 0));
       if (anyFemale.isNotEmpty) {
-      anyFemale.sort((a, b) {
-        int score(Map<String, String> v) {
-          final n = (v['name'] ?? '').toLowerCase();
-          final l = (v['locale'] ?? '').toLowerCase();
-          final q = (v['quality'] ?? '').toLowerCase();
-          int sc = 0;
-          if (l.startsWith('en-in')) sc += 50;
-          else if (l.startsWith('en-gb') || l.startsWith('en-us')) sc += 25;
-          if (n.contains('network') || q.contains('high')) sc += 40;
-          if (n.contains('ene') || n.contains('end') || n.contains('ahp')) sc += 20;
-          return sc;
-        }
-        return score(b).compareTo(score(a));
-      });
-      return anyFemale.first;
-    }
+        anyFemale.sort((a, b) {
+          int score(Map<String, String> v) {
+            final n = (v['name'] ?? '').toLowerCase();
+            final l = (v['locale'] ?? '').toLowerCase();
+            final q = (v['quality'] ?? '').toLowerCase();
+            int sc = 0;
+            if (l.startsWith('en-in'))
+              sc += 50;
+            else if (l.startsWith('en-gb') || l.startsWith('en-us')) sc += 25;
+            if (n.contains('network') || q.contains('high')) sc += 40;
+            if (n.contains('ene') || n.contains('end') || n.contains('ahp'))
+              sc += 20;
+            return sc;
+          }
+
+          return score(b).compareTo(score(a));
+        });
+        return anyFemale.first;
+      }
     }
     for (final locale in ['en-in', 'en-us', 'en']) {
       for (final voice in voices) {
@@ -1158,17 +1174,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         if (generation != _ttsInitGeneration) return;
         await _tts.setVoice(voiceMap);
         if (generation != _ttsInitGeneration) return;
-        if (mounted) {
-          setState(() => _activeVoiceName = chosen['name']!);
-        }
       } else {
         await _tts.setLanguage('en-IN');
         if (generation != _ttsInitGeneration) return;
-        if (mounted) {
-          setState(
-            () => _activeVoiceName = 'System English voice (gender unavailable)',
-          );
-        }
       }
 
       // Re-apply speech rate & pitch after language/voice selection
@@ -1179,23 +1187,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     } catch (_) {
       if (generation == _ttsInitGeneration) {
         _ttsReady = false;
-        if (mounted) {
-          setState(() => _activeVoiceName = 'TTS voice unavailable');
-        }
       }
     }
-  }
-
-  Future<void> _changeVoiceGender(String gender) async {
-    if (gender != 'female' && gender != 'male') return;
-    setState(() {
-      _voiceGender = gender;
-      _activeVoiceName =
-          'Selecting ${gender == 'female' ? 'Female' : 'Male'} voice...';
-    });
-    await _saveSettings();
-    await _initTts();
-    await _testVoice();
   }
 
   void _speak(String text, {bool force = false}) {
@@ -1203,7 +1196,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     if (clean.isEmpty) return;
 
     final now = DateTime.now();
-    final critical = RegExp(r'lost|disconnect|warning|not fixed', caseSensitive: false).hasMatch(clean);
+    final critical =
+        RegExp(r'lost|disconnect|warning|not fixed', caseSensitive: false)
+            .hasMatch(clean);
     if (!critical && !force && now.isBefore(_criticalUntil)) return;
     if (critical) _criticalUntil = now.add(const Duration(seconds: 4));
     if (!force &&
@@ -1224,29 +1219,19 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       await _tts.stop();
       await _tts.setSpeechRate(0.50);
       await _tts.setPitch(1.02);
-      final spoken = text.replaceAll(RegExp(r'\bCORS\b', caseSensitive: false), 'Base Station').replaceAll('M.F Plus', 'M F Plus');
+      final spoken = text
+          .replaceAll(RegExp(r'\bCORS\b', caseSensitive: false), 'Base Station')
+          .replaceAll('M.F Plus', 'M F Plus');
       await _tts.speak(spoken);
     } catch (_) {}
   }
-
-  Future<void> _testVoice() async {
-    if (!_ttsReady) {
-      await _initTts();
-    }
-    _speak(
-      'M.F Plus R T K survey voice alerts active.',
-      force: true,
-    );
-    _toast('Testing voice: $_activeVoiceName', seconds: 2);
-  }
-
-
 
   double? get _currentDiffAgeSeconds {
     final receiverAge = _fix.diffAgeSeconds;
     final lastGga = _lastGgaPacketTime;
     if (receiverAge == null || lastGga == null) return null;
-    return receiverAge + DateTime.now().difference(lastGga).inMilliseconds / 1000;
+    return receiverAge +
+        DateTime.now().difference(lastGga).inMilliseconds / 1000;
   }
 
   double? get _corsBaseDistanceKm {
@@ -1272,17 +1257,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         1000;
   }
 
-  String get _corsDistanceLabel {
-    final distanceKm = _corsBaseDistanceKm;
-    return distanceKm == null
-        ? 'Base Station'
-        : 'Base Station (${SurveySettings.formatSmartDistance(distanceKm * 1000)})';
-  }
-
   /// One status for the status bar, bulb, capture lock and stakeout.
-  RtkStatus get _rtkStatus => _roverConnected && !_usingInternalGps
-      ? _rtk.status
-      : RtkStatus.none;
+  RtkStatus get _rtkStatus =>
+      _roverConnected && !_usingInternalGps ? _rtk.status : RtkStatus.none;
 
   bool get _isRtkFixed => _rtkStatus == RtkStatus.fixed;
 
@@ -1312,8 +1289,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       ntripConnected: _ntripConnected,
       speedMps: _fix.speedMetersPerSecond ?? 0.0,
       diffAgeSeconds: _currentDiffAgeSeconds,
-      correctionAgeSeconds:
-          corrAt == null ? null : now.difference(corrAt).inMilliseconds / 1000.0,
+      correctionAgeSeconds: corrAt == null
+          ? null
+          : now.difference(corrAt).inMilliseconds / 1000.0,
     ));
   }
 
@@ -1447,8 +1425,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         _savedAttributes.add(
           attributes is Map
               ? attributes.map(
-                  (key, value) =>
-                      MapEntry(key.toString(), value.toString()),
+                  (key, value) => MapEntry(key.toString(), value.toString()),
                 )
               : <String, String>{},
         );
@@ -1469,7 +1446,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         title: const Text('Point data is damaged'),
         content: Text('$name could not be read completely. The original data '
             'was not overwritten and a backup was kept. Do not record in this project.'),
-        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))
+        ],
       ),
     );
   }
@@ -1478,15 +1457,16 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     final prefs = await SharedPreferences.getInstance();
     await SurveySettings.loadSecureSecrets(prefs);
     Journal.dir = (await getApplicationDocumentsDirectory()).path;
+    final ntripPass = await SecretPrefs.read(prefs, 'ntrip_pass');
+    final savedProfiles = await SecretPrefs.read(prefs, 'cors_profiles');
     if (!mounted) return;
     setState(() {
       _companyName = prefs.getString('company_name') ?? 'M.F PLUS';
       _projectName = prefs.getString('project_name') ?? 'Bihar_Survey_Project';
       _projectLocked = prefs.getBool('locked_$_projectName') ?? false;
       _gridLayout = prefs.getBool('grid_layout') ?? true;
-    SurveySettings.loadFrom(prefs);
-    SiteCalibration.loadFrom(
-        prefs, _projectName);
+      SurveySettings.loadFrom(prefs);
+      SiteCalibration.loadFrom(prefs, _projectName);
       _voiceGender = 'female';
       _connMode = prefs.getString('conn_mode') ?? 'USB';
       _baudRate = prefs.getInt('baud_rate') ?? 460800;
@@ -1494,12 +1474,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         prefs.getInt('track_color') ?? Colors.greenAccent.value,
       );
       _layers.trackColor = _trackColor;
-      _trackName =
-          prefs.getString('track_name_$_projectName') ??
+      _trackName = prefs.getString('track_name_$_projectName') ??
           prefs.getString('track_name') ??
           'Track 1';
-      _trackRemarks =
-          prefs.getString('track_remarks_$_projectName') ??
+      _trackRemarks = prefs.getString('track_remarks_$_projectName') ??
           prefs.getString('track_remarks') ??
           '';
       _trackMinDistance = prefs.getDouble('track_min_distance') ?? 1.0;
@@ -1514,8 +1492,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       _portCtrl.text = prefs.getString('ntrip_port') ?? '2101';
       _mountCtrl.text = prefs.getString('ntrip_mount') ?? 'RTCM32_GREC';
       _userCtrl.text = prefs.getString('ntrip_user') ?? '';
-      _passCtrl.text = prefs.getString('ntrip_pass') ?? '';
-      final savedProfiles = prefs.getString('cors_profiles');
+      _passCtrl.text = ntripPass ?? '';
       if (savedProfiles != null) {
         try {
           final decoded = jsonDecode(savedProfiles);
@@ -1524,10 +1501,11 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
               ..clear()
               ..addAll(
                 decoded.whereType<Map>().map(
-                  (entry) => entry.map(
-                    (key, value) => MapEntry(key.toString(), value.toString()),
-                  ),
-                ),
+                      (entry) => entry.map(
+                        (key, value) =>
+                            MapEntry(key.toString(), value.toString()),
+                      ),
+                    ),
               );
           }
         } on FormatException {
@@ -1563,8 +1541,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       _displaySettings['area'] =
           prefs.getString('units_area') ?? 'Katha / Decimal';
 
-      final ptsJson =
-          prefs.getString('pts_$_projectName') ??
+      final ptsJson = prefs.getString('pts_$_projectName') ??
           prefs.getString('saved_points_json');
       _loadPointListIntoState(ptsJson);
       _loadMarkerStylesFromPrefs(prefs);
@@ -1576,7 +1553,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     await _restoreRecordedGeometryLayers(_projectName);
     await _restoreProjectImportedLayers(_projectName); // FIX66
   }
-
 
   Future<void> _saveSettings() async {
     final prefs = await SharedPreferences.getInstance();
@@ -1603,8 +1579,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     await prefs.setString('ntrip_port', _portCtrl.text.trim());
     await prefs.setString('ntrip_mount', _mountCtrl.text.trim());
     await prefs.setString('ntrip_user', _userCtrl.text.trim());
-    await prefs.setString('ntrip_pass', _passCtrl.text.trim());
-    await prefs.setString('cors_profiles', jsonEncode(_corsProfiles));
+    await SecretPrefs.write(prefs, 'ntrip_pass', _passCtrl.text.trim());
+    await SecretPrefs.write(prefs, 'cors_profiles', jsonEncode(_corsProfiles));
     await prefs.setString(
       'units_distance',
       _displaySettings['distance'] ?? 'Meter',
@@ -1691,12 +1667,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       if (!mounted) return;
       final now = DateTime.now();
       if (_roverConnected && _lastRoverPacketTime != null) {
-        final missingFor =
-            now.difference(_lastRoverPacketTime!).inMilliseconds;
+        final missingFor = now.difference(_lastRoverPacketTime!).inMilliseconds;
         if (missingFor >= 5000 && !_usingInternalGps) {
-          final reason = _connMode == 'USB'
-              ? 'Satellite'
-              : 'Bluetooth Disconnected';
+          final reason =
+              _connMode == 'USB' ? 'Satellite' : 'Bluetooth Disconnected';
           _switchToPhoneGps(reason);
         }
       }
@@ -1896,7 +1870,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
 
     final ntripHealthy = snapshot.ntripConnected && snapshot.correctionFresh;
     if (snapshot.ntripWanted && _wasNtripHealthy && !ntripHealthy) {
-      _speakSupervisorAlert('cors_lost', 'Base Station disconnected. Reconnecting.');
+      _speakSupervisorAlert(
+          'cors_lost', 'Base Station disconnected. Reconnecting.');
     }
     _wasNtripHealthy = ntripHealthy;
 
@@ -1923,8 +1898,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   Future<void> _readBatteryLevel() async {
     _lastBatteryRead = DateTime.now();
     try {
-      final value =
-          await _bgChannel.invokeMethod<int>('getBatteryLevel');
+      final value = await _bgChannel.invokeMethod<int>('getBatteryLevel');
       if (value == null || !mounted) return;
       setState(() {
         _batteryLevel = value.clamp(0, 100).toInt();
@@ -1945,42 +1919,44 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       return;
     }
 
-    if (!mounted || _phoneGpsSub != null || (_roverConnected && !_usingInternalGps)) return;
+    if (!mounted ||
+        _phoneGpsSub != null ||
+        (_roverConnected && !_usingInternalGps)) return;
     _startAndroidGnssStatus();
     try {
       final perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
         return;
       }
-      _phoneGpsSub =
-          Geolocator.getPositionStream(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.bestForNavigation,
-            distanceFilter: 0,
-          ),
-        ).listen((pos) {
-          if (!_roverConnected || _usingInternalGps) {
-            if (!mounted) return;
-            if (!_usingInternalGps) setState(() => _usingInternalGps = true);
-            final fix = GnssFix(
-              lat: pos.latitude,
-              lon: pos.longitude,
-              alt: pos.altitude,
-              fixQuality: 1,
-              sats: _phoneSatelliteSignals.values
-                  .where((satellite) => satellite.usedInFix)
-                  .length,
-              hdop: 1.0,
-              pdop: 1.0,
-              hAcc: pos.accuracy,
-              vAcc: pos.altitudeAccuracy > 0
-                  ? pos.altitudeAccuracy
-                  : pos.accuracy * 1.5,
-            );
-            _recordTrack(fix);
-            _updateFix(fix);
-          }
-          }, onError: (_) {});
+      _phoneGpsSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 0,
+        ),
+      ).listen((pos) {
+        if (!_roverConnected || _usingInternalGps) {
+          if (!mounted) return;
+          if (!_usingInternalGps) setState(() => _usingInternalGps = true);
+          final fix = GnssFix(
+            lat: pos.latitude,
+            lon: pos.longitude,
+            alt: pos.altitude,
+            fixQuality: 1,
+            sats: _phoneSatelliteSignals.values
+                .where((satellite) => satellite.usedInFix)
+                .length,
+            hdop: 1.0,
+            pdop: 1.0,
+            hAcc: pos.accuracy,
+            vAcc: pos.altitudeAccuracy > 0
+                ? pos.altitudeAccuracy
+                : pos.accuracy * 1.5,
+          );
+          _recordTrack(fix);
+          _updateFix(fix);
+        }
+      }, onError: (_) {});
     } catch (e) {
       debugPrint('Internal GPS fallback skipped: $e');
     }
@@ -1988,15 +1964,13 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
 
   void _startAndroidGnssStatus() {
     if (_phoneGnssStatusSub != null) return;
-    _phoneGnssStatusSub = _gnssStatusChannel
-        .receiveBroadcastStream()
-        .listen(
-          _updateAndroidSatelliteSignals,
-          onError: (Object error) {
-            if (!mounted) return;
-            _toast('Phone GNSS satellite status unavailable: $error');
-          },
-        );
+    _phoneGnssStatusSub = _gnssStatusChannel.receiveBroadcastStream().listen(
+      _updateAndroidSatelliteSignals,
+      onError: (Object error) {
+        if (!mounted) return;
+        _toast('Phone GNSS satellite status unavailable: $error');
+      },
+    );
   }
 
   void _updateAndroidSatelliteSignals(dynamic event) {
@@ -2044,9 +2018,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       ..clear()
       ..addAll(updated);
     if (_usingInternalGps) {
-      _fix.sats = updated.values
-          .where((satellite) => satellite.usedInFix)
-          .length;
+      _fix.sats =
+          updated.values.where((satellite) => satellite.usedInFix).length;
     }
     _satNotifier.value++;
     _skyplotDialogSetState?.call(() {});
@@ -2093,8 +2066,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       if (d < _trackMinDistance) return;
     }
     _track.add(p);
-    Journal.append(_projectName,
-        {'t': 'trk', 'lat': p.latitude, 'lon': p.longitude});
+    Journal.append(
+        _projectName, {'t': 'trk', 'lat': p.latitude, 'lon': p.longitude});
     _lastTrackPointAt = now;
     _savePointsSoon();
   }
@@ -2121,7 +2094,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       _handleLg290pAckLine(line);
       _recentNmea.add(line);
       if (_recentNmea.length > 100) _recentNmea.removeAt(0);
-      if (_nmeaLineStream.hasListener) _nmeaLineStream.add(List<String>.unmodifiable(_recentNmea));
+      if (_nmeaLineStream.hasListener)
+        _nmeaLineStream.add(List<String>.unmodifiable(_recentNmea));
       final receivedAt = DateTime.now();
       _rtk.onLine(line);
       if (line.contains('GGA')) _lastGgaPacketTime = receivedAt;
@@ -2281,7 +2255,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       }
       final port = await verified.create();
       if (port == null) {
-        _toast('Unable to access USB device (${verified.productName ?? verified.deviceName})');
+        _toast(
+            'Unable to access USB device (${verified.productName ?? verified.deviceName})');
         return;
       }
       final opened = await port.open();
@@ -2496,8 +2471,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     final cors = _ntripWanted && _ntripConnected
         ? 'Base Station: streaming'
         : _ntripWanted
-        ? 'Base Station: connecting...'
-        : 'Base Station: off';
+            ? 'Base Station: connecting...'
+            : 'Base Station: off';
     final track = _trackRecord ? 'Track: recording' : 'Track: off';
     return '$rover  |  $cors  |  $track';
   }
@@ -2602,8 +2577,13 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     final host = _hostCtrl.text.trim();
     final port = int.tryParse(_portCtrl.text.trim());
     final mount = _mountCtrl.text.trim();
-    if (host.isEmpty || port == null || port < 1 || port > 65535 ||
-        mount.isEmpty || mount.contains('/') || mount.contains(' ') ||
+    if (host.isEmpty ||
+        port == null ||
+        port < 1 ||
+        port > 65535 ||
+        mount.isEmpty ||
+        mount.contains('/') ||
+        mount.contains(' ') ||
         host.contains(RegExp(r'\s'))) {
       _stopNtrip(status: 'Invalid host, port or mountpoint');
       _toast('Enter a valid NTRIP host, port (1–65535) and mountpoint');
@@ -2627,10 +2607,13 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       final Socket socket;
       if (port == 443) {
         socket = await SecureSocket.connect(host, port,
-            timeout: const Duration(seconds: 8), onBadCertificate: (_) => false);
+            timeout: const Duration(seconds: 8),
+            onBadCertificate: (_) => false);
       } else {
-        if (mounted) _toast('Warning: NTRIP credentials use unencrypted TCP on this port');
-        socket = await Socket.connect(host, port, timeout: const Duration(seconds: 8));
+        if (mounted)
+          _toast('Warning: NTRIP credentials use unencrypted TCP on this port');
+        socket = await Socket.connect(host, port,
+            timeout: const Duration(seconds: 8));
       }
       if (gen != _ntripGen || !_ntripWanted || !mounted) {
         socket.destroy();
@@ -2644,10 +2627,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       );
       _ntripSocket = socket;
       _ntripHeaderTimeout = Timer(const Duration(seconds: 8), () {
-        if (gen != _ntripGen ||
-            _ntripHeaderDone ||
-            !_ntripWanted ||
-            !mounted) {
+        if (gen != _ntripGen || _ntripHeaderDone || !_ntripWanted || !mounted) {
           return;
         }
         if (identical(_ntripSocket, socket)) {
@@ -2693,13 +2673,16 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         _toast('Base Station: mountpoint not found');
         return;
       }
-      final accepted = RegExp(r'^(?:HTTP/\d(?:\.\d)?\s+200(?:\s|$)|ICY 200 OK$)', caseSensitive: false).hasMatch(first.trim());
+      final accepted = RegExp(
+              r'^(?:HTTP/\d(?:\.\d)?\s+200(?:\s|$)|ICY 200 OK$)',
+              caseSensitive: false)
+          .hasMatch(first.trim());
       if (!accepted) {
         final msg = first.contains('401')
             ? 'Authentication failed'
             : first.contains('404')
-            ? 'Mountpoint not found'
-            : 'Error: $first';
+                ? 'Mountpoint not found'
+                : 'Error: $first';
         _stopNtrip(status: msg);
         _toast('Base Station: $msg');
         return;
@@ -2713,7 +2696,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         _ntripRetryCount = 0;
         _ntripRetryDelay = 1;
         _ntripConnected = true;
-        _ntripStatus = payload.isEmpty ? 'Waiting for RTCM...' : 'Streaming RTCM';
+        _ntripStatus =
+            payload.isEmpty ? 'Waiting for RTCM...' : 'Streaming RTCM';
       });
       if (payload.isEmpty) {
         _ntripFirstRtcmTimeout?.cancel();
@@ -2802,7 +2786,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     _ntripRetryDelay = (_ntripRetryDelay * 2).clamp(2, 10);
     setState(() {
       _ntripConnected = false;
-      _ntripStatus = '$why. Retry $_ntripRetryCount/3 in ${_ntripRetryDelay}s...';
+      _ntripStatus =
+          '$why. Retry $_ntripRetryCount/3 in ${_ntripRetryDelay}s...';
     });
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
@@ -2851,7 +2836,11 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
 
   String _qualityText(int q) {
     if (_usingInternalGps) {
-      return q == 4 ? 'PHONE GPS' : q > 0 ? 'GPS' : 'NO FIX';
+      return q == 4
+          ? 'PHONE GPS'
+          : q > 0
+              ? 'GPS'
+              : 'NO FIX';
     }
     return switch (_rtkStatus) {
       RtkStatus.fixed => 'RTK FIXED',
@@ -2931,9 +2920,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
           ElevatedButton(
             onPressed: () async {
               final name = ctrl.text.trim().replaceAll(
-                RegExp(r'[\\/:*?"<>|]'),
-                '_',
-              );
+                    RegExp(r'[\\/:*?"<>|]'),
+                    '_',
+                  );
               if (name.isEmpty) return;
               Navigator.pop(ctx);
               final prefs = await SharedPreferences.getInstance();
@@ -3080,8 +3069,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
 
   Future<void> _requestBatteryOptimizationExemption() async {
     try {
-      final ignoring =
-          await _bgChannel.invokeMethod<bool>(
+      final ignoring = await _bgChannel.invokeMethod<bool>(
             'isIgnoringBatteryOptimizations',
           ) ??
           false;
@@ -3198,13 +3186,13 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                       return ListTile(
                         leading: Icon(
                           active ? Icons.folder_open : Icons.folder,
-                          color: active
-                              ? Colors.greenAccent
-                              : Colors.amberAccent,
+                          color:
+                              active ? Colors.greenAccent : Colors.amberAccent,
                         ),
                         title: Text(sv.key),
                         isThreeLine:
-                            (_projectMapNames[sv.key] ?? const <String>[]).isNotEmpty,
+                            (_projectMapNames[sv.key] ?? const <String>[])
+                                .isNotEmpty,
                         subtitle: Text(
                           _projectSubtitle(sv.key, sv.value, active), // FIX66
                           maxLines: 3,
@@ -3293,7 +3281,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         ),
       ),
     );
-   
   }
 
   /// Returns [wanted], or wanted_2, wanted_3 ... if another point has it.
@@ -3357,7 +3344,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     if (guard.needsConfirm) {
       final dlgTitle = !guard.isRtkFixed
           ? 'No RTK Fix'
-          : (guard.isNearDuplicate ? 'Near Duplicate (<0.3m)' : 'Accuracy Alert');
+          : (guard.isNearDuplicate
+              ? 'Near Duplicate (<0.3m)'
+              : 'Accuracy Alert');
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -3452,8 +3441,12 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
           title: Text(title),
           content: Text(text),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('OK')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('OK')),
           ],
         ),
       ) ==
@@ -3465,7 +3458,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       _toast('Connect the rover first');
       return;
     }
-    if (!_isRtkFixed && !await _confirm('No RTK Fix', 'Calibration without RTK Fixed can be wrong by metres. Continue?')) return;
+    if (!_isRtkFixed &&
+        !await _confirm('No RTK Fix',
+            'Calibration without RTK Fixed can be wrong by metres. Continue?'))
+      return;
     if (!mounted) return;
     final project = _projectName;
     final avg = await showDialog<List<double>>(
@@ -3480,7 +3476,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     if (avg == null || !mounted || project != _projectName) return;
     final u = SurveyUnits.latLonToUtm(avg[0], avg[1]);
     final de = easting - u[1], dn = northing - u[0];
-    if (!await _confirm('Apply calibration?', 'dE ${de.toStringAsFixed(3)} m\ndN ${dn.toStringAsFixed(3)} m')) return;
+    if (!await _confirm('Apply calibration?',
+        'dE ${de.toStringAsFixed(3)} m\ndN ${dn.toStringAsFixed(3)} m')) return;
     _setCalibration(de, dn, true);
   }
 
@@ -3510,16 +3507,27 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       builder: (ctx) => AlertDialog(
         title: const Text('Known point'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: e, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Easting')),
-          TextField(controller: n, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Northing')),
+          TextField(
+              controller: e,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Easting')),
+          TextField(
+              controller: n,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Northing')),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Next')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Next')),
         ],
       ),
     );
-    final east = double.tryParse(e.text.trim()), north = double.tryParse(n.text.trim());
+    final east = double.tryParse(e.text.trim()),
+        north = double.tryParse(n.text.trim());
     if (ok != true || !mounted) return;
     if (east == null || north == null) {
       _toast('Invalid Easting / Northing');
@@ -3555,9 +3563,11 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   void _openAutoTopo() => _openSheet((ctx) => [
         _sheetHeader('Auto-Topo interval'),
         for (final m in const [1, 2, 5])
-          _sheetItem(ctx, Icons.straighten, 'Every $m m', () => _startAutoTopo(true, m.toDouble())),
+          _sheetItem(ctx, Icons.straighten, 'Every $m m',
+              () => _startAutoTopo(true, m.toDouble())),
         for (final s in const [2, 5])
-          _sheetItem(ctx, Icons.timer, 'Every $s s', () => _startAutoTopo(false, s.toDouble())),
+          _sheetItem(ctx, Icons.timer, 'Every $s s',
+              () => _startAutoTopo(false, s.toDouble())),
         _sheetItem(ctx, Icons.stop, 'Stop Auto-Topo', AutoTopo.stop),
       ]);
 
@@ -3575,8 +3585,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       read: () {
         final f = _liveRover;
         if (!mounted || f == null) return null;
-        if (SiteCalibration.fixedGuard &&
-            !_isRtkFixed) {
+        if (SiteCalibration.fixedGuard && !_isRtkFixed) {
           return null;
         }
         return f;
@@ -3698,7 +3707,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
 
   List<CopilotAlert> _liveAlerts() {
     final d = _copilotData();
-    final k = '${Object.hashAll(d.points)}|${d.rover}|${d.fixQuality}|${d.pdop.toStringAsFixed(1)}|${d.ntrip}';
+    final k =
+        '${Object.hashAll(d.points)}|${d.rover}|${d.fixQuality}|${d.pdop.toStringAsFixed(1)}|${d.ntrip}';
     if (k != _aiStamp) {
       _aiStamp = k;
       _aiAlerts = alerts(d).where((a) => !a.isSignal).toList();
@@ -3746,8 +3756,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         rtk: () {
           final f = _liveRover;
           if (f == null) return null;
-          if (SiteCalibration.fixedGuard &&
-              !_isRtkFixed) {
+          if (SiteCalibration.fixedGuard && !_isRtkFixed) {
             return null;
           }
           if (!_isRtkFixed) _toast('Warning: RTK is not Fixed');
@@ -3825,21 +3834,42 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         _sheetHeader(SiteCalibration.active
             ? 'Calibration on: dE ${SiteCalibration.dE.toStringAsFixed(3)}, dN ${SiteCalibration.dN.toStringAsFixed(3)}'
             : 'Calibration off'),
-        _sheetItem(ctx, Icons.list, 'Pick any saved point', _pickCalibrationPoint),
-        _sheetItem(ctx, Icons.keyboard, 'Enter Easting / Northing', _enterKnownPoint),
-        _sheetItem(ctx, Icons.touch_app, 'Tap point on map / plan', () => _mapKey.currentState?.pickCoordinate((p) => _calibrateToLatLon(p.latitude, p.longitude))),
-        _sheetItem(ctx, Icons.height, 'Height offset: ${SiteCalibration.dH.toStringAsFixed(3)} m', _enterHeightOffset),
+        _sheetItem(
+            ctx, Icons.list, 'Pick any saved point', _pickCalibrationPoint),
+        _sheetItem(
+            ctx, Icons.keyboard, 'Enter Easting / Northing', _enterKnownPoint),
+        _sheetItem(
+            ctx,
+            Icons.touch_app,
+            'Tap point on map / plan',
+            () => _mapKey.currentState?.pickCoordinate(
+                (p) => _calibrateToLatLon(p.latitude, p.longitude))),
+        _sheetItem(
+            ctx,
+            Icons.height,
+            'Height offset: ${SiteCalibration.dH.toStringAsFixed(3)} m',
+            _enterHeightOffset),
         _sheetItem(ctx, Icons.restart_alt, 'Reset calibration', () {
           SiteCalibration.dH = 0;
           _setCalibration(0, 0, false);
         }),
         _sheetHeader('Point averaging (samples)'),
         for (final n in const [1, 5, 10, 15])
-          _sheetItem(ctx, SiteCalibration.epochs == n ? Icons.radio_button_checked : Icons.radio_button_off, n == 1 ? 'Instant' : '$n samples', () {
+          _sheetItem(
+              ctx,
+              SiteCalibration.epochs == n
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_off,
+              n == 1 ? 'Instant' : '$n samples', () {
             SiteCalibration.epochs = n;
             SiteCalibration.save();
           }),
-        _sheetItem(ctx, SiteCalibration.fixedGuard ? Icons.check_box : Icons.check_box_outline_blank, 'RTK Fixed only guard (HRMS 0.03 m)', () {
+        _sheetItem(
+            ctx,
+            SiteCalibration.fixedGuard
+                ? Icons.check_box
+                : Icons.check_box_outline_blank,
+            'RTK Fixed only guard (HRMS 0.03 m)', () {
           SiteCalibration.fixedGuard = !SiteCalibration.fixedGuard;
           SiteCalibration.save();
         }),
@@ -3848,7 +3878,12 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   void _pickCalibrationPoint() => _openSheet((ctx) => [
         _sheetHeader('Known point'),
         for (var i = 0; i < _savedPoints.length && i < _savedNames.length; i++)
-          _sheetItem(ctx, Icons.place, _savedNames[i], () => _calibrateToLatLon(_savedPoints[i].latitude, _savedPoints[i].longitude)),
+          _sheetItem(
+              ctx,
+              Icons.place,
+              _savedNames[i],
+              () => _calibrateToLatLon(
+                  _savedPoints[i].latitude, _savedPoints[i].longitude)),
       ]);
 
   void _addManualPoint(
@@ -3954,7 +3989,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     _savePointsToPrefs();
   }
 
-
   String _safeFilePrefix() {
     final clean = _projectName.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     return clean.isEmpty ? 'Survey' : clean;
@@ -3992,7 +4026,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         );
       }
       final dir = await _exportDir();
-      final file = File('${dir.path}/${_safeFilePrefix()}_points_${DateTime.now().toIso8601String().substring(0, 19).replaceAll(RegExp(r'[-:]'), '')}.csv');
+      final file = File(
+          '${dir.path}/${_safeFilePrefix()}_points_${DateTime.now().toIso8601String().substring(0, 19).replaceAll(RegExp(r'[-:]'), '')}.csv');
       await file.writeAsString(sb.toString());
       await _publish(file);
       _toastShare('CSV exported', file.path);
@@ -4002,7 +4037,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   }
 
   Future<void> _exportDxf() async {
-    if (_savedPoints.isEmpty && _track.length < 2 && !_layers.layers.any((l) => l.isRecordedFeature)) {
+    if (_savedPoints.isEmpty &&
+        _track.length < 2 &&
+        !_layers.layers.any((l) => l.isRecordedFeature)) {
       _toast('No points to export');
       return;
     }
@@ -4028,7 +4065,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
           title: const Text('DXF saved'),
           content: Text(saved.shown),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close')),
             FilledButton(
               onPressed: () {
                 Navigator.pop(ctx);
@@ -4044,988 +4083,693 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     }
   }
 
-    Future<String> _projectJson() async {
-      final state = await _projectArchiveState();
-      state.remove('_attachmentPaths');
-      // JSON-only manifest has no attachment payload; strip ZIP-only identities.
-      final layers = state['layers'];
-      if (layers is List) {
-        for (final layer in layers.whereType<Map>()) { layer.remove('archiveAttachment'); }
-      }
-      try {
-        final photos = jsonDecode(state['photos']?.toString() ?? '[]');
-        if (photos is List) {
-          for (final photo in photos.whereType<Map>()) {
-            photo.remove('archiveAttachment');
-            photo.remove('archiveSidecarAttachment');
-          }
-          state['photos'] = jsonEncode(photos);
-        }
-      } catch (_) { /* Legacy JSON export retains original photo text on parse failure. */ }
-      return jsonEncode(ProjectArchive(
-        projectId: _projectName,
-        state: state,
-      ).toManifest());
+  Future<void> _shareProject() async {
+    try {
+      final dir = await _exportDir();
+      final file = File('${dir.path}/${_safeFilePrefix()}_project.mfplus.zip');
+      await file.writeAsBytes(await _buildProjectArchiveBytes(), flush: true);
+      await _publish(file);
+      await Share.shareXFiles(
+        [XFile(file.path)],
+        subject: '$_projectName Survey Project',
+      );
+    } catch (error) {
+      _toast('Project share failed: $error');
     }
+  }
 
-    Future<void> _shareProject() async {
-      try {
-        final dir = await _exportDir();
-        final file = File('${dir.path}/${_safeFilePrefix()}_project.mfplus.zip');
-        await file.writeAsBytes(await _buildProjectArchiveBytes(), flush: true);
-        await _publish(file);
-        await Share.shareXFiles(
-          [XFile(file.path)],
-          subject: '$_projectName Survey Project',
-        );
-      } catch (error) {
-        _toast('Project share failed: $error');
+  Future<void> _exportGeoJson() async {
+    try {
+      final features = <Map<String, dynamic>>[];
+      for (var i = 0; i < _savedPoints.length; i++) {
+        final point = _savedPoints[i];
+        features.add({
+          'type': 'Feature',
+          'properties': {
+            'name': i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
+            'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
+            'quality': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
+            'attributes': i < _savedAttributes.length
+                ? _savedAttributes[i]
+                : <String, String>{},
+          },
+          'geometry': {
+            'type': 'Point',
+            'coordinates': [point.longitude, point.latitude],
+          },
+        });
       }
-    }
-
-    Future<void> _exportGeoJson() async {
-      try {
-        final features = <Map<String, dynamic>>[];
-        for (var i = 0; i < _savedPoints.length; i++) {
-          final point = _savedPoints[i];
+      if (_track.length > 1) {
+        features.add({
+          'type': 'Feature',
+          'properties': {'name': _trackName, 'type': 'track'},
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': _track
+                .map((point) => [point.longitude, point.latitude])
+                .toList(),
+          },
+        });
+      }
+      for (final layer in _layers.layers) {
+        for (var i = 0; i < layer.lines.length; i++) {
           features.add({
             'type': 'Feature',
-            'properties': {
-              'name': i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
-              'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
-              'quality': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
-              'attributes': i < _savedAttributes.length
-                  ? _savedAttributes[i]
-                  : <String, String>{},
-            },
-            'geometry': {
-              'type': 'Point',
-              'coordinates': [point.longitude, point.latitude],
-            },
-          });
-        }
-        if (_track.length > 1) {
-          features.add({
-            'type': 'Feature',
-            'properties': {'name': _trackName, 'type': 'track'},
+            'properties': {'name': '${layer.name} Line ${i + 1}'},
             'geometry': {
               'type': 'LineString',
-              'coordinates': _track
+              'coordinates': layer.lines[i].points
                   .map((point) => [point.longitude, point.latitude])
                   .toList(),
             },
           });
         }
-        for (final layer in _layers.layers) {
-          for (var i = 0; i < layer.lines.length; i++) {
-            features.add({
-              'type': 'Feature',
-              'properties': {'name': '${layer.name} Line ${i + 1}'},
-              'geometry': {
-                'type': 'LineString',
-                'coordinates': layer.lines[i].points
-                    .map((point) => [point.longitude, point.latitude])
-                    .toList(),
-              },
-            });
-          }
-          for (var i = 0; i < layer.polygons.length; i++) {
-            features.add({
-              'type': 'Feature',
-              'properties': {'name': '${layer.name} Polygon ${i + 1}'},
-              'geometry': {
-                'type': 'Polygon',
-                'coordinates': [
+        for (var i = 0; i < layer.polygons.length; i++) {
+          features.add({
+            'type': 'Feature',
+            'properties': {'name': '${layer.name} Polygon ${i + 1}'},
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [
+                [
+                  ...layer.polygons[i].points
+                      .map((point) => [point.longitude, point.latitude]),
                   [
-                    ...layer.polygons[i].points
-                        .map((point) => [point.longitude, point.latitude]),
-                    [
-                      layer.polygons[i].points.first.longitude,
-                      layer.polygons[i].points.first.latitude,
-                    ],
+                    layer.polygons[i].points.first.longitude,
+                    layer.polygons[i].points.first.latitude,
                   ],
                 ],
-              },
-            });
-          }
+              ],
+            },
+          });
         }
-        final file = File(
-          '${(await _exportDir()).path}/${_safeFilePrefix()}.geojson',
-        );
-        await file.writeAsString(
-          jsonEncode({'type': 'FeatureCollection', 'features': features}),
-        );
-        _toastShare('GeoJSON exported', file.path);
-      } catch (error) {
-        _toast('GeoJSON export failed: $error');
       }
+      final file = File(
+        '${(await _exportDir()).path}/${_safeFilePrefix()}.geojson',
+      );
+      await file.writeAsString(
+        jsonEncode({'type': 'FeatureCollection', 'features': features}),
+      );
+      _toastShare('GeoJSON exported', file.path);
+    } catch (error) {
+      _toast('GeoJSON export failed: $error');
     }
+  }
 
-    String _xmlEscape(String value) => value
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&apos;');
+  String _xmlEscape(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
 
-    Future<void> _exportKml() async {
-      try {
-        final xml = StringBuffer(
-          '<?xml version="1.0" encoding="UTF-8"?>'
-          '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
+  Future<void> _exportKml() async {
+    try {
+      final xml = StringBuffer(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
+      );
+      xml.write('<name>${_xmlEscape(_projectName)}</name>');
+      for (var i = 0; i < _savedPoints.length; i++) {
+        final point = _savedPoints[i];
+        final name = i < _savedNames.length ? _savedNames[i] : 'P${i + 1}';
+        final remarks = i < _savedRemarks.length ? _savedRemarks[i] : '';
+        xml.write(
+          '<Placemark><name>${_xmlEscape(name)}</name><description>${_xmlEscape(remarks)}</description>'
+          '<Point><coordinates>${point.longitude},${point.latitude},${i < _savedAlts.length ? _savedAlts[i] : 0.0}</coordinates></Point></Placemark>',
         );
-        xml.write('<name>${_xmlEscape(_projectName)}</name>');
-        for (var i = 0; i < _savedPoints.length; i++) {
-          final point = _savedPoints[i];
-          final name = i < _savedNames.length ? _savedNames[i] : 'P${i + 1}';
-          final remarks = i < _savedRemarks.length ? _savedRemarks[i] : '';
-          xml.write(
-            '<Placemark><name>${_xmlEscape(name)}</name><description>${_xmlEscape(remarks)}</description>'
-            '<Point><coordinates>${point.longitude},${point.latitude},${i < _savedAlts.length ? _savedAlts[i] : 0.0}</coordinates></Point></Placemark>',
-          );
-        }
-        for (var i = 0; i < _layers.layers.length; i++) {
-          final layer = _layers.layers[i];
-          for (var j = 0; j < layer.lines.length; j++) {
-            final coordinates = layer.lines[j].points
-                .map((point) => '${point.longitude},${point.latitude},0')
-                .join(' ');
-            xml.write(
-              '<Placemark><name>${_xmlEscape('${layer.name} Line ${j + 1}')}</name><LineString><coordinates>$coordinates</coordinates></LineString></Placemark>',
-            );
-          }
-          for (var j = 0; j < layer.polygons.length; j++) {
-            final coordinates = [
-              ...layer.polygons[j].points,
-              layer.polygons[j].points.first,
-            ].map((point) => '${point.longitude},${point.latitude},0').join(' ');
-            xml.write(
-              '<Placemark><name>${_xmlEscape('${layer.name} Polygon ${j + 1}')}</name>'
-              '<Polygon><outerBoundaryIs><LinearRing><coordinates>$coordinates</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>',
-            );
-          }
-        }
-        if (_track.length > 1) {
-          final coordinates = _track
+      }
+      for (var i = 0; i < _layers.layers.length; i++) {
+        final layer = _layers.layers[i];
+        for (var j = 0; j < layer.lines.length; j++) {
+          final coordinates = layer.lines[j].points
               .map((point) => '${point.longitude},${point.latitude},0')
               .join(' ');
           xml.write(
-            '<Placemark><name>${_xmlEscape(_trackName)}</name><LineString><coordinates>$coordinates</coordinates></LineString></Placemark>',
+            '<Placemark><name>${_xmlEscape('${layer.name} Line ${j + 1}')}</name><LineString><coordinates>$coordinates</coordinates></LineString></Placemark>',
           );
         }
-        xml.write('</Document></kml>');
-        final file = File('${(await _exportDir()).path}/${_safeFilePrefix()}.kml');
-        await file.writeAsString(xml.toString());
-        _toastShare('KML exported', file.path);
-      } catch (error) {
-        _toast('KML export failed: $error');
-      }
-    }
-
-    Future<void> _showExportProjectDialog() async {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Export Project'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.table_chart),
-                title: const Text('CSV'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _exportCsv();
-                },
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.architecture),
-                title: const Text('DXF (CAD drawing)'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _exportDxf();
-                },
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.map),
-                title: const Text('KML'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _exportKml();
-                },
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.data_object),
-                title: const Text('GeoJSON'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _exportGeoJson();
-                },
-              ),
-            ],
-          ),
-        ),
-      
-    );
-    }
-
-    List<String> _parseCsvRow(String row) {
-      final values = <String>[];
-      final value = StringBuffer();
-      var quoted = false;
-      for (var i = 0; i < row.length; i++) {
-        final char = row[i];
-        if (char == '"') {
-          if (quoted && i + 1 < row.length && row[i + 1] == '"') {
-            value.write('"');
-            i++;
-          } else {
-            quoted = !quoted;
-          }
-        } else if (char == ',' && !quoted) {
-          values.add(value.toString().trim());
-          value.clear();
-        } else {
-          value.write(char);
+        for (var j = 0; j < layer.polygons.length; j++) {
+          final coordinates = [
+            ...layer.polygons[j].points,
+            layer.polygons[j].points.first,
+          ].map((point) => '${point.longitude},${point.latitude},0').join(' ');
+          xml.write(
+            '<Placemark><name>${_xmlEscape('${layer.name} Polygon ${j + 1}')}</name>'
+            '<Polygon><outerBoundaryIs><LinearRing><coordinates>$coordinates</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>',
+          );
         }
       }
-      values.add(value.toString().trim());
-      return values;
+      if (_track.length > 1) {
+        final coordinates = _track
+            .map((point) => '${point.longitude},${point.latitude},0')
+            .join(' ');
+        xml.write(
+          '<Placemark><name>${_xmlEscape(_trackName)}</name><LineString><coordinates>$coordinates</coordinates></LineString></Placemark>',
+        );
+      }
+      xml.write('</Document></kml>');
+      final file =
+          File('${(await _exportDir()).path}/${_safeFilePrefix()}.kml');
+      await file.writeAsString(xml.toString());
+      _toastShare('KML exported', file.path);
+    } catch (error) {
+      _toast('KML export failed: $error');
     }
+  }
 
-    Future<String?> _pickTextFile(List<String> extensions) async {
+  Future<void> _showExportProjectDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Export Project'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.table_chart),
+              title: const Text('CSV'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportCsv();
+              },
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.architecture),
+              title: const Text('DXF (CAD drawing)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportDxf();
+              },
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.map),
+              title: const Text('KML'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportKml();
+              },
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.data_object),
+              title: const Text('GeoJSON'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportGeoJson();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<String> _parseCsvRow(String row) {
+    final values = <String>[];
+    final value = StringBuffer();
+    var quoted = false;
+    for (var i = 0; i < row.length; i++) {
+      final char = row[i];
+      if (char == '"') {
+        if (quoted && i + 1 < row.length && row[i + 1] == '"') {
+          value.write('"');
+          i++;
+        } else {
+          quoted = !quoted;
+        }
+      } else if (char == ',' && !quoted) {
+        values.add(value.toString().trim());
+        value.clear();
+      } else {
+        value.write(char);
+      }
+    }
+    values.add(value.toString().trim());
+    return values;
+  }
+
+  Future<void> _importProjectFile() async {
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
+    try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.any,
-        withData: false,
+        withData: true,
       );
-      if (result == null || result.files.isEmpty) return null;
-      final file = result.files.single;
-      final ext = file.name.contains('.')
-          ? file.name.split('.').last.toLowerCase()
-          : '';
-      if (!extensions.map((e) => e.toLowerCase()).contains(ext)) {
-        throw FormatException('Unsupported file type: .$ext');
+      if (result == null || result.files.isEmpty) return;
+      final picked = result.files.single;
+      final ext = picked.name.split('.').last.toLowerCase();
+      if (ext == 'zip' || ext == 'mfplus') {
+        final bytes = picked.bytes ??
+            (picked.path == null
+                ? null
+                : await File(picked.path!).readAsBytes());
+        if (bytes == null) throw StateError('Selected archive is not readable');
+        await _restoreProjectArchive(bytes);
+      } else if (ext == 'json') {
+        final content = picked.bytes != null
+            ? utf8.decode(picked.bytes!)
+            : await File(picked.path!).readAsString();
+        await _applyProjectContent(content);
+      } else if (ext == 'csv') {
+        final content = picked.bytes != null
+            ? utf8.decode(picked.bytes!)
+            : await File(picked.path!).readAsString();
+        _importCsvText(content);
+        await _savePointsToPrefs();
+        _toast('CSV points imported');
+      } else {
+        throw FormatException('Unsupported project file: .$ext');
       }
-      // withData: false -> file.bytes is always null (dead fallback branch); path is used.
-      if (file.bytes != null) return utf8.decode(file.bytes!);
-      final path = file.path;
-      if (path == null) throw StateError('Selected file has no readable path');
-      return File(path).readAsString();
+    } on FormatException catch (error) {
+      _toast('Import format error: ${error.message}');
+    } catch (error) {
+      _toast('Project import failed: $error');
     }
+  }
 
-    Future<void> _importProjectFile() async {
-      if (_projectLocked) {
-        _showProjectLockedAlert();
-        return;
-      }
-      try {
-        final result = await FilePicker.platform.pickFiles(
-          type: FileType.any,
-          withData: true,
-        );
-        if (result == null || result.files.isEmpty) return;
-        final picked = result.files.single;
-        final ext = picked.name.split('.').last.toLowerCase();
-        if (ext == 'zip' || ext == 'mfplus') {
-          final bytes = picked.bytes ??
-              (picked.path == null ? null : await File(picked.path!).readAsBytes());
-          if (bytes == null) throw StateError('Selected archive is not readable');
-          await _restoreProjectArchive(bytes);
-        } else if (ext == 'json') {
-          final content = picked.bytes != null
-              ? utf8.decode(picked.bytes!)
-              : await File(picked.path!).readAsString();
-          await _applyProjectContent(content);
-        } else if (ext == 'csv') {
-          final content = picked.bytes != null
-              ? utf8.decode(picked.bytes!)
-              : await File(picked.path!).readAsString();
-          _importCsvText(content);
-          await _savePointsToPrefs();
-          _toast('CSV points imported');
-        } else {
-          throw FormatException('Unsupported project file: .$ext');
-        }
-      } on FormatException catch (error) {
-        _toast('Import format error: ${error.message}');
-      } catch (error) {
-        _toast('Project import failed: $error');
-      }
+  Future<void> _restoreProjectArchive(List<int> bytes) async {
+    final archive = ProjectArchive.decode(bytes);
+    final state = archive.state;
+    final project = (state['project'] ?? archive.projectId).toString();
+    final points = state['points'];
+    if (points is! List)
+      throw const FormatException('Archive points are missing');
+    _unrestored.remove(project);
+    final prefs = await SharedPreferences.getInstance();
+    final mapDir = await _projectMapsDir(project);
+    await mapDir.create(recursive: true);
+    final token = DateTime.now().microsecondsSinceEpoch.toString();
+    final staging = Directory(p.join(mapDir.path, '.restore_staging_$token'));
+    final committed = Directory(p.join(mapDir.path, 'restore_$token'));
+    final restoredPaths = <String, String>{};
+    final oldPrefs = <String, Object>{};
+    final oldKeys = prefs.getKeys().toSet();
+    for (final key in oldKeys) {
+      final value = prefs.get(key);
+      if (value != null) oldPrefs[key] = value;
     }
-
-    Future<void> _restoreProjectArchive(List<int> bytes) async {
-      final archive = ProjectArchive.decode(bytes);
-      final state = archive.state;
-      final project = (state['project'] ?? archive.projectId).toString();
-      final points = state['points'];
-      if (points is! List) throw const FormatException('Archive points are missing');
-      _unrestored.remove(project);
-      final prefs = await SharedPreferences.getInstance();
-      final mapDir = await _projectMapsDir(project);
-      await mapDir.create(recursive: true);
-      final token = DateTime.now().microsecondsSinceEpoch.toString();
-      final staging = Directory(p.join(mapDir.path, '.restore_staging_$token'));
-      final committed = Directory(p.join(mapDir.path, 'restore_$token'));
-      final restoredPaths = <String, String>{};
-      final oldPrefs = <String, Object>{};
-      final oldKeys = prefs.getKeys().toSet();
-      for (final key in oldKeys) {
-        final value = prefs.get(key);
-        if (value != null) oldPrefs[key] = value;
+    var filesCommitted = false;
+    try {
+      await staging.create(recursive: true);
+      for (final entry in archive.attachments.entries) {
+        final relative = p.posix.normalize(entry.key.replaceAll('\\', '/'));
+        if (relative.startsWith('../') ||
+            relative == '..' ||
+            p.posix.isAbsolute(relative)) {
+          throw FormatException('Unsafe attachment identity: ${entry.key}');
+        }
+        final staged = File(p.joinAll([staging.path, ...relative.split('/')]));
+        await staged.parent.create(recursive: true);
+        await staged.writeAsBytes(entry.value, flush: true);
+        if (!await staged.exists() ||
+            await staged.length() != entry.value.length) {
+          throw FileSystemException(
+              'Attachment staging verification failed', staged.path);
+        }
+        restoredPaths[relative] =
+            p.joinAll([committed.path, ...relative.split('/')]);
       }
-      var filesCommitted = false;
-      try {
-        await staging.create(recursive: true);
-        for (final entry in archive.attachments.entries) {
-          final relative = p.posix.normalize(entry.key.replaceAll('\\', '/'));
-          if (relative.startsWith('../') || relative == '..' || p.posix.isAbsolute(relative)) {
-            throw FormatException('Unsafe attachment identity: ${entry.key}');
-          }
-          final staged = File(p.join(staging.path, ...relative.split('/')));
-          await staged.parent.create(recursive: true);
-          await staged.writeAsBytes(entry.value, flush: true);
-          if (!await staged.exists() || await staged.length() != entry.value.length) {
-            throw FileSystemException('Attachment staging verification failed', staged.path);
-          }
-          restoredPaths[relative] = p.join(committed.path, ...relative.split('/'));
-        }
-        await staging.rename(committed.path);
-        filesCommitted = true;
+      await staging.rename(committed.path);
+      filesCommitted = true;
 
-        String? resolveAttachment(String oldPath) {
-          if (oldPath.isEmpty) return null;
-          final normalized = p.posix.normalize(oldPath.replaceAll('\\', '/'));
-          if (restoredPaths.containsKey(normalized)) return restoredPaths[normalized];
-          final matches = restoredPaths.entries.where((e) => p.posix.basename(e.key) == p.posix.basename(normalized)).toList();
-          return matches.length == 1 ? matches.single.value : null;
-        }
-
-        final layerList = state['layers'];
-        final updatedLayers = <Map<String, dynamic>>[];
-        if (layerList is List) {
-          for (final raw in layerList.whereType<Map>()) {
-            final layer = Map<String, dynamic>.from(raw);
-            final oldPath = layer['path']?.toString() ?? '';
-            final identity = layer['archiveAttachment']?.toString() ?? '';
-            final resolved = resolveAttachment(identity.isNotEmpty ? identity : oldPath);
-            layer.remove('archiveAttachment');
-            if (resolved != null) layer['path'] = resolved;
-            final path = layer['path']?.toString() ?? '';
-            if (path.isNotEmpty && !await File(path).exists()) {
-              _unrestored.putIfAbsent(project, () => []).add(layer);
-            } else {
-              updatedLayers.add(layer);
-            }
-          }
-        }
-        final track = state['track'];
-        final attributes = state['attributes'];
-        final styles = state['markerStyles'];
-        final colors = styles is Map ? styles['colors'] : null;
-        final icons = styles is Map ? styles['icons'] : null;
-        final writes = <String, Object>{
-          'pts_$project': jsonEncode(points),
-          'track_$project': jsonEncode(track ?? []),
-          'track_name_$project': state['trackName']?.toString() ?? 'Track',
-          'track_remarks_$project': state['trackRemarks']?.toString() ?? '',
-          'project_name': project,
-          'project_attributes_$project': jsonEncode(attributes is List ? attributes : <String>[]),
-          'imported_layers_$project': jsonEncode(updatedLayers),
-          'recorded_features_$project': state['recordedFeatures']?.toString() ?? '[]',
-        };
-        if (state['company'] != null) writes['company_name'] = state['company'].toString();
-        var photoJson = state['photos']?.toString() ?? '[]';
-        try {
-          final photoRows = jsonDecode(photoJson);
-          if (photoRows is List) {
-            for (final row in photoRows.whereType<Map>()) {
-              final identity = row['archiveAttachment']?.toString() ?? '';
-              final resolvedIdentity = resolveAttachment(identity);
-              row.remove('archiveAttachment');
-              row.remove('archiveSidecarAttachment');
-              for (final key in const ['path', 'file', 'imagePath']) {
-                if (resolvedIdentity != null) { row[key] = resolvedIdentity; break; }
-                final resolved = resolveAttachment(row[key]?.toString() ?? '');
-                if (resolved != null) row[key] = resolved;
-              }
-            }
-            photoJson = jsonEncode(photoRows);
-          }
-        } catch (_) { throw const FormatException('Photo records in archive are invalid'); }
-        writes['photo_records_$project'] = photoJson;
-        if (colors is List) writes['mcolors_$project'] = colors.join(',');
-        if (icons is List) writes['micons_$project'] = icons.join(',');
-        final settings = state['settings'];
-        if (settings is Map) {
-          for (final entry in settings.entries) {
-            final key = entry.key; final value = entry.value;
-            if (key is String && key != 'ai_api_key' && value is String) writes[key] = value;
-            else if (key is String && key != 'ai_api_key' && (value is bool || value is int || value is double || value is List<String>)) writes[key] = value as Object;
-          }
-        }
-        final calibration = state['calibration'];
-        if (calibration is Map) {
-          for (final entry in calibration.entries) {
-            if (entry.key is String && entry.value is num) writes[entry.key as String] = (entry.value as num).toDouble();
-          }
-        }
-        for (final entry in writes.entries) {
-          final v = entry.value;
-          if (v is String) await prefs.setString(entry.key, v);
-          else if (v is bool) await prefs.setBool(entry.key, v);
-          else if (v is int) await prefs.setInt(entry.key, v);
-          else if (v is double) await prefs.setDouble(entry.key, v);
-          else if (v is List<String>) await prefs.setStringList(entry.key, v);
-        }
-        if (!mounted) return;
-        setState(() {
-          _projectName = project;
-          _companyName = state['company']?.toString() ?? _companyName;
-          _trackName = state['trackName']?.toString() ?? _trackName;
-          _trackRemarks = state['trackRemarks']?.toString() ?? _trackRemarks;
-          _savedPoints.clear(); _savedNames.clear(); _savedAlts.clear();
-          _savedQualities.clear(); _savedRemarks.clear(); _savedAttributes.clear();
-          _appendImportedPoints(points);
-          _loadTrackFromPrefs(jsonEncode(track ?? []));
-          _projectAttributeNames..clear()..addAll(attributes is List ? attributes.map((v) => '$v') : const <String>[]);
-          _savedMarkerColors..clear()..addAll(colors is List ? colors.whereType<num>().map((v) => v.toInt()) : const <int>[]);
-          _savedMarkerIcons..clear()..addAll(icons is List ? icons.map((v) => '$v') : const <String>[]);
-        });
-        await _restorePhotoLayers(project);
-        await _restoreRecordedGeometryLayers(project);
-        await _restoreProjectImportedLayers(project);
-        _toast(_unrestored[project]?.isNotEmpty == true
-            ? 'Archive restored with ${_unrestored[project]!.length} missing layer(s)'
-            : 'Complete project archive restored');
-      } catch (_) {
-        // Restore preferences to the exact pre-restore snapshot.
-        for (final key in prefs.getKeys().difference(oldKeys)) { await prefs.remove(key); }
-        for (final entry in oldPrefs.entries) {
-          final v = entry.value;
-          if (v is String) await prefs.setString(entry.key, v);
-          else if (v is bool) await prefs.setBool(entry.key, v);
-          else if (v is int) await prefs.setInt(entry.key, v);
-          else if (v is double) await prefs.setDouble(entry.key, v);
-          else if (v is List<String>) await prefs.setStringList(entry.key, v);
-        }
-        if (filesCommitted && await committed.exists()) await committed.delete(recursive: true);
-        rethrow;
-      } finally {
-        if (await staging.exists()) await staging.delete(recursive: true);
+      String? resolveAttachment(String oldPath) {
+        if (oldPath.isEmpty) return null;
+        final normalized = p.posix.normalize(oldPath.replaceAll('\\', '/'));
+        if (restoredPaths.containsKey(normalized))
+          return restoredPaths[normalized];
+        final matches = restoredPaths.entries
+            .where(
+                (e) => p.posix.basename(e.key) == p.posix.basename(normalized))
+            .toList();
+        return matches.length == 1 ? matches.single.value : null;
       }
-    }
 
-    Future<void> _applyProjectContent(String content) async {
-      try {
-        if (content.trimLeft().startsWith('{')) {
-          final decoded = jsonDecode(content);
-          if (decoded is! Map) throw const FormatException('Invalid project JSON');
-          // Legacy v1 exports remain importable without changing their meaning.
-          if (decoded['format'] == ProjectArchive.format &&
-              decoded['state'] is Map) {
-            final state = Map<String, dynamic>.from(decoded['state'] as Map);
-            final points = state['points'];
-            if (points is! List) throw const FormatException('Project points missing');
-            _appendImportedPoints(points);
-            if (_track.isEmpty && state['track'] is List) {
-              _loadTrackFromPrefs(jsonEncode(state['track']));
-            }
-            final fields = state['attributes'];
-            if (fields is List) {
-              _projectAttributeNames
-                ..clear()
-                ..addAll(fields.map((value) => value.toString()));
-            }
+      final layerList = state['layers'];
+      final updatedLayers = <Map<String, dynamic>>[];
+      if (layerList is List) {
+        for (final raw in layerList.whereType<Map>()) {
+          final layer = Map<String, dynamic>.from(raw);
+          final oldPath = layer['path']?.toString() ?? '';
+          final identity = layer['archiveAttachment']?.toString() ?? '';
+          final resolved =
+              resolveAttachment(identity.isNotEmpty ? identity : oldPath);
+          layer.remove('archiveAttachment');
+          if (resolved != null) layer['path'] = resolved;
+          final path = layer['path']?.toString() ?? '';
+          if (path.isNotEmpty && !await File(path).exists()) {
+            _unrestored.putIfAbsent(project, () => []).add(layer);
           } else {
-            if (decoded['points'] is! List) {
-              throw const FormatException('Project JSON has no points list.');
-            }
-            _appendImportedPoints(decoded['points'] as List);
-            if (_track.isEmpty && decoded['track'] is List) {
-              _loadTrackFromPrefs(jsonEncode(decoded['track']));
-            }
-            final fields = decoded['attributes'];
-            if (fields is List) {
-              _projectAttributeNames
-                ..clear()
-                ..addAll(fields.map((value) => value.toString()));
-            }
-          }
-        } else {
-          _importCsvText(content);
-        }
-        await _savePointsToPrefs();
-        await _saveSettings();
-        _toast('Project data imported');
-      } on FormatException catch (error) {
-        _toast('Import format error: ${error.message}');
-      } catch (error) {
-        _toast('Project import failed: $error');
-      }
-    }
-
-    void _importCsvText(String content) {
-      final rows = const LineSplitter()
-          .convert(content)
-          .where((row) => row.trim().isNotEmpty)
-          .toList();
-      if (rows.length < 2) throw const FormatException('CSV has no data rows.');
-      final headers = _parseCsvRow(rows.first)
-          .map((value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''))
-          .toList();
-      final latIndex = headers.indexWhere(
-        (header) => header == 'latitude' || header == 'lat',
-      );
-      final lonIndex = headers.indexWhere(
-        (header) => header == 'longitude' || header == 'lon' || header == 'long',
-      );
-      final northIndex = headers.indexWhere(
-        (header) => header == 'northing45n' || header == 'northing' || header == 'north',
-      );
-      final eastIndex = headers.indexWhere(
-        (header) => header == 'easting45n' || header == 'easting' || header == 'east',
-      );
-      if ((latIndex < 0 || lonIndex < 0) &&
-          (northIndex < 0 || eastIndex < 0)) {
-        throw const FormatException(
-          'CSV needs Latitude/Longitude or Northing/Easting columns.',
-        );
-      }
-      var accepted = 0;
-      var rejected = 0;
-      for (final row in rows.skip(1)) {
-        final values = _parseCsvRow(row);
-        final nameIndex = headers.indexWhere(
-          (header) => header == 'name' || header == 'pointid' || header == 'id',
-        );
-        final remarkIndex = headers.indexWhere(
-          (header) => header == 'remarks' || header == 'remark' || header == 'description',
-        );
-        double? lat;
-        double? lon;
-        if (latIndex >= 0 &&
-            lonIndex >= 0 &&
-            latIndex < values.length &&
-            lonIndex < values.length) {
-          lat = double.tryParse(values[latIndex]);
-          lon = double.tryParse(values[lonIndex]);
-        }
-        if ((lat == null || lon == null) &&
-            northIndex >= 0 &&
-            eastIndex >= 0 &&
-            northIndex < values.length &&
-            eastIndex < values.length) {
-          final north = double.tryParse(values[northIndex]);
-          final east = double.tryParse(values[eastIndex]);
-          if (north != null && east != null) {
-            final converted = SurveyUnits.utmToLatLon(north, east);
-            lat = converted[0];
-            lon = converted[1];
+            updatedLayers.add(layer);
           }
         }
-        final name = nameIndex >= 0 && nameIndex < values.length
-            ? values[nameIndex]
-            : '';
-        final remarks = remarkIndex >= 0 && remarkIndex < values.length
-            ? values[remarkIndex]
-            : '';
-        if (lat == null ||
-            lon == null ||
-            !lat.isFinite ||
-            !lon.isFinite ||
-            !inBihar(lat, lon)) {
-          rejected++;
-          continue;
-        }
-        String cell(bool Function(String) match) {
-          final i = headers.indexWhere(match);
-          return i >= 0 && i < values.length ? values[i].trim() : '';
-        }
-        final q = cell((h) => h == 'quality' || h == 'q' || h == 'fixquality');
-        _addManualPoint(
-          name.isEmpty ? _nextName('P') : name,
-          lat,
-          lon,
-          remarks: remarks,
-          alt: double.tryParse(cell((h) => h.startsWith('elev') || h.startsWith('alt'))) ?? 0.0,
-          quality: q.isEmpty ? 'MANUAL' : q,
-          persist: false,
-        );
-        accepted++;
       }
-      if (accepted == 0) {
-        throw FormatException(
-            'No valid Bihar points; $rejected rows rejected.');
-      }
-      if (rejected > 0) {
-        unawaited(showDialog<void>(
-          context: context,
-          builder: (d) => AlertDialog(
-            title: const Text('CSV import'),
-            content: Text('$accepted points imported, $rejected rows rejected '
-                '(invalid or outside Bihar).'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(d), child: const Text('OK'))
-            ],
-          ),
-        ));
-      }
-    }
-
-    void _appendImportedPoints(List<dynamic> points) {
-      var imported = 0;
-      for (final value in points) {
-        if (value is! Map) continue;
-        final lat = (value['lat'] as num?)?.toDouble();
-        final lon = (value['lon'] as num?)?.toDouble();
-        if (lat == null ||
-            lon == null ||
-            !lat.isFinite ||
-            !lon.isFinite ||
-            lat.abs() > 90 ||
-            lon.abs() > 180) {
-          continue;
-        }
-        final attributes = value['attributes'];
-        _addManualPoint(
-          value['name']?.toString().trim().isNotEmpty == true
-              ? value['name'].toString()
-              : _nextName('P'),
-          lat,
-          lon,
-          remarks: value['remarks']?.toString() ?? '',
-          alt: double.tryParse('${value['alt']}') ?? 0.0,
-          quality: value['q']?.toString() ?? 'MANUAL',
-          attributes: attributes is Map
-              ? attributes.map(
-                  (key, entry) =>
-                      MapEntry(key.toString(), entry.toString()),
-                )
-              : const <String, String>{},
-        persist: false,
-        );
-        imported++;
-      }
-      if (imported == 0) throw const FormatException('No valid points found.');
-    }
-
-    Future<void> _saveTemplate() async {
-      final name = TextEditingController();
+      final track = state['track'];
+      final attributes = state['attributes'];
+      final styles = state['markerStyles'];
+      final colors = styles is Map ? styles['colors'] : null;
+      final icons = styles is Map ? styles['icons'] : null;
+      final writes = <String, Object>{
+        'pts_$project': jsonEncode(points),
+        'track_$project': jsonEncode(track ?? []),
+        'track_name_$project': state['trackName']?.toString() ?? 'Track',
+        'track_remarks_$project': state['trackRemarks']?.toString() ?? '',
+        'project_name': project,
+        'project_attributes_$project':
+            jsonEncode(attributes is List ? attributes : <String>[]),
+        'imported_layers_$project': jsonEncode(updatedLayers),
+        'recorded_features_$project':
+            state['recordedFeatures']?.toString() ?? '[]',
+      };
+      if (state['company'] != null)
+        writes['company_name'] = state['company'].toString();
+      var photoJson = state['photos']?.toString() ?? '[]';
       try {
-      final templateName = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Save Survey Template'),
-          content: TextField(
-            controller: name,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: 'Template name'),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, name.text.trim()),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      );
-      name.dispose();
-      if (templateName == null || templateName.trim().isEmpty) return;
-      final prefs = await SharedPreferences.getInstance();
-      final template = await _projectJson();
-      await prefs.setString('template_${templateName.trim()}', template);
-      final names = prefs.getStringList('survey_templates') ?? [];
-      if (!names.contains(templateName.trim())) {
-        names.add(templateName.trim());
-        await prefs.setStringList('survey_templates', names);
-      }
-      _toast('Template saved: ${templateName.trim()}');
-      } finally {
-        name.dispose();
-      }
-    }
-
-    Future<void> _exportTemplate({bool share = false}) async {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final templateName = await showDialog<String>(
-          context: context,
-          builder: (ctx) {
-            final names = prefs.getStringList('survey_templates') ?? [];
-            return AlertDialog(
-              title: const Text('Select Template'),
-              content: SizedBox(
-                width: double.infinity,
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.description, color: Colors.cyanAccent),
-                      title: const Text('Current Project Template'),
-                      subtitle: Text('$_projectName (${_projectAttributeNames.length} fields)'),
-                      onTap: () => Navigator.pop(ctx, '__CURRENT__'),
-                    ),
-                    for (final name in names)
-                      ListTile(
-                        dense: true,
-                        title: Text(name),
-                        onTap: () => Navigator.pop(ctx, name),
-                      ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Close'),
-                ),
-              ],
-            );
-          },
-        );
-        if (templateName == null) return;
-        final isCurrent = templateName == '__CURRENT__';
-        final json = isCurrent
-            ? await _projectJson()
-            : prefs.getString('template_$templateName');
-        if (json == null) throw StateError('Saved template data is missing');
-        final safeTpl = (isCurrent ? 'schema' : templateName)
-            .replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
-        final file = File(
-          '${(await _exportDir()).path}/${_safeFilePrefix()}_$safeTpl.template.json',
-        );
-        await file.writeAsString(json);
-        if (share) {
-          await Share.shareXFiles(
-            [XFile(file.path)],
-            subject: '$templateName Survey Template',
-          );
-        } else {
-          _toastShare('Template exported', file.path);
-        }
-      } catch (error) {
-        _toast('Template export failed: $error');
-      }
-    }
-
-    Future<void> _importTemplate() async {
-      if (_projectLocked) {
-        _showProjectLockedAlert();
-        return;
-      }
-      try {
-        final content = await _pickTextFile(['json']);
-        if (content == null) return;
-        final decoded = jsonDecode(content);
-        if (decoded is! Map || decoded['points'] is! List) {
-          throw const FormatException('Template JSON has no points list.');
-        }
-        _appendImportedPoints(decoded['points'] as List);
-        await _savePointsToPrefs();
-        _toast('Template points added to $_projectName');
-      } on FormatException catch (error) {
-        _toast('Template format error: ${error.message}');
-      } catch (error) {
-        _toast('Template import failed: $error');
-      }
-    }
-
-    Future<void> _showFtpUploadDialog() async {
-      final host = TextEditingController();
-      final port = TextEditingController(text: '21');
-      final username = TextEditingController();
-      final password = TextEditingController();
-      final remotePath = TextEditingController(
-        text: '${_safeFilePrefix()}_project.json',
-      );
-      final values = await showDialog<List<String>>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Upload Project to FTP'),
-          content: SizedBox(
-            width: double.infinity,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final entry in [
-                    (host, 'FTP host'),
-                    (port, 'Port'),
-                    (username, 'Username'),
-                    (password, 'Password'),
-                    (remotePath, 'Remote file path'),
-                  ])
-                    TextField(
-                      controller: entry.$1,
-                      obscureText: entry.$2 == 'Password',
-                      keyboardType: entry.$2 == 'Port'
-                          ? TextInputType.number
-                          : TextInputType.text,
-                      decoration: InputDecoration(
-                        labelText: entry.$2,
-                        isDense: true,
-                      ),
-                    ),
-                  const Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: Text(
-                      'Standard FTP does not encrypt credentials or project data. Use only a trusted network.',
-                      style: TextStyle(fontSize: 11, color: Colors.orangeAccent),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, [
-                host.text.trim(),
-                port.text.trim(),
-                username.text,
-                password.text,
-                remotePath.text.trim(),
-              ]),
-              child: const Text('Upload'),
-            ),
-          ],
-        ),
-      );
-      host.dispose();
-      port.dispose();
-      username.dispose();
-      password.dispose();
-      remotePath.dispose();
-      if (values == null) return;
-      if (values[0].isEmpty ||
-          int.tryParse(values[1]) == null ||
-          values[4].isEmpty) {
-        _toast('Enter a valid FTP host, port, and remote path');
-        return;
-      }
-      await _uploadProjectToFtp(
-        values[0],
-        int.parse(values[1]),
-        values[2],
-        values[3],
-        values[4],
-      );
-    }
-
-    Future<void> _uploadProjectToFtp(
-      String host,
-      int port,
-      String username,
-      String password,
-      String remotePath,
-    ) async {
-      // Plain FTP transmits credentials and survey coordinates without encryption.
-    _toast('Insecure FTP is disabled. Use an HTTPS/SFTP endpoint.');
-    return;
-    Socket? control;
-      Socket? data;
-      StreamIterator<String>? replies;
-      try {
-        control = await Socket.connect(
-          host,
-          port,
-          timeout: const Duration(seconds: 12),
-        );
-        replies = StreamIterator<String>(
-          control
-              .cast<List<int>>()
-              .transform(utf8.decoder)
-              .transform(const LineSplitter()),
-        );
-
-        Future<String> readReply() async {
-          if (!await replies!.moveNext()) {
-            throw const SocketException('FTP server closed the connection');
-          }
-          var line = replies.current;
-          if (line.length >= 4 && line[3] == '-') {
-            final code = line.substring(0, 3);
-            do {
-              if (!await replies!.moveNext()) {
-                throw const SocketException('FTP server closed the connection');
+        final photoRows = jsonDecode(photoJson);
+        if (photoRows is List) {
+          for (final row in photoRows.whereType<Map>()) {
+            final identity = row['archiveAttachment']?.toString() ?? '';
+            final resolvedIdentity = resolveAttachment(identity);
+            row.remove('archiveAttachment');
+            row.remove('archiveSidecarAttachment');
+            for (final key in const ['path', 'file', 'imagePath']) {
+              if (resolvedIdentity != null) {
+                row[key] = resolvedIdentity;
+                break;
               }
-              line = replies.current;
-            } while (!line.startsWith('$code '));
+              final resolved = resolveAttachment(row[key]?.toString() ?? '');
+              if (resolved != null) row[key] = resolved;
+            }
           }
-          return line;
+          photoJson = jsonEncode(photoRows);
         }
-
-        Future<String> command(String value) async {
-          control!.write('$value\r\n');
-          await control.flush();
-          return readReply();
-        }
-
-        final greeting = await readReply();
-        if (!greeting.startsWith('220')) {
-          throw StateError('FTP greeting rejected: $greeting');
-        }
-        var response = await command('USER $username');
-        if (response.startsWith('331')) {
-          response = await command('PASS $password');
-        }
-        if (!response.startsWith('230')) {
-          throw StateError('FTP login failed: $response');
-        }
-        response = await command('TYPE I');
-        if (!response.startsWith('200')) {
-          throw StateError('FTP binary mode failed: $response');
-        }
-        response = await command('PASV');
-        final match = RegExp(
-          r'\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)',
-        ).firstMatch(response);
-        if (!response.startsWith('227') || match == null) {
-          throw StateError('FTP passive mode failed: $response');
-        }
-        final dataPort =
-            int.parse(match.group(5)!) * 256 + int.parse(match.group(6)!);
-        data = await Socket.connect(
-          host,
-          dataPort,
-          timeout: const Duration(seconds: 12),
-        );
-        response = await command('STOR $remotePath');
-        if (!response.startsWith('125') && !response.startsWith('150')) {
-          throw StateError('FTP upload could not start: $response');
-        }
-        data.add(utf8.encode(await _projectJson()));
-        await data.flush();
-        await data.close();
-        data = null;
-        response = await readReply();
-        if (!response.startsWith('226') && !response.startsWith('250')) {
-          throw StateError('FTP upload failed: $response');
-        }
-        await command('QUIT');
-        _toast('Project uploaded to FTP');
-      } catch (error) {
-        _toast('FTP upload failed: $error');
-      } finally {
-        await replies?.cancel();
-        data?.destroy();
-        control?.destroy();
+      } catch (_) {
+        throw const FormatException('Photo records in archive are invalid');
       }
+      writes['photo_records_$project'] = photoJson;
+      if (colors is List) writes['mcolors_$project'] = colors.join(',');
+      if (icons is List) writes['micons_$project'] = icons.join(',');
+      final settings = state['settings'];
+      if (settings is Map) {
+        for (final entry in settings.entries) {
+          final key = entry.key;
+          final value = entry.value;
+          if (key is String && key != 'ai_api_key' && value is String)
+            writes[key] = value;
+          else if (key is String &&
+              key != 'ai_api_key' &&
+              (value is bool ||
+                  value is int ||
+                  value is double ||
+                  value is List<String>)) writes[key] = value as Object;
+        }
+      }
+      final calibration = state['calibration'];
+      if (calibration is Map) {
+        for (final entry in calibration.entries) {
+          if (entry.key is String && entry.value is num)
+            writes[entry.key as String] = (entry.value as num).toDouble();
+        }
+      }
+      for (final entry in writes.entries) {
+        final v = entry.value;
+        if (v is String)
+          await prefs.setString(entry.key, v);
+        else if (v is bool)
+          await prefs.setBool(entry.key, v);
+        else if (v is int)
+          await prefs.setInt(entry.key, v);
+        else if (v is double)
+          await prefs.setDouble(entry.key, v);
+        else if (v is List<String>) await prefs.setStringList(entry.key, v);
+      }
+      if (!mounted) return;
+      setState(() {
+        _projectName = project;
+        _companyName = state['company']?.toString() ?? _companyName;
+        _trackName = state['trackName']?.toString() ?? _trackName;
+        _trackRemarks = state['trackRemarks']?.toString() ?? _trackRemarks;
+        _savedPoints.clear();
+        _savedNames.clear();
+        _savedAlts.clear();
+        _savedQualities.clear();
+        _savedRemarks.clear();
+        _savedAttributes.clear();
+        _appendImportedPoints(points);
+        _loadTrackFromPrefs(jsonEncode(track ?? []));
+        _projectAttributeNames
+          ..clear()
+          ..addAll(attributes is List
+              ? attributes.map((v) => '$v')
+              : const <String>[]);
+        _savedMarkerColors
+          ..clear()
+          ..addAll(colors is List
+              ? colors.whereType<num>().map((v) => v.toInt())
+              : const <int>[]);
+        _savedMarkerIcons
+          ..clear()
+          ..addAll(icons is List ? icons.map((v) => '$v') : const <String>[]);
+      });
+      await _restorePhotoLayers(project);
+      await _restoreRecordedGeometryLayers(project);
+      await _restoreProjectImportedLayers(project);
+      _toast(_unrestored[project]?.isNotEmpty == true
+          ? 'Archive restored with ${_unrestored[project]!.length} missing layer(s)'
+          : 'Complete project archive restored');
+    } catch (_) {
+      // Restore preferences to the exact pre-restore snapshot.
+      for (final key in prefs.getKeys().difference(oldKeys)) {
+        await prefs.remove(key);
+      }
+      for (final entry in oldPrefs.entries) {
+        final v = entry.value;
+        if (v is String)
+          await prefs.setString(entry.key, v);
+        else if (v is bool)
+          await prefs.setBool(entry.key, v);
+        else if (v is int)
+          await prefs.setInt(entry.key, v);
+        else if (v is double)
+          await prefs.setDouble(entry.key, v);
+        else if (v is List<String>) await prefs.setStringList(entry.key, v);
+      }
+      if (filesCommitted && await committed.exists())
+        await committed.delete(recursive: true);
+      rethrow;
+    } finally {
+      if (await staging.exists()) await staging.delete(recursive: true);
     }
+  }
+
+  Future<void> _applyProjectContent(String content) async {
+    try {
+      if (content.trimLeft().startsWith('{')) {
+        final decoded = jsonDecode(content);
+        if (decoded is! Map)
+          throw const FormatException('Invalid project JSON');
+        // Legacy v1 exports remain importable without changing their meaning.
+        if (decoded['format'] == ProjectArchive.format &&
+            decoded['state'] is Map) {
+          final state = Map<String, dynamic>.from(decoded['state'] as Map);
+          final points = state['points'];
+          if (points is! List)
+            throw const FormatException('Project points missing');
+          _appendImportedPoints(points);
+          if (_track.isEmpty && state['track'] is List) {
+            _loadTrackFromPrefs(jsonEncode(state['track']));
+          }
+          final fields = state['attributes'];
+          if (fields is List) {
+            _projectAttributeNames
+              ..clear()
+              ..addAll(fields.map((value) => value.toString()));
+          }
+        } else {
+          if (decoded['points'] is! List) {
+            throw const FormatException('Project JSON has no points list.');
+          }
+          _appendImportedPoints(decoded['points'] as List);
+          if (_track.isEmpty && decoded['track'] is List) {
+            _loadTrackFromPrefs(jsonEncode(decoded['track']));
+          }
+          final fields = decoded['attributes'];
+          if (fields is List) {
+            _projectAttributeNames
+              ..clear()
+              ..addAll(fields.map((value) => value.toString()));
+          }
+        }
+      } else {
+        _importCsvText(content);
+      }
+      await _savePointsToPrefs();
+      await _saveSettings();
+      _toast('Project data imported');
+    } on FormatException catch (error) {
+      _toast('Import format error: ${error.message}');
+    } catch (error) {
+      _toast('Project import failed: $error');
+    }
+  }
+
+  void _importCsvText(String content) {
+    final rows = const LineSplitter()
+        .convert(content)
+        .where((row) => row.trim().isNotEmpty)
+        .toList();
+    if (rows.length < 2) throw const FormatException('CSV has no data rows.');
+    final headers = _parseCsvRow(rows.first)
+        .map(
+            (value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''))
+        .toList();
+    final latIndex = headers.indexWhere(
+      (header) => header == 'latitude' || header == 'lat',
+    );
+    final lonIndex = headers.indexWhere(
+      (header) => header == 'longitude' || header == 'lon' || header == 'long',
+    );
+    final northIndex = headers.indexWhere(
+      (header) =>
+          header == 'northing45n' || header == 'northing' || header == 'north',
+    );
+    final eastIndex = headers.indexWhere(
+      (header) =>
+          header == 'easting45n' || header == 'easting' || header == 'east',
+    );
+    if ((latIndex < 0 || lonIndex < 0) && (northIndex < 0 || eastIndex < 0)) {
+      throw const FormatException(
+        'CSV needs Latitude/Longitude or Northing/Easting columns.',
+      );
+    }
+    var accepted = 0;
+    var rejected = 0;
+    for (final row in rows.skip(1)) {
+      final values = _parseCsvRow(row);
+      final nameIndex = headers.indexWhere(
+        (header) => header == 'name' || header == 'pointid' || header == 'id',
+      );
+      final remarkIndex = headers.indexWhere(
+        (header) =>
+            header == 'remarks' ||
+            header == 'remark' ||
+            header == 'description',
+      );
+      double? lat;
+      double? lon;
+      if (latIndex >= 0 &&
+          lonIndex >= 0 &&
+          latIndex < values.length &&
+          lonIndex < values.length) {
+        lat = double.tryParse(values[latIndex]);
+        lon = double.tryParse(values[lonIndex]);
+      }
+      if ((lat == null || lon == null) &&
+          northIndex >= 0 &&
+          eastIndex >= 0 &&
+          northIndex < values.length &&
+          eastIndex < values.length) {
+        final north = double.tryParse(values[northIndex]);
+        final east = double.tryParse(values[eastIndex]);
+        if (north != null && east != null) {
+          final converted = SurveyUnits.utmToLatLon(north, east);
+          lat = converted[0];
+          lon = converted[1];
+        }
+      }
+      final name =
+          nameIndex >= 0 && nameIndex < values.length ? values[nameIndex] : '';
+      final remarks = remarkIndex >= 0 && remarkIndex < values.length
+          ? values[remarkIndex]
+          : '';
+      if (lat == null ||
+          lon == null ||
+          !lat.isFinite ||
+          !lon.isFinite ||
+          !inBihar(lat, lon)) {
+        rejected++;
+        continue;
+      }
+      String cell(bool Function(String) match) {
+        final i = headers.indexWhere(match);
+        return i >= 0 && i < values.length ? values[i].trim() : '';
+      }
+
+      final q = cell((h) => h == 'quality' || h == 'q' || h == 'fixquality');
+      _addManualPoint(
+        name.isEmpty ? _nextName('P') : name,
+        lat,
+        lon,
+        remarks: remarks,
+        alt: double.tryParse(
+                cell((h) => h.startsWith('elev') || h.startsWith('alt'))) ??
+            0.0,
+        quality: q.isEmpty ? 'MANUAL' : q,
+        persist: false,
+      );
+      accepted++;
+    }
+    if (accepted == 0) {
+      throw FormatException('No valid Bihar points; $rejected rows rejected.');
+    }
+    if (rejected > 0) {
+      unawaited(showDialog<void>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('CSV import'),
+          content: Text('$accepted points imported, $rejected rows rejected '
+              '(invalid or outside Bihar).'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(d), child: const Text('OK'))
+          ],
+        ),
+      ));
+    }
+  }
+
+  void _appendImportedPoints(List<dynamic> points) {
+    var imported = 0;
+    for (final value in points) {
+      if (value is! Map) continue;
+      final lat = (value['lat'] as num?)?.toDouble();
+      final lon = (value['lon'] as num?)?.toDouble();
+      if (lat == null ||
+          lon == null ||
+          !lat.isFinite ||
+          !lon.isFinite ||
+          lat.abs() > 90 ||
+          lon.abs() > 180) {
+        continue;
+      }
+      final attributes = value['attributes'];
+      _addManualPoint(
+        value['name']?.toString().trim().isNotEmpty == true
+            ? value['name'].toString()
+            : _nextName('P'),
+        lat,
+        lon,
+        remarks: value['remarks']?.toString() ?? '',
+        alt: double.tryParse('${value['alt']}') ?? 0.0,
+        quality: value['q']?.toString() ?? 'MANUAL',
+        attributes: attributes is Map
+            ? attributes.map(
+                (key, entry) => MapEntry(key.toString(), entry.toString()),
+              )
+            : const <String, String>{},
+        persist: false,
+      );
+      imported++;
+    }
+    if (imported == 0) throw const FormatException('No valid points found.');
+  }
+
   // ---- FIX70 Helpers: LG290P NMEA checksum, Track Sheet, Unified Import, Smart Battery ----
   String _withNmeaChecksum(String body) {
     final raw = body.startsWith('\$') ? body.substring(1) : body;
@@ -5091,7 +4835,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
 
     transmit();
     var attempts = 0;
-    _lg290pAckTimer = Timer.periodic(const Duration(milliseconds: 600), (timer) {
+    _lg290pAckTimer =
+        Timer.periodic(const Duration(milliseconds: 600), (timer) {
       if (!mounted || gen != _lg290pConfigGen || !_roverConnected) {
         timer.cancel();
         if (identical(_lg290pAckTimer, timer)) _lg290pAckTimer = null;
@@ -5141,9 +4886,13 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         _batteryStage = nextStage;
         _lowPowerMode = nextStage > 0 || _batteryLevel < 15;
         if (nextStage == 1) {
-          SurveyAI.info('Battery Optimizer', 'Idle 3m — low-power throttle enabled', source: 'Power');
+          SurveyAI.info(
+              'Battery Optimizer', 'Idle 3m — low-power throttle enabled',
+              source: 'Power');
         } else if (nextStage == 2) {
-          SurveyAI.info('Battery Optimizer', 'Deep sleep 10m — minimal power draw', source: 'Power');
+          SurveyAI.info(
+              'Battery Optimizer', 'Deep sleep 10m — minimal power draw',
+              source: 'Power');
         }
       }
     });
@@ -5161,8 +4910,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SwitchListTile(
-                  secondary: const Icon(Icons.timeline, color: Colors.greenAccent),
-                  title: const Text('Track Recording', style: TextStyle(fontWeight: FontWeight.bold)),
+                  secondary:
+                      const Icon(Icons.timeline, color: Colors.greenAccent),
+                  title: const Text('Track Recording',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text('${_track.length} track points'),
                   value: _trackRecord,
                   onChanged: (v) {
@@ -5186,7 +4937,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.delete_sweep, color: Colors.redAccent),
+                  leading:
+                      const Icon(Icons.delete_sweep, color: Colors.redAccent),
                   title: const Text('Clear Track'),
                   enabled: _track.isNotEmpty && !_projectLocked,
                   onTap: () {
@@ -5203,80 +4955,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  void _setDrawingMode(bool drawing) {
-    setState(() {
-      _drawingMode = drawing;
-      _tabIndex = 2;
-      if (!drawing) _mapTool = '';
-      _toolNonce++;
-    });
-    if (drawing) _toast('Drawing mode enabled — select a drawing tool');
-  }
-
-  Future<void> _showSettingsDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          title: const Text('Settings'),
-          content: SizedBox(
-            width: double.infinity,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.square_foot, color: Colors.greenAccent),
-                    title: const Text('Units'),
-                    subtitle: Text(
-                      SurveySettings.unitCategory == 'area'
-                          ? '${SurveySettings.areaUnit}'
-                          : 'Length: ${SurveySettings.lengthUnitLabel}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _showSurveyUnitsDialog();
-                    },
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.auto_awesome, color: Colors.cyanAccent),
-                    title: const Text('AI Co-Pilot'),
-                    subtitle: const Text(
-                      'Hindi alerts · Voice · Cloud API key',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onTap: () => showSurveyAiSettingsDialog(ctx),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.height),
-                    title: const Text('Antenna height'),
-                    subtitle: Text('${_instrumentHeightCtrl.text} m'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _showAntennaHeightDialog();
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
         ),
       ),
     );
@@ -5301,39 +4979,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     );
   }
 
-  Future<void> _showUiModeDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('UI Mode'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            RadioListTile<bool>(
-              dense: true,
-              title: const Text('Map Mode'),
-              value: false,
-              groupValue: _drawingMode,
-              onChanged: (_) {
-                Navigator.pop(ctx);
-                _setDrawingMode(false);
-              },
-            ),
-            RadioListTile<bool>(
-              dense: true,
-              title: const Text('Drawing Mode'),
-              value: true,
-              groupValue: _drawingMode,
-              onChanged: (_) {
-                Navigator.pop(ctx);
-                _setDrawingMode(true);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
   void _startStakeout(int i) {
     setState(() {
       _mapTool = 'stakeout';
@@ -5469,28 +5114,28 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
-                          icon: Icon(
-                            _markerIconFor(i),
-                            color: _markerColorFor(i),
-                          ),
-                          tooltip: 'Stakeout',
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _startStakeout(i);
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.palette_outlined,
-                            color: Colors.cyanAccent,
-                            size: 20,
-                          ),
-                          tooltip: 'Marker Color & Icon',
-                          onPressed: () async {
-                            await _pickMarkerStyle(ctx, i);
-                            setModal(() {});
-                          },
-                        ),
+                                  icon: Icon(
+                                    _markerIconFor(i),
+                                    color: _markerColorFor(i),
+                                  ),
+                                  tooltip: 'Stakeout',
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _startStakeout(i);
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.palette_outlined,
+                                    color: Colors.cyanAccent,
+                                    size: 20,
+                                  ),
+                                  tooltip: 'Marker Color & Icon',
+                                  onPressed: () async {
+                                    await _pickMarkerStyle(ctx, i);
+                                    setModal(() {});
+                                  },
+                                ),
                                 if (!pickForStakeout && !_projectLocked)
                                   IconButton(
                                     icon: const Icon(
@@ -5635,7 +5280,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                   return;
                 }
                 final k = (turnRight ? 1.0 : -1.0) * distM / len;
-                final ll = SurveyUnits.utmToLatLon(b[0] - dE * k, b[1] + dN * k);
+                final ll =
+                    SurveyUnits.utmToLatLon(b[0] - dE * k, b[1] + dN * k);
                 final newLat = ll[0], newLon = ll[1];
 
                 final target = LatLng(newLat, newLon);
@@ -5684,7 +5330,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       try {
         return await _bluetooth.bondedDevices ?? [];
       } catch (_) {
-        _toast('Bluetooth बंद है या उपलब्ध नहीं। Bluetooth चालू करके दोबारा कोशिश करें।');
+        _toast(
+            'Bluetooth बंद है या उपलब्ध नहीं। Bluetooth चालू करके दोबारा कोशिश करें।');
         return null;
       }
     }();
@@ -5730,50 +5377,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
               ),
       ),
     );
-  }
-
-  Future<void> _showAntennaHeightDialog() async {
-    final controller = TextEditingController(
-      text: _instrumentHeightCtrl.text,
-    );
-    final height = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Antenna Height Setup'),
-        content: SizedBox(
-          width: double.infinity,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Instrument height (m)',
-              helperText: 'Measured from survey point to antenna reference',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (height == null) return;
-    final value = double.tryParse(height);
-    if (value == null || !value.isFinite || value < 0 || value > 20) {
-      _toast('Enter a valid antenna height between 0 and 20 m');
-      return;
-    }
-    _instrumentHeightCtrl.text = value.toStringAsFixed(3);
-    await _saveSettings();
-    if (mounted) setState(() {});
   }
 
   Future<void> _showNmeaMonitor() async {
@@ -5859,8 +5462,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       await photoFile.writeAsBytes(bytes, flush: true);
       var exifTagged = false;
       try {
-        exifTagged =
-            await _cameraChannel.invokeMethod<bool>('tagExif', {
+        exifTagged = await _cameraChannel.invokeMethod<bool>('tagExif', {
               'path': photoFile.path,
               'latitude': latitude,
               'longitude': longitude,
@@ -5891,10 +5493,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
           if (decoded is List) {
             savedPhotos.addAll(
               decoded.whereType<Map>().map(
-                (entry) => entry.map(
-                  (key, value) => MapEntry(key.toString(), value),
-                ),
-              ),
+                    (entry) => entry.map(
+                      (key, value) => MapEntry(key.toString(), value),
+                    ),
+                  ),
             );
           }
         } on FormatException {
@@ -5902,7 +5504,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         }
       }
       savedPhotos.add({
-        'name': '$name (${latitude.toStringAsFixed(7)}, ${longitude.toStringAsFixed(7)})',
+        'name':
+            '$name (${latitude.toStringAsFixed(7)}, ${longitude.toStringAsFixed(7)})',
         'path': photoFile.path,
         ...metadata,
       });
@@ -5940,7 +5543,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       _toast('Camera is unavailable in this Android build');
     }
   }
-
 
   // FIX66: every project owns its imported map / CAD layers (DXF, KML, KMZ,
   // PDF, GeoJSON, MBTiles, images) next to its recorded points.
@@ -6000,13 +5602,15 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
             if (!p.isWithin(dir.path, layer.sourcePath)) {
               final src = File(layer.sourcePath);
               if (await src.exists()) {
-                layer.sourcePath = await storeByContent(layer.sourcePath, dir.path);
+                layer.sourcePath =
+                    await storeByContent(layer.sourcePath, dir.path);
               }
             }
             final record = mapLayerToProjectJson(layer);
             if (record != null) list.add(record);
           }
-          for (final item in _unrestored[name] ?? const <Map<String, dynamic>>[]) {
+          for (final item
+              in _unrestored[name] ?? const <Map<String, dynamic>>[]) {
             if (!list.any((record) => record['path'] == item['path'])) {
               list.add(Map<String, dynamic>.from(item));
             }
@@ -6089,8 +5693,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     final oldPhotoLayers = _layers.layers
         .where(
           (layer) =>
-              layer.kind == LayerKind.image &&
-              layer.name.startsWith('Photo_'),
+              layer.kind == LayerKind.image && layer.name.startsWith('Photo_'),
         )
         .toList();
     for (final layer in oldPhotoLayers) {
@@ -6146,7 +5749,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   Future<void> _saveRecordedGeometryLayers() async {
     final prefs = await SharedPreferences.getInstance();
     final features = <Map<String, dynamic>>[];
-    for (final layer in _layers.layers.where((item) => item.isRecordedFeature)) {
+    for (final layer
+        in _layers.layers.where((item) => item.isRecordedFeature)) {
       if (layer.polygons.isNotEmpty) {
         features.add({
           'name': layer.name,
@@ -6184,9 +5788,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   }
 
   Future<void> _restoreRecordedGeometryLayers(String projectName) async {
-    for (final layer in _layers.layers
-        .where((item) => item.isRecordedFeature)
-        .toList()) {
+    for (final layer
+        in _layers.layers.where((item) => item.isRecordedFeature).toList()) {
       _layers.remove(layer);
     }
     final prefs = await SharedPreferences.getInstance();
@@ -6200,62 +5803,62 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       }
       for (final item in decoded) {
         try {
-        if (item is! Map) throw const FormatException('Bad feature');
-        final rawPoints = item['points'];
-        if (rawPoints is! List) throw const FormatException('Bad points');
-        final points = <LatLng>[];
-        for (final value in rawPoints) {
-          if (value is! List || value.length < 2) continue;
-          final latitude = (value[0] as num?)?.toDouble();
-          final longitude = (value[1] as num?)?.toDouble();
-          if (latitude == null ||
-              longitude == null ||
-              !latitude.isFinite ||
-              !longitude.isFinite ||
-              latitude.abs() > 90 ||
-              longitude.abs() > 180) {
+          if (item is! Map) throw const FormatException('Bad feature');
+          final rawPoints = item['points'];
+          if (rawPoints is! List) throw const FormatException('Bad points');
+          final points = <LatLng>[];
+          for (final value in rawPoints) {
+            if (value is! List || value.length < 2) continue;
+            final latitude = (value[0] as num?)?.toDouble();
+            final longitude = (value[1] as num?)?.toDouble();
+            if (latitude == null ||
+                longitude == null ||
+                !latitude.isFinite ||
+                !longitude.isFinite ||
+                latitude.abs() > 90 ||
+                longitude.abs() > 180) {
+              damaged = true;
+              continue;
+            }
+            points.add(LatLng(latitude, longitude));
+          }
+          final type = item['type']?.toString();
+          if ((type == 'polygon' && points.length < 3) ||
+              (type == 'line' && points.length < 2)) {
             damaged = true;
             continue;
           }
-          points.add(LatLng(latitude, longitude));
-        }
-        final type = item['type']?.toString();
-        if ((type == 'polygon' && points.length < 3) ||
-            (type == 'line' && points.length < 2)) {
-          damaged = true;
-          continue;
-        }
-        if (type != 'polygon' && type != 'line') {
-          damaged = true;
-          continue;
-        }
-        final layer = MapLayer(
-          id: _layers.nextId(),
-          name: item['name']?.toString() ?? 'Survey Feature',
-          kind: LayerKind.vector,
-        )
-          ..isRecordedFeature = true
-          ..remarks = item['remarks']?.toString() ?? ''
-          ..extent = LatLngBounds.fromPoints(points);
-        if (type == 'polygon') {
-          layer.polygons = [
-            Polygon(
-              points: points,
-              color: Colors.greenAccent.withOpacity(0.2),
-              borderColor: Colors.greenAccent,
-              borderStrokeWidth: 2,
-            ),
-          ];
-        } else {
-          layer.lines = [
-            Polyline(
-              points: points,
-              color: Colors.lightBlueAccent,
-              strokeWidth: 3,
-            ),
-          ];
-        }
-        _layers.add(layer, zoom: false);
+          if (type != 'polygon' && type != 'line') {
+            damaged = true;
+            continue;
+          }
+          final layer = MapLayer(
+            id: _layers.nextId(),
+            name: item['name']?.toString() ?? 'Survey Feature',
+            kind: LayerKind.vector,
+          )
+            ..isRecordedFeature = true
+            ..remarks = item['remarks']?.toString() ?? ''
+            ..extent = LatLngBounds.fromPoints(points);
+          if (type == 'polygon') {
+            layer.polygons = [
+              Polygon(
+                points: points,
+                color: Colors.greenAccent.withOpacity(0.2),
+                borderColor: Colors.greenAccent,
+                borderStrokeWidth: 2,
+              ),
+            ];
+          } else {
+            layer.lines = [
+              Polyline(
+                points: points,
+                color: Colors.lightBlueAccent,
+                strokeWidth: 3,
+              ),
+            ];
+          }
+          _layers.add(layer, zoom: false);
         } on Object {
           damaged = true;
         }
@@ -6265,64 +5868,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       _toast('Saved feature data is invalid: $error');
     }
     if (damaged) await _backupRaw('rec', projectName, raw);
-  }
-
-  Future<void> _showCompassDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Magnetic Compass'),
-        content: SizedBox(
-          width: 280,
-          height: 250,
-          child: StreamBuilder<double>(
-            stream: _compassStream,
-            builder: (ctx, snapshot) {
-              if (snapshot.hasError) {
-                return const Center(
-                  child: Text('Compass sensor is unavailable on this device.'),
-                );
-              }
-              final heading = snapshot.data;
-              if (heading == null) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              return Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Transform.rotate(
-                    angle: -heading * pi / 180,
-                    child: const Icon(
-                      Icons.navigation,
-                      size: 130,
-                      color: Colors.cyanAccent,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${heading.toStringAsFixed(1)}°',
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const Text(
-                    'Magnetic heading',
-                    style: TextStyle(color: Colors.white60, fontSize: 11),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _showAreaCalculator() async {
@@ -6378,7 +5923,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                       unit == 'Square feet'
                           ? value / SurveySettings.sqFtPerSqM
                           : unit == 'Decimal'
-                              ? value * SurveySettings.sqFtPerDecimal / SurveySettings.sqFtPerSqM
+                              ? value *
+                                  SurveySettings.sqFtPerDecimal /
+                                  SurveySettings.sqFtPerSqM
                               : value,
                     ),
                     textAlign: TextAlign.center,
@@ -6537,8 +6084,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                 final start = _savedPoints[pointA];
                 if (mode == 'Inverse') {
                   final end = _savedPoints[pointB];
-                  final a = SurveyUnits.latLonToUtm(start.latitude, start.longitude);
-                  final b = SurveyUnits.latLonToUtm(end.latitude, end.longitude);
+                  final a =
+                      SurveyUnits.latLonToUtm(start.latitude, start.longitude);
+                  final b =
+                      SurveyUnits.latLonToUtm(end.latitude, end.longitude);
                   final dN = b[0] - a[0], dE = b[1] - a[1];
                   final inverseDistance = sqrt(dE * dE + dN * dN);
                   final bearing = (atan2(dE, dN) * 180 / pi + 360) % 360;
@@ -6597,8 +6146,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                     _toast('Enter positive distances');
                     return;
                   }
-                  final along =
-                      (input * input - distanceB * distanceB + length * length) /
+                  final along = (input * input -
+                          distanceB * distanceB +
+                          length * length) /
                       (2 * length);
                   final heightSquared = input * input - along * along;
                   if (heightSquared < 0) {
@@ -6738,8 +6288,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                   }
                   final utm = SurveyUnits.latLonToUtm(a, b);
                   update(() {
-                    output =
-                        'Northing: ${utm[0].toStringAsFixed(3)} m\n'
+                    output = 'Northing: ${utm[0].toStringAsFixed(3)} m\n'
                         'Easting: ${utm[1].toStringAsFixed(3)} m';
                   });
                 } else {
@@ -6752,8 +6301,7 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                     return;
                   }
                   update(() {
-                    output =
-                        'Latitude: ${latLon[0].toStringAsFixed(8)}\n'
+                    output = 'Latitude: ${latLon[0].toStringAsFixed(8)}\n'
                         'Longitude: ${latLon[1].toStringAsFixed(8)}';
                   });
                 }
@@ -6766,77 +6314,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     );
     first.dispose();
     second.dispose();
-  }
-
-  Widget _compactStatusButton(
-    IconData icon,
-    Color color,
-    VoidCallback onTap,
-    String label,
-  ) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        height: 34,
-        constraints: const BoxConstraints(minWidth: 42),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: color),
-            const SizedBox(width: 2),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 12,
-                    height: 1.0,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _statusAction({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required String tip,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: tip,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 24, color: color),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   @override
@@ -7085,7 +6562,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     final save = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(index == null ? 'New Base Station Profile' : 'Edit Base Station Profile'),
+        title: Text(index == null
+            ? 'New Base Station Profile'
+            : 'Edit Base Station Profile'),
         content: SizedBox(
           width: double.infinity,
           child: SingleChildScrollView(
@@ -7127,10 +6606,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
           ListenableBuilder(
             listenable: watched,
             builder: (_, __) => FilledButton(
-              onPressed: [name, host, port, mount]
-                      .every((c) => errorFor(c) == null)
-                  ? () => Navigator.pop(ctx, true)
-                  : null,
+              onPressed:
+                  [name, host, port, mount].every((c) => errorFor(c) == null)
+                      ? () => Navigator.pop(ctx, true)
+                      : null,
               child: const Text('Save'),
             ),
           ),
@@ -7214,8 +6693,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                       ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        selected: _selectedCorsProfile ==
-                            _corsProfiles[i]['name'],
+                        selected:
+                            _selectedCorsProfile == _corsProfiles[i]['name'],
                         title: Text(_corsProfiles[i]['name'] ?? 'BASE'),
                         subtitle: Text(
                           '${_corsProfiles[i]['host'] ?? ''}:${_corsProfiles[i]['port'] ?? ''} / ${_corsProfiles[i]['mount'] ?? ''}',
@@ -7374,22 +6853,22 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   }
 
   Widget _statusLine(String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text(label, style: const TextStyle(color: Colors.white60)),
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(label, style: const TextStyle(color: Colors.white60)),
+            ),
+            Flexible(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
         ),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-      ],
-    ),
-  );
+      );
 
   Future<void> _showSatelliteTable(List<_SatelliteSignal> satellites) async {
     await showDialog<void>(
@@ -7397,7 +6876,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       builder: (ctx) => AlertDialog(
         title: const Text('Satellite Table'),
         content: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 520, maxHeight: MediaQuery.of(ctx).size.height * 0.65),
+          constraints: BoxConstraints(
+              maxWidth: 520, maxHeight: MediaQuery.of(ctx).size.height * 0.65),
           child: SingleChildScrollView(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -7412,18 +6892,26 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                 rows: [
                   for (final sat in satellites)
                     DataRow(cells: [
-                      DataCell(Text(sat.displayId, style: const TextStyle(fontSize: 15))),
-                      DataCell(Text('${sat.elevation.toStringAsFixed(0)}°', style: const TextStyle(fontSize: 15))),
-                      DataCell(Text('${sat.azimuth.toStringAsFixed(0)}°', style: const TextStyle(fontSize: 15))),
-                      DataCell(Text(sat.snr.toStringAsFixed(1), style: const TextStyle(fontSize: 15))),
-                      DataCell(Text(sat.usedInFix ? 'USED' : '—', style: const TextStyle(fontSize: 15))),
+                      DataCell(Text(sat.displayId,
+                          style: const TextStyle(fontSize: 15))),
+                      DataCell(Text('${sat.elevation.toStringAsFixed(0)}°',
+                          style: const TextStyle(fontSize: 15))),
+                      DataCell(Text('${sat.azimuth.toStringAsFixed(0)}°',
+                          style: const TextStyle(fontSize: 15))),
+                      DataCell(Text(sat.snr.toStringAsFixed(1),
+                          style: const TextStyle(fontSize: 15))),
+                      DataCell(Text(sat.usedInFix ? 'USED' : '—',
+                          style: const TextStyle(fontSize: 15))),
                     ]),
                 ],
               ),
             ),
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Close'))
+        ],
       ),
     );
   }
@@ -7437,122 +6925,132 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
           final lat = _fix.lat;
           final lon = _fix.lon;
           final satellites = _currentSkyplotSatellites;
-          final usedCount = satellites
-              .where((satellite) => satellite.usedInFix)
-              .length;
+          final usedCount =
+              satellites.where((satellite) => satellite.usedInFix).length;
           final utm = lat == null || lon == null
               ? null
               : SurveyUnits.latLonToUtm(lat, lon);
           final age = _currentDiffAgeSeconds;
           return AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-        title: const Text('Skyplot', style: TextStyle(fontSize: 18)),
-        content: SizedBox(
-          width: double.infinity,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _statusLine(
-                  'Satellites in view / in use',
-                  '${satellites.length} / $usedCount',
-                ),
-                _statusLine(
-                  'UTC Time',
-                  _fix.utcTime.isEmpty ? '—' : _fix.utcTime,
-                ),
-                _statusLine(
-                  'Lat / Lon',
-                  '${_formatLocation(lat)}, ${_formatLocation(lon)}',
-                ),
-                _statusLine(
-                  'Easting / Northing',
-                  utm == null
-                      ? '—'
-                      : '${utm[1].toStringAsFixed(3)} / ${utm[0].toStringAsFixed(3)} m',
-                ),
-                _statusLine(
-                  'Ortho Ht',
-                  '${_formatLocation(_fix.alt, decimals: 3)} m',
-                ),
-                _statusLine(
-                  'PDOP / HDOP / VDOP',
-                  '${_fix.pdop.toStringAsFixed(2)} / ${_fix.hdop.toStringAsFixed(2)} / ${_fix.vdop.toStringAsFixed(2)}',
-                ),
-                _statusLine(
-                  'Accuracy',
-                  'H ${_fmtFixAcc(_fix, _fix.hAcc)} · '
-                  'V ${_fmtFixAcc(_fix, _fix.vAcc)}',
-                ),
-                _statusLine(
-                  'Age of Differential',
-                  age == null ? '—' : '${age.toStringAsFixed(1)} s',
-                ),
-                _statusLine(
-                  'Base Station Distance',
-                  _corsBaseDistanceKm == null
-                      ? '—'
-                      : SurveySettings.formatSmartDistance(_corsBaseDistanceKm! * 1000),
-                ),
-                const SizedBox(height: 8),
-                Tooltip(
-                  message: 'Tap to open Satellite Table',
-                  child: InkWell(
-                    onTap: () => _showSatelliteTable(satellites),
-                    borderRadius: BorderRadius.circular(112),
-                    child: SizedBox(
-                      width: 224,
-                      height: 224,
-                      child: CustomPaint(painter: _SkyplotPainter(satellites)),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  '● GPS  ▲ GLO  ■ GAL  ◆ BDS  ✱ SBAS  ·  Filled = Used',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: Colors.white70),
-                ),
-                const SizedBox(height: 2),
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+            insetPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+            title: const Text('Skyplot', style: TextStyle(fontSize: 18)),
+            content: SizedBox(
+              width: double.infinity,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.square, size: 9, color: Colors.greenAccent),
-                    SizedBox(width: 3),
-                    Text('≥35', style: TextStyle(fontSize: 12, color: Colors.white70)),
-                    SizedBox(width: 8),
-                    Icon(Icons.square, size: 9, color: Colors.amberAccent),
-                    SizedBox(width: 3),
-                    Text('25–34', style: TextStyle(fontSize: 12, color: Colors.white70)),
-                    SizedBox(width: 8),
-                    Icon(Icons.square, size: 9, color: Colors.lightBlueAccent),
-                    SizedBox(width: 3),
-                    Text('<25 dB-Hz', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                    _statusLine(
+                      'Satellites in view / in use',
+                      '${satellites.length} / $usedCount',
+                    ),
+                    _statusLine(
+                      'UTC Time',
+                      _fix.utcTime.isEmpty ? '—' : _fix.utcTime,
+                    ),
+                    _statusLine(
+                      'Lat / Lon',
+                      '${_formatLocation(lat)}, ${_formatLocation(lon)}',
+                    ),
+                    _statusLine(
+                      'Easting / Northing',
+                      utm == null
+                          ? '—'
+                          : '${utm[1].toStringAsFixed(3)} / ${utm[0].toStringAsFixed(3)} m',
+                    ),
+                    _statusLine(
+                      'Ortho Ht',
+                      '${_formatLocation(_fix.alt, decimals: 3)} m',
+                    ),
+                    _statusLine(
+                      'PDOP / HDOP / VDOP',
+                      '${_fix.pdop.toStringAsFixed(2)} / ${_fix.hdop.toStringAsFixed(2)} / ${_fix.vdop.toStringAsFixed(2)}',
+                    ),
+                    _statusLine(
+                      'Accuracy',
+                      'H ${_fmtFixAcc(_fix, _fix.hAcc)} · '
+                          'V ${_fmtFixAcc(_fix, _fix.vAcc)}',
+                    ),
+                    _statusLine(
+                      'Age of Differential',
+                      age == null ? '—' : '${age.toStringAsFixed(1)} s',
+                    ),
+                    _statusLine(
+                      'Base Station Distance',
+                      _corsBaseDistanceKm == null
+                          ? '—'
+                          : SurveySettings.formatSmartDistance(
+                              _corsBaseDistanceKm! * 1000),
+                    ),
+                    const SizedBox(height: 8),
+                    Tooltip(
+                      message: 'Tap to open Satellite Table',
+                      child: InkWell(
+                        onTap: () => _showSatelliteTable(satellites),
+                        borderRadius: BorderRadius.circular(112),
+                        child: SizedBox(
+                          width: 224,
+                          height: 224,
+                          child:
+                              CustomPaint(painter: _SkyplotPainter(satellites)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      '● GPS  ▲ GLO  ■ GAL  ◆ BDS  ✱ SBAS  ·  Filled = Used',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.white70),
+                    ),
+                    const SizedBox(height: 2),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.square, size: 9, color: Colors.greenAccent),
+                        SizedBox(width: 3),
+                        Text('≥35',
+                            style:
+                                TextStyle(fontSize: 12, color: Colors.white70)),
+                        SizedBox(width: 8),
+                        Icon(Icons.square, size: 9, color: Colors.amberAccent),
+                        SizedBox(width: 3),
+                        Text('25–34',
+                            style:
+                                TextStyle(fontSize: 12, color: Colors.white70)),
+                        SizedBox(width: 8),
+                        Icon(Icons.square,
+                            size: 9, color: Colors.lightBlueAccent),
+                        SizedBox(width: 3),
+                        Text('<25 dB-Hz',
+                            style:
+                                TextStyle(fontSize: 12, color: Colors.white70)),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 74,
+                      child: CustomPaint(
+                        painter: _SignalBarsPainter(satellites),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                    Text(
+                      'Satellite SNR (dB-Hz)',
+                      textAlign: TextAlign.center,
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.white54),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 74,
-                  child: CustomPaint(
-                    painter: _SignalBarsPainter(satellites),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
-                Text(
-                  'Satellite SNR (dB-Hz)',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12, color: Colors.white54),
-                ),
-              ],
+              ),
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
           );
         },
       ),
@@ -7634,7 +7132,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                     ),
                     _statusLine(
                       'Age of Differential',
-                      age == null ? 'Unavailable' : '${age.toStringAsFixed(1)} s',
+                      age == null
+                          ? 'Unavailable'
+                          : '${age.toStringAsFixed(1)} s',
                     ),
                   ],
                 ),
@@ -7718,7 +7218,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                         )
                         .toList(),
                     onChanged: (value) {
-                      if (value != null) updateDialog(() => featureType = value);
+                      if (value != null)
+                        updateDialog(() => featureType = value);
                     },
                   ),
                   _statusLine('Next Point ID', _nextName('P')),
@@ -7737,7 +7238,10 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                         : SurveyUnits.latLonToUtm(
                             _fix.lat!,
                             _fix.lon!,
-                          ).reversed.map((v) => v.toStringAsFixed(3)).join(', '),
+                          )
+                            .reversed
+                            .map((v) => v.toStringAsFixed(3))
+                            .join(', '),
                   ),
                   _statusLine('Accuracy', _fmtFixAcc(_fix, _fix.hAcc)),
                   DropdownButtonFormField<int>(
@@ -7806,7 +7310,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                       final drawingRemarks = remarks.text.trim();
                       Navigator.pop(ctx);
                       setState(() {
-                        _drawingMode = true;
                         _tabIndex = 2;
                       });
                       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -7980,236 +7483,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     minAccuracy.dispose();
   }
 
-  void _openMapMenu(String value) {
-    switch (value) {
-      case 'import':
-        _mapKey.currentState?.openImportMenu();
-        break;
-      case 'distance':
-        _mapKey.currentState?.activateTool('dist');
-        break;
-      case 'area':
-        _mapKey.currentState?.activateTool('area');
-        break;
-      case 'points':
-        _openPointsDatabase();
-        break;
-      case 'project':
-        _openMenuSheet();
-        break;
-      case 'device':
-        _openGnssSheet();
-        break;
-      case 'tools':
-        _openMenuSheet();
-        break;
-      case 'survey':
-        setState(() => _tabIndex = 2);
-        break;
-    }
-  }
-
-
-  Future<void> _showProjectSettings() async {
-    final projectName = TextEditingController(text: _projectName);
-    final companyName = TextEditingController(text: _companyName);
-    final result = await showDialog<({String project, String company})>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Project Settings'),
-        content: SizedBox(
-          width: double.infinity,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: projectName,
-                decoration: const InputDecoration(
-                  labelText: 'Project name',
-                  isDense: true,
-                ),
-              ),
-              TextField(
-                controller: companyName,
-                readOnly: true,
-                decoration: const InputDecoration(
-                  labelText: 'Company name (Locked)',
-                  isDense: true,
-                  suffixIcon: Icon(Icons.lock_outline, size: 16),
-                ),
-              ),
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Coordinate reference'),
-                subtitle: const Text('Bihar standard'),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final project = projectName.text.trim().replaceAll(
-                RegExp(r'[\\/:*?"<>|]'),
-                '_',
-              );
-              final company = companyName.text.trim();
-              if (project.isEmpty || company.isEmpty) return;
-              Navigator.pop(ctx, (project: project, company: company));
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    projectName.dispose();
-    companyName.dispose();
-    if (result == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    if (result.project != _projectName) {
-      await _savePointsToPrefs();
-      final oldName = _projectName;
-      final newExists = prefs.containsKey('pts_${result.project}');
-      if (newExists) {
-        final overwrite = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Replace project?'),
-            content: Text(
-              'A project named ${result.project} already exists. Replace it with the current project data?',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Replace'),
-              ),
-            ],
-          ),
-        );
-        if (overwrite != true) return;
-      }
-      if (_corruptProjects.contains(oldName)) {
-        _toast('Damaged project cannot be renamed');
-        return;
-      }
-      await _saveRecordedGeometryLayers();
-      _projectLayersSaveTimer?.cancel();
-      await _saveProjectImportedLayers();
-      try {
-        final from = await _projectMapsDir(oldName);
-        final to = await _projectMapsDir(result.project);
-        var layers = prefs.getString('imported_layers_$oldName');
-        if (from.path != to.path && await from.exists()) {
-          if (await to.exists()) await to.delete(recursive: true);
-          await from.rename(to.path);
-          String esc(String s) {
-            final j = jsonEncode('$s/');
-            return j.substring(1, j.length - 1);
-          }
-          layers = layers?.replaceAll(esc(from.path), esc(to.path));
-        }
-        for (final key in ['imported_layers_', 'recorded_features_', 'cal_de_', 'cal_dn_', 'cal_on_']) {
-          final v = key == 'imported_layers_' ? layers : prefs.get('$key$oldName');
-          final k = '$key${result.project}';
-          if (v is String) {
-            await prefs.setString(k, v);
-          } else if (v is double) {
-            await prefs.setDouble(k, v);
-          } else if (v is bool) {
-            await prefs.setBool(k, v);
-          } else {
-            await prefs.remove(k);
-          }
-          await prefs.remove('$key$oldName');
-        }
-      } catch (e) {
-        _toast('Rename stopped, map files could not be moved: $e');
-        return;
-      }
-      await prefs.setString('pts_${result.project}', jsonEncode(
-        List.generate(_savedPoints.length, (i) {
-          final point = _savedPoints[i];
-          return {
-            'name': i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
-            'lat': point.latitude,
-            'lon': point.longitude,
-            'alt': i < _savedAlts.length ? _savedAlts[i] : 0.0,
-            'q': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
-            'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
-            'attributes': i < _savedAttributes.length
-                ? _savedAttributes[i]
-                : <String, String>{},
-          };
-        }),
-      ));
-      await prefs.setString(
-        'track_${result.project}',
-        jsonEncode(
-          _track
-              .map((point) => [point.latitude, point.longitude])
-              .toList(),
-        ),
-      );
-      final wasLocked = prefs.getBool('locked_$oldName') ?? false;
-      if (wasLocked) {
-        await prefs.setBool('locked_${result.project}', true);
-      }
-      final oldAttributes =
-          prefs.getString('project_attributes_$oldName') ?? '[]';
-      await prefs.setString(
-        'project_attributes_${result.project}',
-        oldAttributes,
-      );
-      setState(() {
-        _projectName = result.project;
-        _projectLocked = wasLocked;
-        if (oldName != result.project) {
-          _projectAttributeNames
-            ..clear()
-            ..addAll(
-              (jsonDecode(oldAttributes) as List).map((v) => v.toString()),
-            );
-        }
-      });
-      await prefs.setString('project_name', result.project);
-      await prefs.remove('pts_$oldName');
-      await prefs.remove('track_$oldName');
-      await prefs.setString(
-        'track_name_${result.project}',
-        prefs.getString('track_name_$oldName') ?? _trackName,
-      );
-      await prefs.setString(
-        'track_remarks_${result.project}',
-        prefs.getString('track_remarks_$oldName') ?? _trackRemarks,
-      );
-      await prefs.remove('track_name_$oldName');
-      await prefs.remove('track_remarks_$oldName');
-      final photoRecords = prefs.getString('photo_records_$oldName');
-      if (photoRecords != null) {
-        await prefs.setString('photo_records_${result.project}', photoRecords);
-        await prefs.remove('photo_records_$oldName');
-      }
-      await prefs.remove('locked_$oldName');
-      await prefs.remove('pin_$oldName');
-      await prefs.remove('project_attributes_$oldName');
-      SiteCalibration.loadFrom(prefs, result.project);
-      await _restoreProjectImportedLayers(result.project);
-    }
-    if (!mounted) return;
-    setState(() => _companyName = result.company);
-    await prefs.setString('company_name', result.company);
-    await _saveSettings();
-  }
-
   Future<void> _showProjectAttributes() async {
     final controller = TextEditingController();
     await showDialog<void>(
@@ -8345,14 +7618,16 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
       });
       return;
     }
-    final coordinateText = value.toUpperCase().startsWith('UTM:')
-        ? value.substring(4)
-        : value;
+    final coordinateText =
+        value.toUpperCase().startsWith('UTM:') ? value.substring(4) : value;
     final parts = coordinateText.split(RegExp(r'[,;\s]+'));
     if (parts.length >= 2) {
       final first = double.tryParse(parts[0]);
       final second = double.tryParse(parts[1]);
-      if (first != null && second != null && first.isFinite && second.isFinite) {
+      if (first != null &&
+          second != null &&
+          first.isFinite &&
+          second.isFinite) {
         final coordinate = value.toUpperCase().startsWith('UTM:')
             ? SurveyUnits.utmToLatLon(second, first)
             : [first, second];
@@ -8371,490 +7646,6 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     _toast('No matching point or valid coordinate found');
   }
 
-  Future<void> _showFeatureList() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Feature List (${_savedPoints.length} points)'),
-        content: SizedBox(
-          width: double.infinity,
-          height: MediaQuery.of(ctx).size.height * 0.55,
-          child: ListView(
-            children: [
-              for (var i = 0; i < _savedPoints.length; i++)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.place, color: Colors.cyanAccent),
-                  title: Text(
-                    i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
-                  ),
-                  subtitle: Text(
-                    i < _savedRemarks.length && _savedRemarks[i].isNotEmpty
-                        ? _savedRemarks[i]
-                        : i < _savedQualities.length
-                            ? _savedQualities[i]
-                            : 'GPS',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (action) {
-                      if (action == 'edit') {
-                        _renamePoint(i, () {});
-                      } else if (action == 'delete') {
-                        _deletePoint(i);
-                      } else if (action == 'stakeout') {
-                        Navigator.pop(ctx);
-                        _startStakeout(i);
-                      } else if (action == 'move') {
-                        Navigator.pop(ctx);
-                        setState(() => _tabIndex = 2);
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          _mapKey.currentState?.beginMovingPoint(i);
-                        });
-                      } else if (action == 'zoom') {
-                        Navigator.pop(ctx);
-                        setState(() => _tabIndex = 2);
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          _mapKey.currentState?.focusCoordinate(
-                            _savedPoints[i],
-                          );
-                        });
-                      }
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Edit name')),
-                      PopupMenuItem(value: 'move', child: Text('Move point')),
-                      PopupMenuItem(value: 'zoom', child: Text('Zoom to')),
-                      PopupMenuItem(value: 'stakeout', child: Text('Stakeout')),
-                      PopupMenuItem(value: 'delete', child: Text('Delete')),
-                    ],
-                  ),
-                  onTap: () => _showPointDetail(i),
-                ),
-              if (_track.isNotEmpty)
-                Builder(
-                  builder: (context) {
-                    var length = 0.0;
-                    for (var i = 1; i < _track.length; i++) {
-                      length += SurveyUnits.utmDistanceMeters(
-                        _track[i - 1].latitude,
-                        _track[i - 1].longitude,
-                        _track[i].latitude,
-                        _track[i].longitude,
-                      );
-                    }
-                    return ListTile(
-                      dense: true,
-                      leading: Icon(
-                        Icons.route,
-                        color: _trackRecord
-                            ? Colors.greenAccent
-                            : Colors.white70,
-                      ),
-                      title: Text(_trackName),
-                      subtitle: Text(
-                        '${_track.length} vertices · ${length.toStringAsFixed(2)} m'
-                        '${_trackRemarks.isEmpty ? '' : ' · $_trackRemarks'}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        setState(() => _tabIndex = 2);
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          _mapKey.currentState?.zoomToPoints(_track);
-                        });
-                      },
-                      trailing: PopupMenuButton<String>(
-                        onSelected: (action) async {
-                          if (action == 'stakeout') {
-                            if (_projectLocked) {
-                              _showProjectLockedAlert();
-                              return;
-                            }
-                            final endpoint = _track.last;
-                            _addManualPoint(
-                              '${_trackName}_End',
-                              endpoint.latitude,
-                              endpoint.longitude,
-                            );
-                            Navigator.pop(ctx);
-                            _startStakeout(_savedPoints.length - 1);
-                          } else if (action == 'clear') {
-                            if (_projectLocked) {
-                              _showProjectLockedAlert();
-                              return;
-                            }
-                            final confirm = await showDialog<bool>(
-                              context: context,
-                              builder: (dialog) => AlertDialog(
-                                title: const Text('Delete track?'),
-                                content: Text('Delete $_trackName?'),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.pop(dialog, false),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  FilledButton(
-                                    onPressed: () =>
-                                        Navigator.pop(dialog, true),
-                                    child: const Text('Delete'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (confirm != true) return;
-                            setState(() {
-                              _track.clear();
-                              _trackRecord = false;
-                            });
-                            unawaited(_savePointsToPrefs());
-                            unawaited(_saveSettings());
-                            unawaited(_syncBackgroundService());
-                          }
-                        },
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(
-                            value: 'stakeout',
-                            child: Text('Stakeout endpoint'),
-                          ),
-                          PopupMenuItem(
-                            value: 'clear',
-                            child: Text('Delete track'),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              for (final layer in _layers.layers)
-                for (var i = 0; i < layer.polygons.length; i++)
-                  Builder(
-                    builder: (context) {
-                      final polygon = layer.polygons[i];
-                      return ListTile(
-                        dense: true,
-                        leading: const Icon(
-                          Icons.pentagon_outlined,
-                          color: Colors.orangeAccent,
-                        ),
-                        title: Text(
-                          layer.isRecordedFeature
-                              ? layer.name
-                              : '${layer.name} · Polygon ${i + 1}',
-                        ),
-                        subtitle: Text(
-                          '${SurveyUnits.formatArea(_polygonAreaSqM(polygon.points))}'
-                          '${layer.remarks.isEmpty ? '' : ' · ${layer.remarks}'}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          setState(() => _tabIndex = 2);
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            _mapKey.currentState?.zoomToPoints(polygon.points);
-                          });
-                        },
-                        trailing: PopupMenuButton<String>(
-                          onSelected: (action) async {
-                            if (action == 'stakeout' &&
-                                polygon.points.isNotEmpty) {
-                              if (_projectLocked) {
-                                _showProjectLockedAlert();
-                                return;
-                              }
-                              final vertex = polygon.points.first;
-                              _addManualPoint(
-                                '${layer.name}_Stake',
-                                vertex.latitude,
-                                vertex.longitude,
-                              );
-                              Navigator.pop(ctx);
-                              _startStakeout(_savedPoints.length - 1);
-                            } else if (action == 'delete') {
-                              _removeLayerFeature(
-                                layer,
-                                polygonIndex: i,
-                              );
-                              if (layer.isRecordedFeature) {
-                                Navigator.pop(ctx);
-                                await _showFeatureList();
-                              }
-                            } else if (action == 'edit' &&
-                                layer.isRecordedFeature) {
-                              await _editRecordedGeometry(layer);
-                              if (mounted) {
-                                Navigator.pop(ctx);
-                                await _showFeatureList();
-                              }
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            if (layer.isRecordedFeature)
-                              const PopupMenuItem(
-                                value: 'edit',
-                                child: Text('Edit name / remarks'),
-                              ),
-                            PopupMenuItem(
-                              value: 'stakeout',
-                              child: Text('Stakeout first vertex'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Delete polygon'),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-              for (final layer in _layers.layers)
-                for (var i = 0; i < layer.lines.length; i++)
-                  Builder(
-                    builder: (context) {
-                      final line = layer.lines[i];
-                      var length = 0.0;
-                      for (var j = 1; j < line.points.length; j++) {
-                        length += SurveyUnits.utmDistanceMeters(
-                          line.points[j - 1].latitude,
-                          line.points[j - 1].longitude,
-                          line.points[j].latitude,
-                          line.points[j].longitude,
-                        );
-                      }
-                      return ListTile(
-                        dense: true,
-                        leading: const Icon(
-                          Icons.timeline,
-                          color: Colors.lightBlueAccent,
-                        ),
-                        title: Text(
-                          layer.isRecordedFeature
-                              ? layer.name
-                              : '${layer.name} · Line ${i + 1}',
-                        ),
-                        subtitle: Text(
-                          '${line.points.length} vertices · ${length.toStringAsFixed(2)} m'
-                          '${layer.remarks.isEmpty ? '' : ' · ${layer.remarks}'}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          setState(() => _tabIndex = 2);
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            _mapKey.currentState?.zoomToPoints(line.points);
-                          });
-                        },
-                        trailing: PopupMenuButton<String>(
-                          onSelected: (action) async {
-                            if (action == 'stakeout' && line.points.isNotEmpty) {
-                              if (_projectLocked) {
-                                _showProjectLockedAlert();
-                                return;
-                              }
-                              final vertex = line.points.first;
-                              _addManualPoint(
-                                '${layer.name}_Stake',
-                                vertex.latitude,
-                                vertex.longitude,
-                              );
-                              Navigator.pop(ctx);
-                              _startStakeout(_savedPoints.length - 1);
-                            } else if (action == 'delete') {
-                              _removeLayerFeature(layer, lineIndex: i);
-                              if (layer.isRecordedFeature) {
-                                Navigator.pop(ctx);
-                                await _showFeatureList();
-                              }
-                            } else if (action == 'edit' &&
-                                layer.isRecordedFeature) {
-                              await _editRecordedGeometry(layer);
-                              if (mounted) {
-                                Navigator.pop(ctx);
-                                await _showFeatureList();
-                              }
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            if (layer.isRecordedFeature)
-                              const PopupMenuItem(
-                                value: 'edit',
-                                child: Text('Edit name / remarks'),
-                              ),
-                            PopupMenuItem(
-                              value: 'stakeout',
-                              child: Text('Stakeout first vertex'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Delete line'),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _removeLayerFeature(
-    MapLayer layer, {
-    int? lineIndex,
-    int? polygonIndex,
-  }) {
-    if (_projectLocked) {
-      _showProjectLockedAlert();
-      return;
-    }
-    if (lineIndex != null &&
-        lineIndex >= 0 &&
-        lineIndex < layer.lines.length) {
-      layer.lines = List.of(layer.lines)..removeAt(lineIndex);
-    }
-    if (polygonIndex != null &&
-        polygonIndex >= 0 &&
-        polygonIndex < layer.polygons.length) {
-      layer.polygons = List.of(layer.polygons)..removeAt(polygonIndex);
-    }
-    if (layer.isRecordedFeature &&
-        layer.lines.isEmpty &&
-        layer.polygons.isEmpty) {
-      _layers.remove(layer);
-    }
-    _layers.changed();
-    if (layer.isRecordedFeature) _persistRecordedGeometryLayers();
-    _toast('Feature deleted from ${layer.name}');
-  }
-
-  Future<void> _editRecordedGeometry(MapLayer layer) async {
-    if (_projectLocked) {
-      _showProjectLockedAlert();
-      return;
-    }
-    final name = TextEditingController(text: layer.name);
-    final remarks = TextEditingController(text: layer.remarks);
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Edit Feature'),
-        content: SizedBox(
-          width: double.infinity,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(
-                  labelText: 'Feature name',
-                  isDense: true,
-                ),
-              ),
-              TextField(
-                controller: remarks,
-                decoration: const InputDecoration(
-                  labelText: 'Remarks',
-                  isDense: true,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (saved == true && name.text.trim().isNotEmpty) {
-      layer
-        ..name = name.text.trim()
-        ..remarks = remarks.text.trim();
-      _layers.changed();
-      await _saveRecordedGeometryLayers();
-      _toast('Feature updated');
-    } else if (saved == true) {
-      _toast('Feature name cannot be empty');
-    }
-    name.dispose();
-    remarks.dispose();
-  }
-
-  double _polygonAreaSqM(List<LatLng> points) =>
-      SurveySettings.polygonAreaSqM(points);
-
-  Future<void> _showPointDetail(int index) async {
-    final point = _savedPoints[index];
-    final utm = SurveyUnits.latLonToUtm(point.latitude, point.longitude);
-    final name = index < _savedNames.length
-        ? _savedNames[index]
-        : 'P${index + 1}';
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(name),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'E ${utm[1].toStringAsFixed(3)}, N ${utm[0].toStringAsFixed(3)} m',
-            ),
-            Text(
-              'Lat/Lon: ${point.latitude.toStringAsFixed(7)}, ${point.longitude.toStringAsFixed(7)}',
-            ),
-            if (index < _savedRemarks.length &&
-                _savedRemarks[index].isNotEmpty)
-              Text('Remarks: ${_savedRemarks[index]}'),
-            for (final entry in index < _savedAttributes.length
-                ? _savedAttributes[index].entries
-                : const <MapEntry<String, String>>[])
-              Text('${entry.key}: ${entry.value}'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _startStakeout(index);
-            },
-            child: const Text('Stakeout'),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _renamePoint(index, () {});
-            },
-            child: const Text('Edit name'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Listener(
@@ -8866,36 +7657,36 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
           child: SafeArea(bottom: false, child: _buildStatusPill()),
         ),
         body: MapPage(
-                key: _mapKey,
-                fix: _fix,
-                statusColor: _liveFixColor(),
-                projectLocked: _projectLocked,
-                lowPowerMode: _lowPowerMode,
-                savedPoints: _savedPoints,
-                savedNames: _savedNames,
-                savedMarkerColors: _savedMarkerColors,
-                savedMarkerIcons: _savedMarkerIcons,
-                trackPoints: _track,
-                layers: _layers,
-                initialTool: _mapTool,
-                toolNonce: _toolNonce,
-                initialStakeoutIndex: _stakeIndex,
-                customStakeoutTarget: _cogoStakeTarget,
-                customStakeoutLabel: _cogoStakeLabel,
-                onRecordPoint: _recordCurrentPoint,
-                isRtkFixed: () => _isRtkFixed,
-                onOpenPointsTab: _openPointsDatabase,
-                onAddManualPoint: _addManualPoint,
-                onAddManualPointWithRemarks: (name, lat, lon, remarks) =>
-                    _addManualPoint(name, lat, lon, remarks: remarks),
-                onMovePoint: _movePoint,
-                onDeletePoint: _deletePoint,
-                onSpeak: _speak,
-                onGeometrySaved: (_) => _persistRecordedGeometryLayers(),
-                fixListenable: _fixNotifier,
-                roverPose: _roverPose,
-                copilotButton: _buildCopilotButton(),
-              ),
+          key: _mapKey,
+          fix: _fix,
+          statusColor: _liveFixColor(),
+          projectLocked: _projectLocked,
+          lowPowerMode: _lowPowerMode,
+          savedPoints: _savedPoints,
+          savedNames: _savedNames,
+          savedMarkerColors: _savedMarkerColors,
+          savedMarkerIcons: _savedMarkerIcons,
+          trackPoints: _track,
+          layers: _layers,
+          initialTool: _mapTool,
+          toolNonce: _toolNonce,
+          initialStakeoutIndex: _stakeIndex,
+          customStakeoutTarget: _cogoStakeTarget,
+          customStakeoutLabel: _cogoStakeLabel,
+          onRecordPoint: _recordCurrentPoint,
+          isRtkFixed: () => _isRtkFixed,
+          onOpenPointsTab: _openPointsDatabase,
+          onAddManualPoint: _addManualPoint,
+          onAddManualPointWithRemarks: (name, lat, lon, remarks) =>
+              _addManualPoint(name, lat, lon, remarks: remarks),
+          onMovePoint: _movePoint,
+          onDeletePoint: _deletePoint,
+          onSpeak: _speak,
+          onGeometrySaved: (_) => _persistRecordedGeometryLayers(),
+          fixListenable: _fixNotifier,
+          roverPose: _roverPose,
+          copilotButton: _buildCopilotButton(),
+        ),
         bottomNavigationBar: _buildDock(),
       ),
     );
@@ -9001,10 +7792,17 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
                     children: [
-                      Icon(_usbDisconnected ? Icons.usb_off :
-                          (_rtkStatus == RtkStatus.fixed ? Icons.gps_fixed :
-                           (_rtkStatus == RtkStatus.float || _rtkStatus == RtkStatus.dgps ? Icons.gps_not_fixed : Icons.gps_off)),
-                          size: 20, color: color),
+                      Icon(
+                          _usbDisconnected
+                              ? Icons.usb_off
+                              : (_rtkStatus == RtkStatus.fixed
+                                  ? Icons.gps_fixed
+                                  : (_rtkStatus == RtkStatus.float ||
+                                          _rtkStatus == RtkStatus.dgps
+                                      ? Icons.gps_not_fixed
+                                      : Icons.gps_off)),
+                          size: 20,
+                          color: color),
                       const SizedBox(width: 6),
                       Text(_statusBarFixLabel,
                           style: TextStyle(
@@ -9025,7 +7823,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
                             ? 4
                             : (sats.used >= 12
                                 ? 3
-                                : (sats.used >= 6 ? 2 : (sats.used > 0 ? 1 : 0))),
+                                : (sats.used >= 6
+                                    ? 2
+                                    : (sats.used > 0 ? 1 : 0))),
                         activeColor: color,
                       ),
                       const SizedBox(width: 3),
@@ -9071,7 +7871,8 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
             padding: const EdgeInsets.all(6),
             child: Row(
               children: [
-                _dockButton(Icons.add_location_alt, 'Record', _recordCurrentPoint,
+                _dockButton(
+                    Icons.add_location_alt, 'Record', _recordCurrentPoint,
                     primary: true),
                 _dockButton(Icons.straighten, 'Measure', _openMeasureSheet),
                 _dockButton(Icons.flag, 'Stakeout', () {
@@ -9092,7 +7893,9 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
   Widget _dockButton(IconData icon, String label, VoidCallback onTap,
       {bool primary = false}) {
     final isActive = _dockActiveLabel == label;
-    final fg = (primary || isActive) ? const Color(0xFF05130B) : SurveyTheme.textPrimary;
+    final fg = (primary || isActive)
+        ? const Color(0xFF05130B)
+        : SurveyTheme.textPrimary;
     return Expanded(
       flex: primary ? 4 : 3,
       child: Semantics(
@@ -9102,37 +7905,39 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
         child: Tooltip(
           message: label,
           child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Material(
-          color: (primary || isActive) ? SurveyTheme.fixedGreen : SurveyTheme.surfaceCard,
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () {
-              setState(() => _dockActiveLabel = label);
-              onTap();
-            },
-            child: SizedBox(
-              height: 58,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 24, color: fg),
-                  const SizedBox(height: 2),
-                  FittedBox(
-                    child: Text(label,
-                        style: TextStyle(
-                            color: fg,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800)),
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: Material(
+              color: (primary || isActive)
+                  ? SurveyTheme.fixedGreen
+                  : SurveyTheme.surfaceCard,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  setState(() => _dockActiveLabel = label);
+                  onTap();
+                },
+                child: SizedBox(
+                  height: 58,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, size: 24, color: fg),
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        child: Text(label,
+                            style: TextStyle(
+                                color: fg,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800)),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
         ),
-        ),
-      ),
       ),
     );
   }
@@ -9181,20 +7986,25 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
 
   void _openGnssSheet() => _openSheet((ctx) => [
         _sheetHeader('GNSS and NTRIP'),
-        _sheetItem(ctx, Icons.sensors, 'Receiver connection', _showGnssConnectionDialog),
+        _sheetItem(ctx, Icons.sensors, 'Receiver connection',
+            _showGnssConnectionDialog),
         _sheetItem(ctx, Icons.cloud, 'Base Station (NTRIP)', _showCorsDialog),
-        _sheetItem(ctx, Icons.info_outline, 'GNSS status', _showGnssStatusDialog),
+        _sheetItem(
+            ctx, Icons.info_outline, 'GNSS status', _showGnssStatusDialog),
         _sheetItem(ctx, Icons.satellite_alt, 'Skyplot', _showSkyplotDialog),
         _sheetItem(ctx, Icons.terminal, 'NMEA monitor', _showNmeaMonitor),
       ]);
 
   void _openMeasureSheet() => _openSheet((ctx) => [
         _sheetHeader('Measure'),
-        _sheetItem(ctx, Icons.straighten, 'Distance', () => _activateTool('dist')),
+        _sheetItem(
+            ctx, Icons.straighten, 'Distance', () => _activateTool('dist')),
         _sheetItem(ctx, Icons.square_foot, 'Area', () => _activateTool('area')),
-        _sheetItem(ctx, Icons.touch_app, 'Tap a plot for area', () => _activateTool('plot')),
+        _sheetItem(ctx, Icons.touch_app, 'Tap a plot for area',
+            () => _activateTool('plot')),
         ListTile(
-          leading: const Icon(Icons.linear_scale, size: 22, color: SurveyTheme.textPrimary),
+          leading: const Icon(Icons.linear_scale,
+              size: 22, color: SurveyTheme.textPrimary),
           title: const Text('Multi-Line'),
           subtitle: const Text('5 live lines in feet'),
           onTap: () {
@@ -9212,170 +8022,59 @@ Future<void> _pickMarkerStyle(BuildContext context, int index) async {
     _openSheet((ctx) => [
           _sheetHeader('Import and georeference'),
           _sheetItem(ctx, Icons.map, 'Map, CAD, or PDF', _openImportSheet),
-          _sheetItem(ctx, Icons.table_chart, 'Points CSV or project JSON', _importProjectFile),
+          _sheetItem(ctx, Icons.table_chart, 'Points CSV or project JSON',
+              _importProjectFile),
         ]);
   }
 
   void _openMenuSheet() => _openSheet((ctx) => [
         _sheetHeader('Project: $_projectName'),
         _sheetItem(ctx, Icons.create_new_folder, 'New project', _createSurvey),
-        _sheetItem(ctx, Icons.folder_open, 'Open or lock projects', _openSurveyManager),
+        _sheetItem(ctx, Icons.folder_open, 'Open or lock projects',
+            _openSurveyManager),
         _sheetItem(ctx, Icons.list_alt, 'Point list', _openPointsDatabase),
-        _sheetItem(ctx, Icons.assignment, 'Project attributes', _showProjectAttributes),
+        _sheetItem(ctx, Icons.assignment, 'Project attributes',
+            _showProjectAttributes),
         _sheetItem(ctx, Icons.search, 'Search', _showSearchDialog),
-        _sheetItem(ctx, Icons.save_alt, 'Export Files', _showExportProjectDialog),
+        _sheetItem(
+            ctx, Icons.save_alt, 'Export Files', _showExportProjectDialog),
         _sheetItem(ctx, Icons.share, 'Share project', _shareProject),
         _sheetItem(ctx, Icons.architecture, 'Plot Partition', _openCogo),
         _sheetItem(ctx, Icons.timeline, 'Line stakeout', _openLineStakeout),
         _sheetItem(ctx, Icons.auto_mode, 'Auto-Topo recording', _openAutoTopo),
         _sheetHeader('Record and edit'),
         _sheetItem(ctx, Icons.polyline, 'Record feature', _showFeatureDialog),
-        _sheetItem(ctx, Icons.timeline, 'Track recording', _showTrackDrawerSheet),
-        _sheetItem(ctx, Icons.photo_camera, 'Geotagged photo', _captureGeotaggedPhoto),
+        _sheetItem(
+            ctx, Icons.timeline, 'Track recording', _showTrackDrawerSheet),
+        _sheetItem(
+            ctx, Icons.photo_camera, 'Geotagged photo', _captureGeotaggedPhoto),
         if (!_projectLocked) ...[
-          _sheetItem(ctx, Icons.add_circle_outline, 'Add point on map', () => _mapKey.currentState?.startPointEdit('add')),
+          _sheetItem(ctx, Icons.add_circle_outline, 'Add point on map',
+              () => _mapKey.currentState?.startPointEdit('add')),
           if (_moveUndoStack.isNotEmpty)
             _sheetItem(ctx, Icons.undo, 'Undo last point move', _undoLastMove),
         ],
-        _sheetItem(ctx, Icons.attractions, 'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}', () => _mapKey.currentState?.toggleSnap()),
-        _sheetItem(ctx, Icons.zoom_out_map, 'Zoom to all data', () => _mapKey.currentState?.zoomToExtents()),
+        _sheetItem(
+            ctx,
+            Icons.attractions,
+            'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}',
+            () => _mapKey.currentState?.toggleSnap()),
+        _sheetItem(ctx, Icons.zoom_out_map, 'Zoom to all data',
+            () => _mapKey.currentState?.zoomToExtents()),
         _sheetHeader('Land calculators'),
-        _sheetItem(ctx, Icons.calculate, 'Area calculator', _showAreaCalculator),
-        _sheetItem(ctx, Icons.architecture, 'COGO calculation', _openCogoCalculator),
-        _sheetItem(ctx, Icons.gps_fixed, 'Control Point Avg', _openCalibrationSheet),
-        _sheetItem(ctx, Icons.crop_square, 'COGO 4th corner', _openCogo4thCornerDialog),
-        _sheetItem(ctx, Icons.swap_horiz, 'Coordinate converter', _showCoordinateConverter),
+        _sheetItem(
+            ctx, Icons.calculate, 'Area calculator', _showAreaCalculator),
+        _sheetItem(
+            ctx, Icons.architecture, 'COGO calculation', _openCogoCalculator),
+        _sheetItem(
+            ctx, Icons.gps_fixed, 'Control Point Avg', _openCalibrationSheet),
+        _sheetItem(ctx, Icons.crop_square, 'COGO 4th corner',
+            _openCogo4thCornerDialog),
+        _sheetItem(ctx, Icons.swap_horiz, 'Coordinate converter',
+            _showCoordinateConverter),
         _sheetHeader('System'),
         _sheetItem(ctx, Icons.info_outline, 'About', _showAboutDialog),
       ]);
-
-  Future<void> _showSurveyUnitsDialog() async {
-    String category = SurveySettings.unitCategory; // 'area' | 'length'
-    String selectedArea = SurveySettings.areaUnit;
-    String selectedLength = SurveySettings.lengthUnitLabel;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) {
-          final isArea = category == 'area';
-          final items = isArea
-              ? SurveySettings.areaUnitOptions
-              : SurveySettings.lengthUnitOptions;
-          final currentVal = isArea
-              ? (items.contains(selectedArea) ? selectedArea : items.first)
-              : (items.contains(selectedLength) ? selectedLength : items.first);
-          final readOnlyBoxText =
-              isArea ? SurveySettings.lockedAreaValueText : '0';
-
-          return AlertDialog(
-            title: const Row(
-              children: [
-                Icon(Icons.square_foot, color: Colors.greenAccent, size: 22),
-                SizedBox(width: 8),
-                Text('Units', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              ],
-            ),
-            content: SizedBox(
-              width: double.infinity,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: category,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Measurement Category',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'area', child: Text('Area')),
-                      DropdownMenuItem(value: 'length', child: Text('Length')),
-                    ],
-                    onChanged: (v) {
-                      if (v == null) return;
-                      setS(() => category = v);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    key: ValueKey('unit_opt_$category'),
-                    value: currentVal,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Unit Option',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    items: items
-                        .map((u) => DropdownMenuItem(value: u, child: Text(u)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v == null) return;
-                      setS(() {
-                        if (isArea) {
-                          selectedArea = v;
-                        } else {
-                          selectedLength = v;
-                        }
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    key: ValueKey('unit_ro_${category}_$currentVal'),
-                    initialValue: readOnlyBoxText,
-                    readOnly: true,
-                    decoration: InputDecoration(
-                      labelText: isArea ? 'Locked Bihar Standard' : 'Reference Value',
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                      suffixIcon: const Icon(Icons.lock_outline, size: 18),
-                    ),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: isArea ? Colors.greenAccent : Colors.white70,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  SurveySettings.unitCategory = category;
-                  if (isArea) {
-                    SurveySettings.areaUnit = selectedArea;
-                  } else {
-                    SurveySettings.setLengthUnitFromLabel(selectedLength);
-                    _displaySettings['distance'] =
-                        SurveySettings.lengthUnit == 'm' ? 'Meter' : 'Feet';
-                  }
-                  Navigator.pop(ctx);
-                  _afterUnitsChanged();
-                },
-                child: const Text('Apply'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  void _afterUnitsChanged() {
-    _saveSettings();
-    _savePointsToPrefs();
-    _toast('Units: ${SurveySettings.unitCategory == 'area' ? SurveySettings.areaUnit : SurveySettings.lengthUnitLabel}', seconds: 3);
-  }
-
 }
 
 enum _SupervisorAutoFix {
@@ -9465,7 +8164,8 @@ class AppSupervisorEngine {
   static List<_SupervisorFinding> diagnose(AppSupervisorSnapshot s) {
     final findings = <_SupervisorFinding>[];
 
-    if (s.usbDisconnected || (!s.roverConnected && s.bluetoothConnected == false)) {
+    if (s.usbDisconnected ||
+        (!s.roverConnected && s.bluetoothConnected == false)) {
       findings.add(_SupervisorFinding(
         title: 'Hardware / GNSS',
         advice:
@@ -9500,15 +8200,15 @@ class AppSupervisorEngine {
 
     findings.add(_SupervisorFinding(
       title: 'QGIS R-Tree + GPU Vector Engine / CAD Performance',
-      advice: 'Vector engine active (${s.vectorLayerCount} layers, ${s.vectorSegmentCount} segments). ${s.vectorCullingActive ? 'Viewport culling is on.' : 'Viewport culling is off.'} ${s.vectorSegmentCount >= 50000 || s.lowPowerVectorThrottleActive ? 'Render throttle is active due to heavy data or low power. ' : ''}${s.incompleteGeoreferenceCount > 0 ? 'Georeference the remaining layers with control points, then apply.' : 'Layer health is normal.'}'
+      advice:
+          'Vector engine active (${s.vectorLayerCount} layers, ${s.vectorSegmentCount} segments). ${s.vectorCullingActive ? 'Viewport culling is on.' : 'Viewport culling is off.'} ${s.vectorSegmentCount >= 50000 || s.lowPowerVectorThrottleActive ? 'Render throttle is active due to heavy data or low power. ' : ''}${s.incompleteGeoreferenceCount > 0 ? 'Georeference the remaining layers with control points, then apply.' : 'Layer health is normal.'}'
           ''
           ''
           ''
           ''
           '',
       critical: !s.vectorCullingActive ||
-          (s.vectorSegmentCount >= 50000 &&
-              !s.lowPowerVectorThrottleActive),
+          (s.vectorSegmentCount >= 50000 && !s.lowPowerVectorThrottleActive),
     ));
 
     if (s.ntripWanted) {
@@ -9516,10 +8216,9 @@ class AppSupervisorEngine {
         s.ntripConnected && s.correctionFresh
             ? _SupervisorFinding(
                 title: 'Base Station',
-                advice:
-                    s.corsBaseDistanceKm == null
-                        ? 'Base Station data is flowing, but the Base Station position has not arrived in RTCM yet. Distance will be shown once it does.'
-                        : 'Base Station data is healthy. Distance from Base Station is ${SurveySettings.formatSmartDistance(s.corsBaseDistanceKm! * 1000)}.',
+                advice: s.corsBaseDistanceKm == null
+                    ? 'Base Station data is flowing, but the Base Station position has not arrived in RTCM yet. Distance will be shown once it does.'
+                    : 'Base Station data is healthy. Distance from Base Station is ${SurveySettings.formatSmartDistance(s.corsBaseDistanceKm! * 1000)}.',
                 critical: false,
               )
             : _SupervisorFinding(
@@ -9567,12 +8266,11 @@ class AppSupervisorEngine {
     } else {
       findings.add(_SupervisorFinding(
         title: 'Survey / Stakeout / COGO',
-        advice:
-            s.projectLocked
-                ? 'Project is locked. Data is safe but editing is disabled. ${s.savedPointCount} points recorded.'
-                : s.stakeoutActive
-                    ? 'A Stakeout or COGO target is active, with ${s.savedPointCount} saved points available.'
-                    : '${s.savedPointCount} saved points. Project editing is normal.',
+        advice: s.projectLocked
+            ? 'Project is locked. Data is safe but editing is disabled. ${s.savedPointCount} points recorded.'
+            : s.stakeoutActive
+                ? 'A Stakeout or COGO target is active, with ${s.savedPointCount} saved points available.'
+                : '${s.savedPointCount} saved points. Project editing is normal.',
         critical: false,
       ));
     }
@@ -9693,7 +8391,18 @@ class _SkyplotPainter extends CustomPainter {
     }
 
     const azLabels = [
-      'N', '30', '60', 'E', '120', '150', 'S', '210', '240', 'W', '300', '330',
+      'N',
+      '30',
+      '60',
+      'E',
+      '120',
+      '150',
+      'S',
+      '210',
+      '240',
+      'W',
+      '300',
+      '330',
     ];
     for (var i = 0; i < 12; i++) {
       final deg = i * 30.0;
@@ -9844,9 +8553,7 @@ class _SignalBarsPainter extends CustomPainter {
       final barHeight = (barBottom - barTop).clamp(0, double.infinity);
       final height = satellite == null
           ? 0.0
-          : (satellite.snr / 60 * barHeight)
-              .clamp(2, barHeight)
-              .toDouble();
+          : (satellite.snr / 60 * barHeight).clamp(2, barHeight).toDouble();
       final paint = Paint()
         ..color = satellite == null
             ? Colors.white24

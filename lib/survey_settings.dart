@@ -24,8 +24,7 @@ class SurveySettings {
   static const double hathFeet = 1.5;
 
   /// Locked display string for `Area` in the 2-dropdown Units dialog.
-  static const String lockedAreaValueText =
-      'Bihar standard';
+  static const String lockedAreaValueText = 'Bihar standard';
 
   /// Area & Length unit choices (managed exclusively in `Settings -> Units`).
   static const List<String> areaUnitOptions = [
@@ -80,6 +79,7 @@ class SurveySettings {
     await prefs.remove('ai_key');
     aiApiKey = key ?? '';
   }
+
   static String aiCloudModel = 'claude-haiku-5-5';
 
   static String get zoneLabel => '45N';
@@ -120,8 +120,7 @@ class SurveySettings {
   }
 
   // ---- Locked Katha <-> Laggi helpers (kept for compatibility) -----------
-  static double decimalPerKathaFromHath(double hath) =>
-      defaultDecimalPerKatha;
+  static double decimalPerKathaFromHath(double hath) => defaultDecimalPerKatha;
   static double hathFromDecimalPerKatha(double dec) => defaultLaggiHath;
   static void setDecimalPerKatha(double v) {
     decimalPerKatha = defaultDecimalPerKatha;
@@ -142,9 +141,8 @@ class SurveySettings {
     final cat = p.getString('sv_unit_category');
     unitCategory = cat == 'length' ? 'length' : 'area';
     final aUnit = p.getString('sv_area_unit');
-    areaUnit = (aUnit != null && areaUnitOptions.contains(aUnit))
-        ? aUnit
-        : 'Katha';
+    areaUnit =
+        (aUnit != null && areaUnitOptions.contains(aUnit)) ? aUnit : 'Katha';
     final lUnit = p.getString('sv_length_unit');
     lengthUnit = const {'ft', 'm', 'km', 'mi'}.contains(lUnit) ? lUnit! : 'ft';
     aiHindiAlerts = false;
@@ -165,7 +163,8 @@ class SurveySettings {
     await p.setBool('ai_hindi_alerts', aiHindiAlerts);
     await p.setBool('ai_voice_hints', aiVoiceHints);
     await p.setBool('ai_cloud_enabled', aiCloudEnabled);
-    await p.remove('ai_api_key'); // Never persist secrets in plain preferences or project backups.
+    await p.remove(
+        'ai_api_key'); // Never persist secrets in plain preferences or project backups.
     if (aiApiKey.trim().isEmpty) {
       await _secureStorage.delete(key: 'ai_api_key');
     } else {
@@ -189,7 +188,9 @@ class SurveySettings {
       if (pos > 1 && pos % 3 == 1) buf.write(',');
     }
     final prefix = neg ? '-' : '';
-    return parts.length > 1 ? '$prefix${buf.toString()}.${parts[1]}' : '$prefix${buf.toString()}';
+    return parts.length > 1
+        ? '$prefix${buf.toString()}.${parts[1]}'
+        : '$prefix${buf.toString()}';
   }
 
   /// Smart length formatter:
@@ -249,7 +250,12 @@ class SurveySettings {
 
   /// WGS84 lat/lon (deg) -> `[northing, easting]` (m).
   static void _validateLatLon(double lat, double lon) {
-    if (!lat.isFinite || !lon.isFinite || lat < -80 || lat > 84 || lon < -180 || lon > 180) {
+    if (!lat.isFinite ||
+        !lon.isFinite ||
+        lat < -80 ||
+        lat > 84 ||
+        lon < -180 ||
+        lon > 180) {
       throw ArgumentError('Invalid WGS84 latitude/longitude');
     }
   }
@@ -334,7 +340,12 @@ class SurveySettings {
   /// UTM `[northing, easting]` (m) -> `[lat, lon]` (deg).
   static List<double> utmToLatLon(double northing, double easting,
       {int? zone, bool? north}) {
-    if (!northing.isFinite || !easting.isFinite || northing < 0 || northing > 10000000 || easting < 100000 || easting > 900000) {
+    if (!northing.isFinite ||
+        !easting.isFinite ||
+        northing < 0 ||
+        northing > 10000000 ||
+        easting < 100000 ||
+        easting > 900000) {
       throw ArgumentError('Invalid UTM northing/easting');
     }
     final z = zone ?? defaultZone;
@@ -347,8 +358,8 @@ class SurveySettings {
     final x = easting - 500000.0;
     final y = isNorth ? northing : northing - 10000000.0;
     final mm = y / _k0;
-    final mu = mm /
-        (_a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256));
+    final mu =
+        mm / (_a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256));
     final phi1 = mu +
         (3 * e1 / 2 - 27 * math.pow(e1, 3) / 32) * math.sin(2 * mu) +
         (21 * e1 * e1 / 16 - 55 * math.pow(e1, 4) / 32) * math.sin(4 * mu) +
@@ -367,7 +378,12 @@ class SurveySettings {
                 (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * ep2) *
                     math.pow(d, 4) /
                     24 +
-                (61 + 90 * t1 + 298 * c1 + 45 * t1 * t1 - 252 * ep2 - 3 * c1 * c1) *
+                (61 +
+                        90 * t1 +
+                        298 * c1 +
+                        45 * t1 * t1 -
+                        252 * ep2 -
+                        3 * c1 * c1) *
                     math.pow(d, 6) /
                     720);
     final lonRad = lon0 +
@@ -393,8 +409,8 @@ class SurveySettings {
   static double ringAreaSqMLonLat(Float64List verts, int start, int end) {
     final n = end - start;
     if (n < 3) return 0.0;
-    return _ringAreaSqM(n, (i) => verts[(start + i) * 2 + 1],
-        (i) => verts[(start + i) * 2]);
+    return _ringAreaSqM(
+        n, (i) => verts[(start + i) * 2 + 1], (i) => verts[(start + i) * 2]);
   }
 
   static double _ringAreaSqM(
@@ -441,7 +457,6 @@ class SurveySettings {
     return _k0 * (1 + x * x / (2 * rho * nu));
   }
 }
-
 
 /// FIX70: Settings -> AI Co-Pilot dialog (language, voice hints, optional
 /// cloud API key). Every feature works offline without a key.

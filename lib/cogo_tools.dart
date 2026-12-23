@@ -55,8 +55,8 @@ class CogoSession {
   static int tool = 0; // 0 divide, 1 intersect, 2 offset
   static final Map<String, LatLng> pts = {};
   static String n = '2', station = '0', offset = '0';
-  static final preview = ValueNotifier<
-      ({List<LatLng> marks, List<List<LatLng>> lines})?>(null);
+  static final preview =
+      ValueNotifier<({List<LatLng> marks, List<List<LatLng>> lines})?>(null);
 
   static void useProject(String name) {
     if (name == project) return;
@@ -89,8 +89,8 @@ class CogoPreviewLayer extends StatelessWidget {
                   child: CircleAvatar(
                     backgroundColor: Colors.purple,
                     child: Text('${i + 1}',
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 11)),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 11)),
                   ),
                 ),
             ]),
@@ -104,8 +104,8 @@ class CogoPage extends StatefulWidget {
   final CogoHost host;
 
   static void open(BuildContext context, CogoHost host) {
-    Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => CogoPage(host: host)));
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => CogoPage(host: host)));
   }
 
   @override
@@ -196,11 +196,11 @@ class _CogoPageState extends State<CogoPage> {
       final n = int.tryParse(_n.text.trim());
       if (n == null || n < 2 || n > 100) return 'N must be 2 to 100';
       return _CogoResult(
-          '$base\nEach part: ${(ab.len / n).toStringAsFixed(3)} m',
-          [for (var i = 1; i < n; i++) a + ab * (i / n)],
-          [
-            [a, b]
-          ]);
+          '$base\nEach part: ${(ab.len / n).toStringAsFixed(3)} m', [
+        for (var i = 1; i < n; i++) a + ab * (i / n)
+      ], [
+        [a, b]
+      ]);
     }
 
     if (CogoSession.tool == 1) {
@@ -222,17 +222,14 @@ class _CogoPageState extends State<CogoPage> {
           : '';
       String where(double k) =>
           k >= 0 && k <= 1 ? 'on segment' : 'on extended line';
-      return _CogoResult(
-          '${x.text}\nAB: ${where(t)}, CD: ${where(s)}$weak',
-          [
-            x
-          ],
-          [
-            [a, b],
-            [c, d],
-            [t < 0 ? a : b, x],
-            [s < 0 ? c : d, x]
-          ]);
+      return _CogoResult('${x.text}\nAB: ${where(t)}, CD: ${where(s)}$weak', [
+        x
+      ], [
+        [a, b],
+        [c, d],
+        [t < 0 ? a : b, x],
+        [s < 0 ? c : d, x]
+      ]);
     }
 
     // Offset: + is LEFT of A→B.
@@ -246,7 +243,9 @@ class _CogoPageState extends State<CogoPage> {
           '$base\nStation (A se): ${st.toStringAsFixed(3)} m\n'
           'Offset: ${off.abs().toStringAsFixed(3)} m '
           '${off >= 0 ? 'LEFT' : 'RIGHT'}',
-          [foot],
+          [
+            foot
+          ],
           [
             [a, b],
             [p, foot]
@@ -296,8 +295,8 @@ class _CogoPageState extends State<CogoPage> {
 
   Widget _field(TextEditingController c, String label) => TextField(
         controller: c,
-        keyboardType: const TextInputType.numberWithOptions(
-            decimal: true, signed: true),
+        keyboardType:
+            const TextInputType.numberWithOptions(decimal: true, signed: true),
         decoration: InputDecoration(labelText: label),
         onChanged: (_) => setState(() {
           CogoSession.n = _n.text;
@@ -329,8 +328,7 @@ class _CogoPageState extends State<CogoPage> {
             ButtonSegment(value: 2, label: Text('Offset')),
           ],
           selected: {tool},
-          onSelectionChanged: (s) =>
-              setState(() => CogoSession.tool = s.first),
+          onSelectionChanged: (s) => setState(() => CogoSession.tool = s.first),
         ),
         _slot('A', 'Start point A'),
         _slot('B', 'End point B'),

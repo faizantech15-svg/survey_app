@@ -116,7 +116,11 @@ class _AveragingDialogState extends State<AveragingDialog> {
 
   void _onFix() {
     final f = widget.fixes.value;
-    if (_done || f.lat == null || f.lon == null || !f.lat!.isFinite || !f.lon!.isFinite) return;
+    if (_done ||
+        f.lat == null ||
+        f.lon == null ||
+        !f.lat!.isFinite ||
+        !f.lon!.isFinite) return;
     // Several sentences share one epoch; count each timestamp once.
     if (f.utcTime.isNotEmpty && f.utcTime == _lastTime) return;
     _lastTime = f.utcTime;
@@ -179,10 +183,8 @@ class _AveragingDialogState extends State<AveragingDialog> {
                 ? null
                 : () {
                     final ll = SurveyUnits.utmToLatLon(_n, _e);
-                    final alt =
-                        _s.fold(0.0, (a, x) => a + x[2]) / _s.length;
-                    Navigator.pop(context,
-                        <double>[ll[0], ll[1], alt]);
+                    final alt = _s.fold(0.0, (a, x) => a + x[2]) / _s.length;
+                    Navigator.pop(context, <double>[ll[0], ll[1], alt]);
                   },
             child: const Text('Save'),
           ),

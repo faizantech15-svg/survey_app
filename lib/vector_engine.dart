@@ -8,7 +8,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:archive/archive.dart' show Archive, ArchiveFile, ZipDecoder, ZLibDecoder;
+import 'package:archive/archive.dart'
+    show Archive, ArchiveFile, ZipDecoder, ZLibDecoder;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
@@ -225,8 +226,7 @@ class CompactVectorDataset {
           consider(verts[v * 2], verts[v * 2 + 1]);
         }
       }
-      if (bestPts.length >= count &&
-          bestDist.last <= (r * 0.9) * (r * 0.9)) {
+      if (bestPts.length >= count && bestDist.last <= (r * 0.9) * (r * 0.9)) {
         break;
       }
     }
@@ -255,8 +255,11 @@ class CompactVectorDataset {
   List<LatLng>? findClosedPlotRing(LatLng tapPoint) {
     plotWarning = null;
     if (isLocal) return null;
-    final cosLat =
-        math.cos(tapPoint.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0).toDouble();
+    final cosLat = math
+        .cos(tapPoint.latitude * math.pi / 180.0)
+        .abs()
+        .clamp(0.1, 1.0)
+        .toDouble();
     final py = tapPoint.latitude;
     final px = tapPoint.longitude;
     const radiusMeters = 220.0;
@@ -275,16 +278,21 @@ class CompactVectorDataset {
       final s = starts[id], e = starts[id + 1];
       if (e - s < 3) continue;
       final isClosed = closedFlags[id] == 1 ||
-          _approxSame(verts[s * 2], verts[s * 2 + 1], verts[(e - 1) * 2], verts[(e - 1) * 2 + 1]);
+          _approxSame(verts[s * 2], verts[s * 2 + 1], verts[(e - 1) * 2],
+              verts[(e - 1) * 2 + 1]);
       if (!isClosed) continue;
       final base = id * 4;
-      if (px < lineBounds[base] || px > lineBounds[base + 2] ||
-          py < lineBounds[base + 1] || py > lineBounds[base + 3]) continue;
+      if (px < lineBounds[base] ||
+          px > lineBounds[base + 2] ||
+          py < lineBounds[base + 1] ||
+          py > lineBounds[base + 3]) continue;
       if (!_pointInFlatRing(px, py, verts, s, e)) continue;
       final area = _flatRingAreaSqM(verts, s, e, py, cosLat);
       if (area > 4.0 && area < bestArea) {
         bestArea = area;
-        bestClosed = [for (var v = s; v < e; v++) LatLng(verts[v * 2 + 1], verts[v * 2])];
+        bestClosed = [
+          for (var v = s; v < e; v++) LatLng(verts[v * 2 + 1], verts[v * 2])
+        ];
       }
     }
     // Line faces are always searched too: a closed block/border may contain them.
@@ -300,9 +308,13 @@ class CompactVectorDataset {
     final mPerDegLon = 111320.0 * cosLat;
     double toMx(double lon) => (lon - px) * mPerDegLon;
     double toMy(double lat) => (lat - py) * mPerDegLat;
-    LatLng toLatLng(double mx, double my) => LatLng(py + my / mPerDegLat, px + mx / mPerDegLon);
+    LatLng toLatLng(double mx, double my) =>
+        LatLng(py + my / mPerDegLat, px + mx / mPerDegLon);
 
-    final segAx = <double>[], segAy = <double>[], segBx = <double>[], segBy = <double>[];
+    final segAx = <double>[],
+        segAy = <double>[],
+        segBx = <double>[],
+        segBy = <double>[];
     for (final id in ids) {
       if (id < 0 || id + 1 >= starts.length) continue;
       final s = starts[id], e = starts[id + 1];
@@ -317,7 +329,10 @@ class CompactVectorDataset {
         final bx = toMx(verts[v * 2]), by = toMy(verts[v * 2 + 1]);
         if ((bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 2.5e-5) continue;
         if (segAx.length >= maxSegs) return overLimit();
-        segAx.add(ax); segAy.add(ay); segBx.add(bx); segBy.add(by);
+        segAx.add(ax);
+        segAy.add(ay);
+        segBx.add(bx);
+        segBy.add(by);
       }
     }
     if (segAx.isEmpty) return closedRing;
@@ -365,9 +380,12 @@ class CompactVectorDataset {
       getOrAddNode(segAx[i], segAy[i]);
       getOrAddNode(segBx[i], segBy[i]);
     }
-    final rawN1 = List<int>.generate(segCount, (i) => getOrAddNode(segAx[i], segAy[i]));
-    final rawN2 = List<int>.generate(segCount, (i) => getOrAddNode(segBx[i], segBy[i]));
-    final splits = List<List<({double t, int node})>>.generate(segCount, (_) => []);
+    final rawN1 =
+        List<int>.generate(segCount, (i) => getOrAddNode(segAx[i], segAy[i]));
+    final rawN2 =
+        List<int>.generate(segCount, (i) => getOrAddNode(segBx[i], segBy[i]));
+    final splits =
+        List<List<({double t, int node})>>.generate(segCount, (_) => []);
 
     // Spatial grid hash for fast T-junction & X-crossing splitting.
     const segCell = 12.0;
@@ -388,11 +406,16 @@ class CompactVectorDataset {
       final chunks = math.max(1, (len / 48.0).ceil());
       final segCells = <int>{};
       final nodeCells = <int>{};
-      void cover(Set<int> into, double x0, double y0, double x1, double y1, double inv) {
+      void cover(Set<int> into, double x0, double y0, double x1, double y1,
+          double inv) {
         final gx1 = ((math.max(x0, x1) + snapTol) * inv).floor();
         final gy1 = ((math.max(y0, y1) + snapTol) * inv).floor();
-        for (var gx = ((math.min(x0, x1) - snapTol) * inv).floor(); gx <= gx1; gx++) {
-          for (var gy = ((math.min(y0, y1) - snapTol) * inv).floor(); gy <= gy1; gy++) {
+        for (var gx = ((math.min(x0, x1) - snapTol) * inv).floor();
+            gx <= gx1;
+            gx++) {
+          for (var gy = ((math.min(y0, y1) - snapTol) * inv).floor();
+              gy <= gy1;
+              gy++) {
             into.add(cellKey(gx, gy));
           }
         }
@@ -400,7 +423,8 @@ class CompactVectorDataset {
 
       for (var c = 0; c < chunks; c++) {
         final x0 = ax + abx * c / chunks, y0 = ay + aby * c / chunks;
-        final x1 = ax + abx * (c + 1) / chunks, y1 = ay + aby * (c + 1) / chunks;
+        final x1 = ax + abx * (c + 1) / chunks,
+            y1 = ay + aby * (c + 1) / chunks;
         cover(segCells, x0, y0, x1, y1, segCellInv);
         cover(nodeCells, x0, y0, x1, y1, nodeCellInv);
       }
@@ -423,7 +447,8 @@ class CompactVectorDataset {
         for (final j in segGrid[ck] ?? const <int>[]) {
           if (!tested.add(j)) continue;
           final b1 = rawN1[j], b2 = rawN2[j];
-          if (b1 == b2 || n1 == b1 || n1 == b2 || n2 == b1 || n2 == b2) continue;
+          if (b1 == b2 || n1 == b1 || n1 == b2 || n2 == b1 || n2 == b2)
+            continue;
           final x3 = nodeX[b1], y3 = nodeY[b1], x4 = nodeX[b2], y4 = nodeY[b2];
           final ex = x4 - x3, ey = y4 - y3;
           final denom = abx * ey - aby * ex;
@@ -468,7 +493,10 @@ class CompactVectorDataset {
     }
 
     // Prune dead-end dangling stubs iteratively so face walk never leaks.
-    final leaves = [for (final e in adj.entries) if (e.value.length <= 1) e.key];
+    final leaves = [
+      for (final e in adj.entries)
+        if (e.value.length <= 1) e.key
+    ];
     while (leaves.isNotEmpty) {
       final leaf = leaves.removeLast();
       for (final nb in adj.remove(leaf) ?? const <int>{}) {
@@ -495,7 +523,9 @@ class CompactVectorDataset {
     if (candidates.isEmpty) return closedRing;
     candidates.sort((l, r) => l.dx.compareTo(r.dx));
 
-    for (var attempt = 0; attempt < math.min(candidates.length, 64); attempt++) {
+    for (var attempt = 0;
+        attempt < math.min(candidates.length, 64);
+        attempt++) {
       final c = candidates[attempt];
       final ux = nodeX[c.u], uy = nodeY[c.u], vx = nodeX[c.v], vy = nodeY[c.v];
       final cross = (vx - ux) * (0.0 - uy) - (vy - uy) * (0.0 - ux);
@@ -558,8 +588,11 @@ class CompactVectorDataset {
     if (isLocal) return null;
     final reach = math.max(cornerTol, lineTol) * 1.5;
     if (!(reach > 0)) return null;
-    final cosLat =
-        math.cos(from.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0).toDouble();
+    final cosLat = math
+        .cos(from.latitude * math.pi / 180.0)
+        .abs()
+        .clamp(0.1, 1.0)
+        .toDouble();
     const mLat = 111320.0;
     final mLon = 111320.0 * cosLat;
     final ids = lineIndex.query(
@@ -770,8 +803,7 @@ class CompactVectorDataset {
     final newLabelCoords = Float64List(labelCoords.length);
     final newLabelBounds = Float64List(labelTexts.length * 4);
     for (var i = 0; i < labelTexts.length; i++) {
-      final ll =
-          transform(Offset(labelCoords[i * 2], labelCoords[i * 2 + 1]));
+      final ll = transform(Offset(labelCoords[i * 2], labelCoords[i * 2 + 1]));
       newLabelCoords[i * 2] = ll.longitude;
       newLabelCoords[i * 2 + 1] = ll.latitude;
       final o = i * 4;
@@ -888,7 +920,8 @@ class CompactVectorDataset {
       isLocal: m['isLocal']! as bool,
       coordSystem: m['coordSystem']! as String,
       rawVertexCount: m['rawVertexCount']! as int,
-      importWarnings: (m['importWarnings'] as List?)?.cast<String>() ?? const <String>[],
+      importWarnings:
+          (m['importWarnings'] as List?)?.cast<String>() ?? const <String>[],
     );
   }
 }
@@ -909,8 +942,8 @@ bool _pointInFlatRing(
     final ay = verts[i * 2 + 1];
     final bx = verts[j * 2];
     final by = verts[j * 2 + 1];
-    final crosses = (ay > py) != (by > py) &&
-        px < (bx - ax) * (py - ay) / (by - ay) + ax;
+    final crosses =
+        (ay > py) != (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax;
     if (crosses) inside = !inside;
   }
   return inside;
@@ -1114,7 +1147,6 @@ String? detectBinaryDwgVersion(Uint8List header) {
 // Growable Flat Buffers & Non-Recursive Douglas-Peucker Simplifier
 // ---------------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------------
 // FIX68: Pure Top-Level PDF Vector Extractor & Raster Ridge Vectorizer
 // Zero SendPort.send() captures; produces razor-sharp CompactVectorDataset
@@ -1160,14 +1192,21 @@ class _PdfMatrix {
   while (pos < n - 16 && streamsFound < 160) {
     if (bytes[pos] == 115 && matchAt(pos, sMark)) {
       // Avoid matching 'endstream'
-      if (pos >= 3 && bytes[pos - 3] == 101 && bytes[pos - 2] == 110 && bytes[pos - 1] == 100) {
+      if (pos >= 3 &&
+          bytes[pos - 3] == 101 &&
+          bytes[pos - 2] == 110 &&
+          bytes[pos - 1] == 100) {
         pos += 6;
         continue;
       }
       var dataStart = pos + 6;
-      if (dataStart < n && bytes[dataStart] == 13 && dataStart + 1 < n && bytes[dataStart + 1] == 10) {
+      if (dataStart < n &&
+          bytes[dataStart] == 13 &&
+          dataStart + 1 < n &&
+          bytes[dataStart + 1] == 10) {
         dataStart += 2;
-      } else if (dataStart < n && (bytes[dataStart] == 10 || bytes[dataStart] == 13)) {
+      } else if (dataStart < n &&
+          (bytes[dataStart] == 10 || bytes[dataStart] == 13)) {
         dataStart += 1;
       } else {
         pos += 6;
@@ -1184,11 +1223,13 @@ class _PdfMatrix {
       }
       if (dataEnd <= dataStart) break;
       var trimmedEnd = dataEnd;
-      while (trimmedEnd > dataStart && (bytes[trimmedEnd - 1] == 10 || bytes[trimmedEnd - 1] == 13)) {
+      while (trimmedEnd > dataStart &&
+          (bytes[trimmedEnd - 1] == 10 || bytes[trimmedEnd - 1] == 13)) {
         trimmedEnd--;
       }
       final dictStart = math.max(0, pos - 420);
-      final dict = latin1.decode(bytes.sublist(dictStart, pos), allowInvalid: true);
+      final dict =
+          latin1.decode(bytes.sublist(dictStart, pos), allowInvalid: true);
       // Skip raster images / font streams early for speed & battery.
       if (dict.contains('/Subtype /Image') ||
           dict.contains('/Subtype/Image') ||
@@ -1207,7 +1248,9 @@ class _PdfMatrix {
         } catch (_) {
           // Ignore corrupt/unsupported stream
         }
-      } else if (!dict.contains('/DCTDecode') && !dict.contains('/JPXDecode') && raw.length < 16 * 1024 * 1024) {
+      } else if (!dict.contains('/DCTDecode') &&
+          !dict.contains('/JPXDecode') &&
+          raw.length < 16 * 1024 * 1024) {
         out.add(raw);
       }
       pos = dataEnd + 9;
@@ -1217,9 +1260,6 @@ class _PdfMatrix {
   }
   return (streams: out, hitStreamLimit: streamsFound >= 160);
 }
-
-List<Uint8List> _extractPdfStreams(Uint8List bytes) =>
-    _extractPdfStreamsDetailed(bytes).streams;
 
 Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
   final cmap = <int, String>{};
@@ -1255,7 +1295,8 @@ Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
       }
     }
 
-    for (final blk in RegExp(r'beginbfrange([\s\S]*?)endbfrange').allMatches(s)) {
+    for (final blk
+        in RegExp(r'beginbfrange([\s\S]*?)endbfrange').allMatches(s)) {
       final body = blk.group(1)!;
       for (final row
           in RegExp(r'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>')
@@ -1274,7 +1315,8 @@ Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
         final lo = int.tryParse(arr.group(1)!, radix: 16);
         final hi = int.tryParse(arr.group(2)!, radix: 16);
         if (lo == null || hi == null || hi - lo > 512) continue;
-        final items = RegExp(r'<([0-9A-Fa-f]+)>').allMatches(arr.group(3)!).toList();
+        final items =
+            RegExp(r'<([0-9A-Fa-f]+)>').allMatches(arr.group(3)!).toList();
         for (var k = 0; k < items.length && lo + k <= hi; k++) {
           final val = hexToStr(items[k].group(1)!);
           if (val.isNotEmpty) cmap[lo + k] = val;
@@ -1382,8 +1424,12 @@ Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
     final isClosed = closedFlags._d[li] == 1;
 
     // 1. Outer page frame / neatline rectangle covering most of the sheet.
-    var isPageFrame =
-        wr >= 0.55 && hr >= 0.55 && nearLeft && nearRight && nearTop && nearBottom;
+    var isPageFrame = wr >= 0.55 &&
+        hr >= 0.55 &&
+        nearLeft &&
+        nearRight &&
+        nearTop &&
+        nearBottom;
     // A frame is rectangular: every vertex lies on its bounding box. Large
     // irregular village or khasra boundaries are therefore kept.
     for (var v = s; isPageFrame && v < e; v++) {
@@ -1403,8 +1449,7 @@ Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
     final isTitleHeaderBox =
         isClosed && inHeaderStrip && wr >= 0.14 && hr <= 0.10;
     // 4. Short scan-edge speckle / shadow artifact hugging extreme outer 2.5% rim.
-    final onExtremeEdge =
-        (lx1 - pageMinX) <= dustBandX ||
+    final onExtremeEdge = (lx1 - pageMinX) <= dustBandX ||
         (pageMaxX - lx0) <= dustBandX ||
         (ly1 - pageMinY) <= dustBandY ||
         (pageMaxY - ly0) <= dustBandY;
@@ -1431,7 +1476,10 @@ Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
   }
 
   // Safety guard: never return an empty dataset if filter was overly aggressive.
-  if (outStarts.len - 1 < 6 || !nMinX.isFinite || (nMaxX - nMinX) <= 1e-6 || (nMaxY - nMinY) <= 1e-6) {
+  if (outStarts.len - 1 < 6 ||
+      !nMinX.isFinite ||
+      (nMaxX - nMinX) <= 1e-6 ||
+      (nMaxY - nMinY) <= 1e-6) {
     return (
       rawVerts: rawVerts,
       rawStarts: rawStarts,
@@ -1468,7 +1516,8 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
   final toUnicode = _parsePdfToUnicodeMap(streams);
   final warnings = <String>[];
   if (extracted.hitStreamLimit) {
-    warnings.add('PDF stream limit reached (160 streams); some vector detail may be omitted.');
+    warnings.add(
+        'PDF stream limit reached (160 streams); some vector detail may be omitted.');
   }
   var hitSegLimit = false;
 
@@ -1518,7 +1567,11 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
 
   for (final stream in streams) {
     final src = latin1.decode(stream, allowInvalid: true);
-    if (!src.contains(' m') && !src.contains(' l') && !src.contains(' re') && !src.contains(' Tj') && !src.contains(' TJ')) {
+    if (!src.contains(' m') &&
+        !src.contains(' l') &&
+        !src.contains(' re') &&
+        !src.contains(' Tj') &&
+        !src.contains(' TJ')) {
       continue;
     }
     final ctmStack = <_PdfMatrix>[_PdfMatrix.identity];
@@ -1547,7 +1600,9 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
             .substring(1, tok.length - 1)
             .replaceAllMapped(RegExp(r'\\([0-7]{1,3})'), (m) {
               final code = int.tryParse(m.group(1)!, radix: 8);
-              return (code != null && code >= 32) ? String.fromCharCode(code) : '';
+              return (code != null && code >= 32)
+                  ? String.fromCharCode(code)
+                  : '';
             })
             .replaceAll(r'\n', ' ')
             .replaceAll(r'\r', ' ')
@@ -1558,7 +1613,8 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
             .trim();
       }
       if (tok.startsWith('<') && tok.endsWith('>')) {
-        final hex = tok.substring(1, tok.length - 1).replaceAll(RegExp(r'\s+'), '');
+        final hex =
+            tok.substring(1, tok.length - 1).replaceAll(RegExp(r'\s+'), '');
         if (hex.isEmpty) return '';
         final sb = StringBuffer();
         if (hex.length % 4 == 0) {
@@ -1636,7 +1692,8 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
         case 'cm':
           if (nums.length >= 6) {
             final k = nums.length - 6;
-            final mat = _PdfMatrix(nums[k], nums[k + 1], nums[k + 2], nums[k + 3], nums[k + 4], nums[k + 5]);
+            final mat = _PdfMatrix(nums[k], nums[k + 1], nums[k + 2],
+                nums[k + 3], nums[k + 4], nums[k + 5]);
             ctm = mat.mul(ctm);
           }
           nums.clear();
@@ -1669,15 +1726,23 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
             if (curPts.length >= 4) flushPoly(curPts, curClosed);
             curPts.clear();
             final k = nums.length - 4;
-            final x = nums[k], y = nums[k + 1], w = nums[k + 2], h = nums[k + 3];
+            final x = nums[k],
+                y = nums[k + 1],
+                w = nums[k + 2],
+                h = nums[k + 3];
             // Skip page background rectangles larger than 900x900pt if nothing else drawn
             if (w.abs() > 1.5 && h.abs() > 1.5) {
               final r = <double>[
-                ctm.tx(x, y), ctm.ty(x, y),
-                ctm.tx(x + w, y), ctm.ty(x + w, y),
-                ctm.tx(x + w, y + h), ctm.ty(x + w, y + h),
-                ctm.tx(x, y + h), ctm.ty(x, y + h),
-                ctm.tx(x, y), ctm.ty(x, y),
+                ctm.tx(x, y),
+                ctm.ty(x, y),
+                ctm.tx(x + w, y),
+                ctm.ty(x + w, y),
+                ctm.tx(x + w, y + h),
+                ctm.ty(x + w, y + h),
+                ctm.tx(x, y + h),
+                ctm.ty(x, y + h),
+                ctm.tx(x, y),
+                ctm.ty(x, y),
               ];
               flushPoly(r, true);
             }
@@ -1694,8 +1759,14 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
             for (var s = 1; s <= 4; s++) {
               final t = s / 4.0;
               final u = 1.0 - t;
-              final bx = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
-              final by = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+              final bx = u * u * u * x0 +
+                  3 * u * u * t * x1 +
+                  3 * u * t * t * x2 +
+                  t * t * t * x3;
+              final by = u * u * u * y0 +
+                  3 * u * u * t * y1 +
+                  3 * u * t * t * y2 +
+                  t * t * t * y3;
               curPts.add(ctm.tx(bx, by));
               curPts.add(ctm.ty(bx, by));
             }
@@ -1747,7 +1818,8 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
         case 'Tm':
           if (nums.length >= 6) {
             final k = nums.length - 6;
-            textMat = _PdfMatrix(nums[k], nums[k + 1], nums[k + 2], nums[k + 3], nums[k + 4], nums[k + 5]);
+            textMat = _PdfMatrix(nums[k], nums[k + 1], nums[k + 2], nums[k + 3],
+                nums[k + 4], nums[k + 5]);
           }
           nums.clear();
           break;
@@ -1761,7 +1833,9 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
           break;
         case 'Tj':
         case 'TJ':
-          if (lastText.isNotEmpty && lastText.length <= 16 && labelTexts.length < 40000) {
+          if (lastText.isNotEmpty &&
+              lastText.length <= 16 &&
+              labelTexts.length < 40000) {
             final wx = ctm.tx(textMat.e, textMat.f);
             final wy = ctm.ty(textMat.e, textMat.f);
             if (wx.isFinite && wy.isFinite) {
@@ -1783,12 +1857,16 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
   }
 
   // Require real vector linework (not just a page border rectangle).
-  if (segCount < 18 || !minX.isFinite || (maxX - minX) <= 1e-6 || (maxY - minY) <= 1e-6) {
+  if (segCount < 18 ||
+      !minX.isFinite ||
+      (maxX - minX) <= 1e-6 ||
+      (maxY - minY) <= 1e-6) {
     return null;
   }
 
   if (hitSegLimit) {
-    warnings.add('PDF vector limit reached (180,000 segments); drawing truncated.');
+    warnings
+        .add('PDF vector limit reached (180,000 segments); drawing truncated.');
   }
 
   // FIX69 SurveyAI: automatically strip outer page borders, neatlines & header boxes.
@@ -1827,7 +1905,8 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
 /// Pure top-level isolate worker: converts a monochrome scanned PDF RGBA buffer
 /// into razor-sharp ridge-skeletonized & Douglas-Peucker vectorized polylines.
 /// Returns `null` if the page is a color photo/aerial map (so crisp PNG is kept).
-CompactVectorDataset? vectorizeRasterToDatasetIsolate(Map<String, Object?> args) {
+CompactVectorDataset? vectorizeRasterToDatasetIsolate(
+    Map<String, Object?> args) {
   final pixels = args['pixels']! as Uint8List;
   final w = args['width']! as int;
   final h = args['height']! as int;
@@ -1851,7 +1930,8 @@ CompactVectorDataset? vectorizeRasterToDatasetIsolate(Map<String, Object?> args)
   var inkCount = 0;
   for (var i = 0; i < total; i++) {
     final o = i * 4;
-    final lum = (pixels[o] * 299 + pixels[o + 1] * 587 + pixels[o + 2] * 114) ~/ 1000;
+    final lum =
+        (pixels[o] * 299 + pixels[o + 1] * 587 + pixels[o + 2] * 114) ~/ 1000;
     if (lum < 185 && pixels[o + 3] > 60) {
       ink[i] = 1;
       inkCount++;
@@ -2077,7 +2157,8 @@ class _F64Buf {
     len += n;
   }
 
-  Float64List freeze() => Float64List.fromList(Float64List.sublistView(_d, 0, len));
+  Float64List freeze() =>
+      Float64List.fromList(Float64List.sublistView(_d, 0, len));
 }
 
 class _I32Buf {
@@ -2111,7 +2192,8 @@ class _U16Buf {
     _d[len++] = v;
   }
 
-  Uint16List freeze() => Uint16List.fromList(Uint16List.sublistView(_d, 0, len));
+  Uint16List freeze() =>
+      Uint16List.fromList(Uint16List.sublistView(_d, 0, len));
 }
 
 class _U8Buf {
@@ -2403,7 +2485,8 @@ CompactVectorDataset _finalizeCompactDataset({
 }
 
 /// Computes an interior label point for a polygon (handles concave/L/U plots).
-(double, double) _interiorPolygonPoint(Float64List coords, int startPair, int count) {
+(double, double) _interiorPolygonPoint(
+    Float64List coords, int startPair, int count) {
   if (count <= 0) return (0.0, 0.0);
   if (count < 3) return (coords[startPair * 2], coords[startPair * 2 + 1]);
   var minX = double.infinity, maxX = double.negativeInfinity;
@@ -2431,13 +2514,17 @@ CompactVectorDataset _finalizeCompactDataset({
   if (area2.abs() > 1e-18) {
     final sx = cx / (3.0 * area2);
     final sy = cy / (3.0 * area2);
-    if (sx.isFinite && sy.isFinite && _pointInFlatRing(sx, sy, coords, startPair, endPair)) {
+    if (sx.isFinite &&
+        sy.isFinite &&
+        _pointInFlatRing(sx, sy, coords, startPair, endPair)) {
       return (sx, sy);
     }
   }
   final bx = (minX + maxX) * 0.5;
   final by = (minY + maxY) * 0.5;
-  if (bx.isFinite && by.isFinite && _pointInFlatRing(bx, by, coords, startPair, endPair)) {
+  if (bx.isFinite &&
+      by.isFinite &&
+      _pointInFlatRing(bx, by, coords, startPair, endPair)) {
     return (bx, by);
   }
   // Scanline fallback across 9 horizontal slices -> midpoint of widest interior span.
@@ -2501,7 +2588,8 @@ CompactVectorDataset _finalizeCompactDataset({
   required _I32Buf labelColors,
 }) {
   bool nearOrigin(double x, double y) => x.abs() <= 1000.0 && y.abs() <= 1000.0;
-  bool farFromOrigin(double x, double y) => x.abs() > 10000.0 || y.abs() > 10000.0;
+  bool farFromOrigin(double x, double y) =>
+      x.abs() > 10000.0 || y.abs() > 10000.0;
 
   var farCount = 0;
   var origCount = 0;
@@ -2518,7 +2606,8 @@ CompactVectorDataset _finalizeCompactDataset({
     if (nearOrigin(x, y)) origCount++;
   }
 
-  final dropNearOrigin = farCount >= 8 && origCount > 0 && farCount >= origCount * 3;
+  final dropNearOrigin =
+      farCount >= 8 && origCount > 0 && farCount >= origCount * 3;
   var minX = double.infinity, minY = double.infinity;
   var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
   void visit(double x, double y) {
@@ -2641,7 +2730,8 @@ LatLng _fastUtm45NToLatLng(double easting, double northing) {
   final m = (_vecNorth ? northing : northing - 10000000.0) / k0;
   final e2_2 = e2 * e2;
   final e2_3 = e2_2 * e2;
-  final mu = m / (a * (1.0 - e2 / 4.0 - 3.0 * e2_2 / 64.0 - 5.0 * e2_3 / 256.0));
+  final mu =
+      m / (a * (1.0 - e2 / 4.0 - 3.0 * e2_2 / 64.0 - 5.0 * e2_3 / 256.0));
   final e1 = (1.0 - math.sqrt(1.0 - e2)) / (1.0 + math.sqrt(1.0 - e2));
   final e1_2 = e1 * e1;
   final e1_3 = e1_2 * e1;
@@ -2715,10 +2805,8 @@ String _classifyCrs({
       maxX <= 850000.0 &&
       minY >= 2650000.0 &&
       maxY <= 3100000.0;
-  final inGeo = minX >= -180.0 &&
-      maxX <= 180.0 &&
-      minY >= -90.0 &&
-      maxY <= 90.0;
+  final inGeo =
+      minX >= -180.0 && maxX <= 180.0 && minY >= -90.0 && maxY <= 90.0;
 
   if (specIsWgs84) {
     if (inGeo && !(cx.abs() < 0.05 && cy.abs() < 0.05)) return 'WGS84';
@@ -2878,7 +2966,6 @@ int _aciToArgb(int aci) {
       if (c == 0 || c == 256) return 0xFF00E5FF;
       // Pure-Dart HSL->ARGB (safe inside Isolate.run without UI imports).
       final h = ((c * 37) % 360) / 60.0;
-      const s = 0.85;
       const l = 0.65;
       const chroma = 0.595; // (1 - |2 * 0.65 - 1|) * 0.85
       final x = chroma * (1.0 - (((h % 2.0) - 1.0).abs()));
@@ -2969,12 +3056,16 @@ Uint8List _extractKmlBytesFromKmz(Uint8List bytes) {
 
 String _decodeXmlText(Uint8List b, int start, int end) {
   if (end <= start) return '';
-  var raw = utf8.decode(Uint8List.sublistView(b, start, end), allowMalformed: true).trim();
+  var raw = utf8
+      .decode(Uint8List.sublistView(b, start, end), allowMalformed: true)
+      .trim();
   if (raw.contains('<![CDATA[')) {
-    raw = raw.replaceAllMapped(
-      RegExp(r'<!\[CDATA\[([\s\S]*?)\]\]>'),
-      (m) => m.group(1) ?? '',
-    ).trim();
+    raw = raw
+        .replaceAllMapped(
+          RegExp(r'<!\[CDATA\[([\s\S]*?)\]\]>'),
+          (m) => m.group(1) ?? '',
+        )
+        .trim();
   }
   if (!raw.contains('&')) return raw;
   return raw
@@ -2986,7 +3077,8 @@ String _decodeXmlText(Uint8List b, int start, int end) {
 }
 
 String? _extractTagAttr(Uint8List b, int tagStart, int tagEnd, String attr) {
-  final s = latin1.decode(Uint8List.sublistView(b, tagStart, tagEnd), allowInvalid: true);
+  final s = latin1.decode(Uint8List.sublistView(b, tagStart, tagEnd),
+      allowInvalid: true);
   final key = '$attr="';
   var idx = s.indexOf(key);
   var quote = '"';
@@ -3030,10 +3122,12 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
     ).allMatches(kmlText)) {
       final smId = sm.group(1)!.trim();
       final body = sm.group(2)!;
-      for (final pr in core.RegExp(r'<Pair\b[^>]*>([\s\S]*?)</Pair>').allMatches(body)) {
+      for (final pr
+          in core.RegExp(r'<Pair\b[^>]*>([\s\S]*?)</Pair>').allMatches(body)) {
         final pb = pr.group(1)!;
         final keyM = core.RegExp(r'<key>\s*([^<]+?)\s*</key>').firstMatch(pb);
-        final urlM = core.RegExp(r'<styleUrl>\s*([^<]+?)\s*</styleUrl>').firstMatch(pb);
+        final urlM =
+            core.RegExp(r'<styleUrl>\s*([^<]+?)\s*</styleUrl>').firstMatch(pb);
         if (keyM != null &&
             urlM != null &&
             keyM.group(1)!.trim().toLowerCase() == 'normal') {
@@ -3049,22 +3143,29 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
     ).allMatches(kmlText)) {
       final stId = st.group(1)!.trim();
       final body = st.group(2)!;
-      final ls = core.RegExp(r'<LineStyle\b[^>]*>([\s\S]*?)</LineStyle>').firstMatch(body);
+      final ls = core.RegExp(r'<LineStyle\b[^>]*>([\s\S]*?)</LineStyle>')
+          .firstMatch(body);
       if (ls != null) {
-        final cm = core.RegExp(r'<color>\s*([^<]+?)\s*</color>').firstMatch(ls.group(1)!);
-        final wm = core.RegExp(r'<width>\s*([^<]+?)\s*</width>').firstMatch(ls.group(1)!);
+        final cm = core.RegExp(r'<color>\s*([^<]+?)\s*</color>')
+            .firstMatch(ls.group(1)!);
+        final wm = core.RegExp(r'<width>\s*([^<]+?)\s*</width>')
+            .firstMatch(ls.group(1)!);
         if (cm != null) namedLineColor[stId] = _kmlHexToArgb(cm.group(1)!);
-        if (wm != null) namedLineWidth[stId] = double.tryParse(wm.group(1)!.trim()) ?? 1.25;
+        if (wm != null)
+          namedLineWidth[stId] = double.tryParse(wm.group(1)!.trim()) ?? 1.25;
       }
-      final ps = core.RegExp(r'<PolyStyle\b[^>]*>([\s\S]*?)</PolyStyle>').firstMatch(body);
+      final ps = core.RegExp(r'<PolyStyle\b[^>]*>([\s\S]*?)</PolyStyle>')
+          .firstMatch(body);
       if (ps != null) {
-        final cm = core.RegExp(r'<color>\s*([^<]+?)\s*</color>').firstMatch(ps.group(1)!);
+        final cm = core.RegExp(r'<color>\s*([^<]+?)\s*</color>')
+            .firstMatch(ps.group(1)!);
         if (cm != null) namedPolyColor[stId] = _kmlHexToArgb(cm.group(1)!);
       }
     }
   }
 
-  int resolveStyle(String? styleUrl, String? folderName, int inlineLine, double inlineWidth, int inlinePoly) {
+  int resolveStyle(String? styleUrl, String? folderName, int inlineLine,
+      double inlineWidth, int inlinePoly) {
     var lineArgb = inlineLine;
     var width = inlineWidth;
     var fillArgb = inlinePoly;
@@ -3081,7 +3182,8 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
       if (folderName != null && folderName.toUpperCase().contains('MOUZA')) {
         lineArgb = 0xFFFF5252;
         width = width > 0 ? width : 2.0;
-      } else if (folderName != null && folderName.toUpperCase().contains('GREY')) {
+      } else if (folderName != null &&
+          folderName.toUpperCase().contains('GREY')) {
         lineArgb = 0xFFB0BEC5;
       } else {
         lineArgb = 0xFFFFEA00;
@@ -3147,10 +3249,15 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
     if (lt < 0) break;
 
     // Comment <!-- ... -->
-    if (lt + 3 < len && bytes[lt + 1] == 33 && bytes[lt + 2] == 45 && bytes[lt + 3] == 45) {
+    if (lt + 3 < len &&
+        bytes[lt + 1] == 33 &&
+        bytes[lt + 2] == 45 &&
+        bytes[lt + 3] == 45) {
       var cEnd = lt + 4;
       while (cEnd + 2 < len) {
-        if (bytes[cEnd] == 45 && bytes[cEnd + 1] == 45 && bytes[cEnd + 2] == 62) {
+        if (bytes[cEnd] == 45 &&
+            bytes[cEnd + 1] == 45 &&
+            bytes[cEnd + 2] == 62) {
           cEnd += 3;
           break;
         }
@@ -3164,7 +3271,9 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
     if (lt + 8 < len && bytes[lt + 1] == 33 && bytes[lt + 2] == 91) {
       var cdEnd = lt + 9;
       while (cdEnd + 2 < len) {
-        if (bytes[cdEnd] == 93 && bytes[cdEnd + 1] == 93 && bytes[cdEnd + 2] == 62) {
+        if (bytes[cdEnd] == 93 &&
+            bytes[cdEnd + 1] == 93 &&
+            bytes[cdEnd + 2] == 62) {
           cdEnd += 3;
           break;
         }
@@ -3330,7 +3439,8 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
                 placemarkName != null &&
                 placemarkName.isNotEmpty &&
                 !placemarkLabelEmitted) {
-              final pt = _interiorPolygonPoint(rawVerts._d, polyStartPair, nPts);
+              final pt =
+                  _interiorPolygonPoint(rawVerts._d, polyStartPair, nPts);
               labelCoordsBuf.addPair(pt.$1, pt.$2);
               labelTexts.add(placemarkName);
               labelColorBuf.add(0xFFFFFFFF);
@@ -3431,7 +3541,8 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
       'Filtered stray near-(0,0) outlier entities before georeference classification.',
   ];
   if (crs == 'LOCAL') {
-    warnings.add('Coordinates outside WGS84 / Bihar UTM Zone 45N bounds — please georeference.');
+    warnings.add(
+        'Coordinates outside WGS84 / Bihar UTM Zone 45N bounds — please georeference.');
   }
   if (crs == 'UTM45N') {
     minX = double.infinity;
@@ -3680,7 +3791,11 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
   double x13 = 0, y23 = 0, x14 = 0, y24 = 0, p41 = 0, p42 = 0;
   bool has10 = false, has20 = false, has11 = false, has21 = false;
   bool has13 = false, has23 = false, has14 = false, has24 = false;
-  bool has40 = false, has41 = false, has42 = false, has50 = false, has51 = false;
+  bool has40 = false,
+      has41 = false,
+      has42 = false,
+      has50 = false,
+      has51 = false;
   String? pendingLayerName;
   double? pendingX;
   double? pendingFitX;
@@ -3759,11 +3874,8 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     if (!hatchInLoops || (hatchPathType & 2) != 0) return;
     if (hatchEdgeType == 1 && has10 && has20 && has11 && has21) {
       if (hatchLoopPts.len == 0 ||
-          !_approxSame(
-              hatchLoopPts._d[hatchLoopPts.len - 2],
-              hatchLoopPts._d[hatchLoopPts.len - 1],
-              x10,
-              y20)) {
+          !_approxSame(hatchLoopPts._d[hatchLoopPts.len - 2],
+              hatchLoopPts._d[hatchLoopPts.len - 1], x10, y20)) {
         hatchLoopPts.addPair(x10, y20);
       }
       hatchLoopPts.addPair(x11, y21);
@@ -3783,17 +3895,24 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
         final steps = math.max(6, ((a1 - a0) / 15.0).ceil()).clamp(6, 48);
         for (var k = 0; k <= steps; k++) {
           final rad = (tmp - (a1 - a0) * k / steps) * math.pi / 180.0;
-          hatchLoopPts.addPair(x10 + r40 * math.cos(rad), y20 + r40 * math.sin(rad));
+          hatchLoopPts.addPair(
+              x10 + r40 * math.cos(rad), y20 + r40 * math.sin(rad));
         }
       } else {
         while (a1 <= a0) a1 += 360.0;
         final steps = math.max(6, ((a1 - a0) / 15.0).ceil()).clamp(6, 48);
         for (var k = 0; k <= steps; k++) {
           final rad = (a0 + (a1 - a0) * k / steps) * math.pi / 180.0;
-          hatchLoopPts.addPair(x10 + r40 * math.cos(rad), y20 + r40 * math.sin(rad));
+          hatchLoopPts.addPair(
+              x10 + r40 * math.cos(rad), y20 + r40 * math.sin(rad));
         }
       }
-    } else if (hatchEdgeType == 3 && has10 && has20 && has11 && has21 && has40) {
+    } else if (hatchEdgeType == 3 &&
+        has10 &&
+        has20 &&
+        has11 &&
+        has21 &&
+        has40) {
       final majorLen = math.sqrt(x11 * x11 + y21 * y21);
       final minorLen = majorLen * r40;
       final rot = math.atan2(y21, x11);
@@ -3801,11 +3920,13 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
       var t0 = has50 ? a50 : 0.0;
       var t1 = has51 ? a51 : 2.0 * math.pi;
       while (t1 <= t0) t1 += 2.0 * math.pi;
-      final steps = math.max(8, ((t1 - t0) / (math.pi / 12.0)).ceil()).clamp(8, 48);
+      final steps =
+          math.max(8, ((t1 - t0) / (math.pi / 12.0)).ceil()).clamp(8, 48);
       for (var k = 0; k <= steps; k++) {
         final t = t0 + (t1 - t0) * k / steps;
         final ex = majorLen * math.cos(t), ey = minorLen * math.sin(t);
-        hatchLoopPts.addPair(x10 + ex * cosR - ey * sinR, y20 + ex * sinR + ey * cosR);
+        hatchLoopPts.addPair(
+            x10 + ex * cosR - ey * sinR, y20 + ex * sinR + ey * cosR);
       }
     } else if (hatchEdgeType == 4) {
       final srcPts = hatchSplineFit.len >= 4 ? hatchSplineFit : hatchSplineCtrl;
@@ -3840,11 +3961,8 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
       }
       if (hatchClosed &&
           n >= 3 &&
-          !_approxSame(
-              hatchLoopPts._d[0],
-              hatchLoopPts._d[1],
-              hatchLoopPts._d[(n - 1) * 2],
-              hatchLoopPts._d[(n - 1) * 2 + 1])) {
+          !_approxSame(hatchLoopPts._d[0], hatchLoopPts._d[1],
+              hatchLoopPts._d[(n - 1) * 2], hatchLoopPts._d[(n - 1) * 2 + 1])) {
         rawVerts.addPair(hatchLoopPts._d[0], hatchLoopPts._d[1]);
       }
     }
@@ -3992,7 +4110,7 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
           visitBounds(x10, y20);
         }
       }
-      final rawText = textBuf == null ? '' : _cleanDxfLabel(textBuf!.toString());
+      final rawText = textBuf == null ? '' : _cleanDxfLabel(textBuf.toString());
       final label = (rawText.isEmpty || rawText == '<>')
           ? (has42 && p42.isFinite ? p42.toStringAsFixed(2) : '')
           : rawText;
@@ -4011,7 +4129,7 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
       }
     } else if (curType == 'TEXT' || curType == 'MTEXT') {
       if (has10 && has20 && textBuf != null) {
-        final cleaned = _cleanDxfLabel(textBuf!.toString());
+        final cleaned = _cleanDxfLabel(textBuf.toString());
         if (cleaned.isNotEmpty) {
           final sIdx = getStyleIndex(curLayer, curAci, curTrueColor);
           labelCoordsBuf.addPair(x10, y20);
@@ -4302,7 +4420,7 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
           if (v != null) {
             if (curType == 'LWPOLYLINE' || curType == 'SPLINE') {
               if (pendingX != null) {
-                lwPts.addPair(pendingX!, v);
+                lwPts.addPair(pendingX, v);
                 pendingX = null;
               }
             } else {
@@ -4327,7 +4445,7 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
           if (v != null) {
             if (curType == 'SPLINE') {
               if (pendingFitX != null) {
-                fitPts.addPair(pendingFitX!, v);
+                fitPts.addPair(pendingFitX, v);
                 pendingFitX = null;
               }
             } else {
@@ -4401,7 +4519,9 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
           break;
         case 1:
         case 3:
-          if (curType == 'TEXT' || curType == 'MTEXT' || curType == 'DIMENSION') {
+          if (curType == 'TEXT' ||
+              curType == 'MTEXT' ||
+              curType == 'DIMENSION') {
             (textBuf ??= StringBuffer()).write(strAt(vs, ve));
           }
           break;
@@ -4452,7 +4572,8 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
       'Filtered stray near-(0,0) outlier entities before CRS check.',
   ];
   if (crs == 'LOCAL') {
-    warnings.add('DXF outside Bihar UTM 45N bounds — opening georeference alignment.');
+    warnings.add(
+        'DXF outside Bihar UTM 45N bounds — opening georeference alignment.');
   }
   if (crs == 'UTM45N') {
     minX = double.infinity;
@@ -4647,7 +4768,10 @@ CompactVectorDataset _parseGeoJsonBytesToCompact(Uint8List bytes) {
         }
         break;
       case 'Point':
-        if (coords is List && coords.length >= 2 && coords[0] is num && coords[1] is num) {
+        if (coords is List &&
+            coords.length >= 2 &&
+            coords[0] is num &&
+            coords[1] is num) {
           final x = (coords[0] as num).toDouble();
           final y = (coords[1] as num).toDouble();
           if (x.isFinite && y.isFinite) {
@@ -4764,7 +4888,8 @@ CompactVectorDataset _parseGeoJsonBytesToCompact(Uint8List bytes) {
       'Filtered stray near-(0,0) outlier entities before georeference classification.',
   ];
   if (crs == 'LOCAL') {
-    warnings.add('Coordinates outside WGS84 / Bihar UTM Zone 45N bounds — please georeference.');
+    warnings.add(
+        'Coordinates outside WGS84 / Bihar UTM Zone 45N bounds — please georeference.');
   }
   if (crs == 'UTM45N') {
     minX = double.infinity;
@@ -5118,8 +5243,7 @@ class _CompactVectorPainter extends CustomPainter {
       }
 
       final styleIdx = id < styleIds.length ? styleIds[id] : 0;
-      final style =
-          styleIdx < styles.length ? styles[styleIdx] : styles.first;
+      final style = styleIdx < styles.length ? styles[styleIdx] : styles.first;
       final isClosed = id < closedFlags.length && closedFlags[id] == 1;
 
       final sPath = strokePaths.putIfAbsent(styleIdx, () => ui.Path());
@@ -5171,7 +5295,8 @@ class _CompactVectorPainter extends CustomPainter {
           paint: Paint()
             ..color = _withAlpha(e.key, opacity)
             ..style = PaintingStyle.fill
-            ..isAntiAlias = !(lowPowerMode && candidateIds.length > 40000), // FIX66
+            ..isAntiAlias =
+                !(lowPowerMode && candidateIds.length > 40000), // FIX66
           path: e.value,
         ),
     ];
@@ -5187,7 +5312,8 @@ class _CompactVectorPainter extends CustomPainter {
               ..strokeJoin = StrokeJoin.miter
               ..strokeCap = StrokeCap.round
               ..style = PaintingStyle.stroke
-              ..isAntiAlias = !(lowPowerMode && candidateIds.length > 40000), // FIX66
+              ..isAntiAlias =
+                  !(lowPowerMode && candidateIds.length > 40000), // FIX66
             baseWidth: st.strokeWidth,
             path: e.value,
           );
@@ -5281,7 +5407,8 @@ class _CompactVectorPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (opacity <= 0.0 || size.isEmpty || dataset.isLocal) return;
-    SurveyPerfGuardian.noteEntities(dataset, dataset.lineCount + dataset.labelCount); // FIX70
+    SurveyPerfGuardian.noteEntities(
+        dataset, dataset.lineCount + dataset.labelCount); // FIX70
     final vis = camera.visibleBounds;
     if (!vis.north.isFinite ||
         !vis.south.isFinite ||
@@ -5296,12 +5423,13 @@ class _CompactVectorPainter extends CustomPainter {
     }
 
     if (cache.valid) {
-      final purePan = zoom == cache.cacheZoom &&
-          camera.rotation == cache.cacheRotation;
+      final purePan =
+          zoom == cache.cacheZoom && camera.rotation == cache.cacheRotation;
       final worldSize = 256.0 * math.pow(2.0, zoom).toDouble();
       final ref = camera.latLngToScreenPoint(camera.center);
       final cMercY = _mercatorYNorm(camera.center.latitude);
-      final s = purePan ? 1.0 : math.pow(2.0, zoom - cache.cacheZoom).toDouble();
+      final s =
+          purePan ? 1.0 : math.pow(2.0, zoom - cache.cacheZoom).toDouble();
       final tx = ref.x -
           s * cache.cacheRefX +
           (cache.cacheCenter.longitude - camera.center.longitude) *
@@ -5312,7 +5440,8 @@ class _CompactVectorPainter extends CustomPainter {
 
       canvas.save();
       if (tx != 0.0 || ty != 0.0) canvas.translate(tx, ty);
-      if (cache.picture != null && (purePan || (zoom - cache.cacheZoom).abs() <= 2.8)) {
+      if (cache.picture != null &&
+          (purePan || (zoom - cache.cacheZoom).abs() <= 2.8)) {
         if (!purePan && s != 1.0) canvas.scale(s, s);
         canvas.drawPicture(cache.picture!);
       } else {
@@ -5341,8 +5470,9 @@ class _CompactVectorPainter extends CustomPainter {
       // the screen keeps its labels (distant TEXT/ATTRIB deferred); everything
       // returns the moment the map is idle (labelsDeferred -> false repaints).
       final deferLabels = SurveyPerfGuardian.labelsDeferred.value;
-      final labelBudget =
-          deferLabels ? SurveyPerfGuardian.movingLabelBudget : _maxLabelsPerFrame;
+      final labelBudget = deferLabels
+          ? SurveyPerfGuardian.movingLabelBudget
+          : _maxLabelsPerFrame;
       final padFrac = deferLabels ? -0.20 : 0.15;
       final lpLat = (vis.north - vis.south).abs() * padFrac; // FIX66
       final lpLon = (vis.east - vis.west).abs() * padFrac;
@@ -5381,11 +5511,13 @@ class _CompactVectorPainter extends CustomPainter {
             sx < -120 ||
             sx > size.width + 120 ||
             sy < -40 ||
-            sy > size.height + 40) { // FIX66
+            sy > size.height + 40) {
+          // FIX66
           continue;
         }
-        final argb =
-            id < dataset.labelColors.length ? dataset.labelColors[id] : 0xFFFFFFFF;
+        final argb = id < dataset.labelColors.length
+            ? dataset.labelColors[id]
+            : 0xFFFFFFFF;
         final tp = _labelCache.getOrLayout(text, argb);
         final rect = Rect.fromLTWH(
           sx - tp.width * 0.5 - 2.5,

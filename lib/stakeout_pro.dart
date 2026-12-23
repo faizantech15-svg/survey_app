@@ -174,7 +174,8 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
       padding: const EdgeInsets.fromLTRB(10, 4, 4, 8),
       decoration: SurveyTheme.glassPanel(
           color: const Color(0xF2090E16),
-          borderColor: _locked ? SurveyTheme.fixedGreen : SurveyTheme.warnOrange,
+          borderColor:
+              _locked ? SurveyTheme.fixedGreen : SurveyTheme.warnOrange,
           borderWidth: 2),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -238,8 +239,8 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
                         child: AspectRatio(
                           aspectRatio: 1,
                           child: CustomPaint(
-                            painter: _BullseyePainter(
-                                _dN!, _dE!, _locked, _stale),
+                            painter:
+                                _BullseyePainter(_dN!, _dE!, _locked, _stale),
                           ),
                         ),
                       ),
@@ -265,10 +266,7 @@ class _BullseyePainter extends CustomPainter {
         ? Colors.grey
         : (locked ? SurveyTheme.fixedGreen : SurveyTheme.blueAccent);
     canvas.drawCircle(
-        c,
-        r,
-        Paint()
-          ..color = locked ? color : const Color(0xCC090E16));
+        c, r, Paint()..color = locked ? color : const Color(0xCC090E16));
     final line = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3

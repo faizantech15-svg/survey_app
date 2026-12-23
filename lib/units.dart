@@ -32,8 +32,7 @@ class SurveyUnits {
     return 2 * r * atan2(sqrt(a), sqrt(1 - a));
   }
 
-  static double bearingDeg(
-      double lat1, double lon1, double lat2, double lon2) {
+  static double bearingDeg(double lat1, double lon1, double lat2, double lon2) {
     final p1 = lat1 * pi / 180.0;
     final p2 = lat2 * pi / 180.0;
     final dl = (lon2 - lon1) * pi / 180.0;

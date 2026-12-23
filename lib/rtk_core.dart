@@ -25,10 +25,10 @@ class RtkMonitor {
     final f = line.substring(0, star < 0 ? line.length : star).split(',');
     if (f.length < 7) return;
     _ggaAt = _clock();
-    final quality =
-        f[2].isEmpty || f[4].isEmpty ? 0 : int.tryParse(f[6]) ?? 0;
+    final quality = f[2].isEmpty || f[4].isEmpty ? 0 : int.tryParse(f[6]) ?? 0;
     final age = f.length > 13 ? double.tryParse(f[13]) : null;
-    final ageOk = age != null && age.isFinite && age >= 0 && age <= maxDiffAgeSeconds;
+    final ageOk =
+        age != null && age.isFinite && age >= 0 && age <= maxDiffAgeSeconds;
     _status = switch (quality) {
       4 => ageOk ? RtkStatus.fixed : RtkStatus.float,
       5 => RtkStatus.float,

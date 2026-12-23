@@ -1,0 +1,30 @@
+M.F PLUS - changelog, 23 Dec 2026
+Base: MF_PLUS_Update_Source.zip (newer than survey_app-main.zip)
+
+FIXED (CI blockers)
+- main.dart: two p.join() spread parse errors -> p.joinAll().
+- main.dart: two nullable "replies.current" compile errors.
+- survey_theme.dart: DialogTheme "constraints" does not exist in Flutter 3.24.5
+  (compile error). Removed; dialogs use the default max width.
+- pubspec.yaml: declared the "path" dependency the code already imports.
+- 25 files reformatted; all analyzer warnings/infos cleared.
+
+FIXED (data safety / security)
+- Backups could be written that restore would reject (e.g. a 73 MB DXF over the
+  64 MiB per-file limit). Limits are now 128 MiB per file / 192 MiB archive /
+  384 MiB expanded, and export refuses anything restore would refuse.
+- NTRIP password and base station profiles moved from plain preferences to the
+  Android Keystore, with migration (plain copy kept if the Keystore write fails).
+
+GEOREFERENCING
+- Affine now from 3 non-collinear points (was 4). The existing shear/mirror
+  guard is kept; failures fall back to similarity.
+- Shows transform type; summary RMS now includes manual rotation.
+- Tap a point chip to edit it.
+- "Use last rover position (not live)" in the target dialog.
+- Fit maths moved to lib/georef.dart with 5 tests.
+
+CLEANUP
+- Removed unreachable methods and unused fields (mostly leftovers of the removed
+  drawer items; also an unused FTP upload path, settings/units/antenna-height
+  dialogs). None could be reached from the UI.

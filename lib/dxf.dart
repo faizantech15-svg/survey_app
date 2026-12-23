@@ -13,7 +13,8 @@ class DxfData {
   List<List<Offset>>? _lines;
   List<DxfText>? _texts;
   List<List<LatLng>>? _convertedLines;
-  List<List<Offset>> get lines => _lines ??= _decodeOffsetLines(vertices, lineStarts);
+  List<List<Offset>> get lines =>
+      _lines ??= _decodeOffsetLines(vertices, lineStarts);
   List<DxfText> get texts => _texts ??= _decodeTexts(textData, textStrings);
   List<List<LatLng>> get convertedLines => _convertedLines ??=
       _decodeLatLngLines(convertedVertices, convertedLineStarts);
@@ -51,8 +52,7 @@ class DxfData {
         segmentIndex = segmentIndex ?? VectorSegmentIndex.fromPaths(lines),
         textIndex = textIndex ??
             SpatialBoundsIndex.fromPoints([
-              for (final text in texts)
-                [text.position.dx, text.position.dy],
+              for (final text in texts) [text.position.dx, text.position.dy],
             ]) {
     convertedLineStarts[0] = 0;
   }
@@ -139,7 +139,8 @@ Float64List _flattenTextData(List<DxfText> texts) {
   return values;
 }
 
-List<List<Offset>> _decodeOffsetLines(Float64List vertices, Int32List starts) => [
+List<List<Offset>> _decodeOffsetLines(Float64List vertices, Int32List starts) =>
+    [
       for (var line = 0; line + 1 < starts.length; line++)
         [
           for (var vertex = starts[line]; vertex < starts[line + 1]; vertex++)
@@ -149,7 +150,8 @@ List<List<Offset>> _decodeOffsetLines(Float64List vertices, Int32List starts) =>
 
 List<DxfText> _decodeTexts(Float64List values, List<String> strings) => [
       for (var index = 0; index < strings.length; index++)
-        DxfText(Offset(values[index * 2], values[index * 2 + 1]), strings[index]),
+        DxfText(
+            Offset(values[index * 2], values[index * 2 + 1]), strings[index]),
     ];
 
 List<List<LatLng>> _decodeLatLngLines(
@@ -362,9 +364,7 @@ class SpatialBoundsIndex {
   factory SpatialBoundsIndex.fromPoints(Iterable<List<double>> points) {
     final bounds = <double>[];
     for (final point in points) {
-      if (point.length < 2 ||
-          !point[0].isFinite ||
-          !point[1].isFinite) {
+      if (point.length < 2 || !point[0].isFinite || !point[1].isFinite) {
         bounds.addAll([double.nan, double.nan, double.nan, double.nan]);
       } else {
         bounds.addAll([point[0], point[1], point[0], point[1]]);
@@ -431,15 +431,9 @@ class SpatialBoundsIndex {
       return const [];
     }
     int cellX(double value) =>
-        ((value - _originX) / _cellSize)
-            .floor()
-            .clamp(0, _columns - 1)
-            .toInt();
+        ((value - _originX) / _cellSize).floor().clamp(0, _columns - 1).toInt();
     int cellY(double value) =>
-        ((value - _originY) / _cellSize)
-            .floor()
-            .clamp(0, _rows - 1)
-            .toInt();
+        ((value - _originY) / _cellSize).floor().clamp(0, _rows - 1).toInt();
     final left = cellX(minX);
     final right = cellX(maxX);
     final top = cellY(minY);
@@ -504,10 +498,7 @@ class SpatialBoundsIndex {
     double bMaxX,
     double bMaxY,
   ) =>
-      aMinX <= bMaxX &&
-      aMaxX >= bMinX &&
-      aMinY <= bMaxY &&
-      aMaxY >= bMinY;
+      aMinX <= bMaxX && aMaxX >= bMinX && aMinY <= bMaxY && aMaxY >= bMinY;
 }
 
 class VectorSegmentIndex {
@@ -555,8 +546,7 @@ class VectorSegmentIndex {
   }
 
   factory VectorSegmentIndex.fromSegments(Float64List vertices) {
-    final safeVertices =
-        vertices.length % 4 == 0 ? vertices : Float64List(0);
+    final safeVertices = vertices.length % 4 == 0 ? vertices : Float64List(0);
     final bounds = Float64List(safeVertices.length);
     for (var offset = 0; offset + 3 < safeVertices.length; offset += 4) {
       final x1 = safeVertices[offset];
@@ -625,7 +615,8 @@ class VectorSegmentIndex {
   factory VectorSegmentIndex.fromTransfer(Map<String, Object?> data) =>
       VectorSegmentIndex._(
         data['vertices']! as Float64List,
-        SpatialBoundsIndex.fromTransfer(data['spatialIndex']! as Map<String, Object?>),
+        SpatialBoundsIndex.fromTransfer(
+            data['spatialIndex']! as Map<String, Object?>),
       );
 
   Map<String, Object?> toTransfer() => {
@@ -757,8 +748,12 @@ class VectorSegmentIndex {
   }
 
   void addArc(double cx, double cy, double r, double a0, double a1) {
-    if (!cx.isFinite || !cy.isFinite || !r.isFinite || r <= 1e-9 ||
-        !a0.isFinite || !a1.isFinite) {
+    if (!cx.isFinite ||
+        !cy.isFinite ||
+        !r.isFinite ||
+        r <= 1e-9 ||
+        !a0.isFinite ||
+        !a1.isFinite) {
       return;
     }
     var end = a1;
@@ -1030,13 +1025,11 @@ Float64List _pointBoundsFromFlat(Float64List textData) {
 
 Map<String, Object?> _parseDxfBytesToTransfer(Uint8List bytes) {
   final flat = _parseDxfBytesFlat(bytes);
-  final geographicRange =
-      flat.minX >= -180 &&
+  final geographicRange = flat.minX >= -180 &&
       flat.maxX <= 180 &&
       flat.minY >= -90 &&
       flat.maxY <= 90;
-  final utmLike =
-      flat.minX >= 100000 &&
+  final utmLike = flat.minX >= 100000 &&
       flat.maxX <= 900000 &&
       flat.minY >= 0 &&
       flat.maxY <= 10000000;
@@ -1045,10 +1038,12 @@ Map<String, Object?> _parseDxfBytesToTransfer(Uint8List bytes) {
   final convertedTextData = Float64List(flat.textData.length);
   var maximumSegments = 0;
   for (var line = 0; line + 1 < flat.lineStarts.length; line++) {
-    maximumSegments += math.max(
-      0,
-      flat.lineStarts[line + 1] - flat.lineStarts[line] - 1,
-    ).toInt();
+    maximumSegments += math
+        .max(
+          0,
+          flat.lineStarts[line + 1] - flat.lineStarts[line] - 1,
+        )
+        .toInt();
   }
   final segmentVertices = Float64List(maximumSegments * 4);
   var segmentOffset = 0;
@@ -1073,8 +1068,7 @@ Map<String, Object?> _parseDxfBytesToTransfer(Uint8List bytes) {
           convertedVertices[(vertex - 1) * 2].isFinite &&
           convertedVertices[(vertex - 1) * 2 + 1].isFinite &&
           valid) {
-        segmentVertices[segmentOffset++] =
-            convertedVertices[(vertex - 1) * 2];
+        segmentVertices[segmentOffset++] = convertedVertices[(vertex - 1) * 2];
         segmentVertices[segmentOffset++] =
             convertedVertices[(vertex - 1) * 2 + 1];
         segmentVertices[segmentOffset++] = ll.longitude;
@@ -1141,8 +1135,27 @@ List<({Uint8List bytes, int entities})> splitDxfEntityChunksRawBytes(
     throw ArgumentError.value(maxEntities, 'maxEntities', 'Must be positive.');
   }
   const header = <int>[
-    48, 10, 83, 69, 67, 84, 73, 79, 78, 10, 50, 10,
-    69, 78, 84, 73, 84, 73, 69, 83, 10,
+    48,
+    10,
+    83,
+    69,
+    67,
+    84,
+    73,
+    79,
+    78,
+    10,
+    50,
+    10,
+    69,
+    78,
+    84,
+    73,
+    84,
+    73,
+    69,
+    83,
+    10,
   ]; // "0\nSECTION\n2\nENTITIES\n"
   const footer = <int>[48, 10, 69, 78, 68, 83, 69, 67, 10]; // "0\nENDSEC\n"
 
@@ -1368,7 +1381,8 @@ List<({String text, int entities})> splitDxfEntityChunksBytes(
           chunkStart = codeStart;
           chunkEntities = 0;
         }
-        final entity = String.fromCharCodes(bytes, valueRange.$1, valueRange.$2);
+        final entity =
+            String.fromCharCodes(bytes, valueRange.$1, valueRange.$2);
         chunkEntities++;
         if (entity == 'POLYLINE') inPolyline = true;
         if (entity == 'SEQEND') inPolyline = false;
@@ -1395,8 +1409,7 @@ List<({String text, int entities})> splitDxfEntityChunksBytes(
     ));
   }
   if (chunks.isEmpty) {
-    final text = originalText ??
-        utf8.decode(bytes, allowMalformed: true);
+    final text = originalText ?? utf8.decode(bytes, allowMalformed: true);
     return [(text: text, entities: 0)];
   }
   return chunks;
@@ -1424,13 +1437,11 @@ LatLng _utmToLatLng45(double easting, double northing) {
   final ep2 = e2 / (1 - e2);
   final x = easting - 500000;
   final m = northing / k0;
-  final mu = m /
-      (a * (1 - e2 / 4 - 3 * p2(e2) / 64 - 5 * p3(e2) / 256));
+  final mu = m / (a * (1 - e2 / 4 - 3 * p2(e2) / 64 - 5 * p3(e2) / 256));
   final e1 = (1 - math.sqrt(1 - e2)) / (1 + math.sqrt(1 - e2));
   final phi1 = mu +
       (3 * e1 / 2 - 27 * p3(e1) / 32) * math.sin(2 * mu) +
-      (21 * p2(e1) / 16 - 55 * p4(e1) / 32) *
-          math.sin(4 * mu) +
+      (21 * p2(e1) / 16 - 55 * p4(e1) / 32) * math.sin(4 * mu) +
       (151 * p3(e1) / 96) * math.sin(6 * mu) +
       (1097 * p4(e1) / 512) * math.sin(8 * mu);
   final sinPhi = math.sin(phi1);
@@ -1445,9 +1456,7 @@ LatLng _utmToLatLng45(double easting, double northing) {
   final latitude = phi1 -
       (n1 * tanPhi / r1) *
           (d * d / 2 -
-              (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * ep2) *
-                  p4(d) /
-                  24 +
+              (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * ep2) * p4(d) / 24 +
               (61 +
                       90 * t1 +
                       298 * c1 +
@@ -1457,17 +1466,10 @@ LatLng _utmToLatLng45(double easting, double northing) {
                   p6(d) /
                   720);
   final longitudeOrigin = (45 - 1) * 6 - 180 + 3;
-  final longitude = longitudeOrigin *
-          math.pi /
-          180 +
+  final longitude = longitudeOrigin * math.pi / 180 +
       (d -
               (1 + 2 * t1 + c1) * p3(d) / 6 +
-              (5 -
-                      2 * c1 +
-                      28 * t1 -
-                      3 * c1 * c1 +
-                      8 * ep2 +
-                      24 * t1 * t1) *
+              (5 - 2 * c1 + 28 * t1 - 3 * c1 * c1 + 8 * ep2 + 24 * t1 * t1) *
                   p5(d) /
                   120) /
           cosPhi;

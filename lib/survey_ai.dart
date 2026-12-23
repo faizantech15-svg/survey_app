@@ -11,7 +11,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show FrameTiming;
 
-import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:latlong2/latlong.dart' hide Path;
@@ -94,7 +93,8 @@ class SurveyAI {
   const SurveyAI._();
 
   static const int _maxHistory = 40;
-  static const double duplicateVertexThresholdM = 0.05; // <0.05m duplicate/jitter guard
+  static const double duplicateVertexThresholdM =
+      0.05; // <0.05m duplicate/jitter guard
   static const double highGeorefRmsWarnM = 0.05; // FIX70: > 5 cm
   static const double highGeorefRmsErrorM = 0.50;
   static const double minElevationMaskDeg = GnssThresholds.minElevationDeg;
@@ -160,7 +160,8 @@ class SurveyAI {
   static void warn(String title, String detail, {String source = 'SurveyAI'}) =>
       report(DiagnosticSeverity.warning, title, detail, source: source);
 
-  static void error(String title, String detail, {String source = 'SurveyAI'}) =>
+  static void error(String title, String detail,
+          {String source = 'SurveyAI'}) =>
       report(DiagnosticSeverity.error, title, detail, source: source);
 
   /// Classifies raw toast/status messages automatically into compact bottom bar severity.
@@ -290,10 +291,14 @@ class SurveyAI {
       segMaxX[i] = x1;
       segMinY[i] = y0;
       segMaxY[i] = y1;
-      final cx0 = (((x0 - minLon) / spanX) * gridDim).floor().clamp(0, gridDim - 1);
-      final cx1 = (((x1 - minLon) / spanX) * gridDim).floor().clamp(0, gridDim - 1);
-      final cy0 = (((y0 - minLat) / spanY) * gridDim).floor().clamp(0, gridDim - 1);
-      final cy1 = (((y1 - minLat) / spanY) * gridDim).floor().clamp(0, gridDim - 1);
+      final cx0 =
+          (((x0 - minLon) / spanX) * gridDim).floor().clamp(0, gridDim - 1);
+      final cx1 =
+          (((x1 - minLon) / spanX) * gridDim).floor().clamp(0, gridDim - 1);
+      final cy0 =
+          (((y0 - minLat) / spanY) * gridDim).floor().clamp(0, gridDim - 1);
+      final cy1 =
+          (((y1 - minLat) / spanY) * gridDim).floor().clamp(0, gridDim - 1);
       for (var cy = cy0; cy <= cy1; cy++) {
         for (var cx = cx0; cx <= cx1; cx++) {
           (grid[cy * gridDim + cx] ??= <int>[]).add(i);
@@ -306,10 +311,18 @@ class SurveyAI {
     for (var i = 0; i < n; i++) {
       final a = ring[i];
       final b = ring[(i + 1) % n];
-      final cx0 = (((segMinX[i] - minLon) / spanX) * gridDim).floor().clamp(0, gridDim - 1);
-      final cx1 = (((segMaxX[i] - minLon) / spanX) * gridDim).floor().clamp(0, gridDim - 1);
-      final cy0 = (((segMinY[i] - minLat) / spanY) * gridDim).floor().clamp(0, gridDim - 1);
-      final cy1 = (((segMaxY[i] - minLat) / spanY) * gridDim).floor().clamp(0, gridDim - 1);
+      final cx0 = (((segMinX[i] - minLon) / spanX) * gridDim)
+          .floor()
+          .clamp(0, gridDim - 1);
+      final cx1 = (((segMaxX[i] - minLon) / spanX) * gridDim)
+          .floor()
+          .clamp(0, gridDim - 1);
+      final cy0 = (((segMinY[i] - minLat) / spanY) * gridDim)
+          .floor()
+          .clamp(0, gridDim - 1);
+      final cy1 = (((segMaxY[i] - minLat) / spanY) * gridDim)
+          .floor()
+          .clamp(0, gridDim - 1);
       stamp++;
       for (var cy = cy0; cy <= cy1; cy++) {
         for (var cx = cx0; cx <= cx1; cx++) {
@@ -353,8 +366,8 @@ class SurveyAI {
       final prev = out.last;
       final cur = pts[i];
       if (!cur.latitude.isFinite || !cur.longitude.isFinite) continue;
-      if (SurveyBrain.fastDistSqMCached(
-              prev.latitude, prev.longitude, cur.latitude, cur.longitude, cosLat) >=
+      if (SurveyBrain.fastDistSqMCached(prev.latitude, prev.longitude,
+              cur.latitude, cur.longitude, cosLat) >=
           minSq) {
         out.add(cur);
       }
@@ -412,11 +425,14 @@ class SurveyBrain {
   static const double feetPerMeter = 3.280839895;
   static const double degToRad = math.pi / 180.0;
   static const double defaultKathaDecimal = 4.366;
-  static const double duplicateThresholdM = 0.05; // <0.05m strict duplicate guard
-  static const double nearDuplicateWarnM = 0.30; // <0.30m near-duplicate field alert
+  static const double duplicateThresholdM =
+      0.05; // <0.05m strict duplicate guard
+  static const double nearDuplicateWarnM =
+      0.30; // <0.30m near-duplicate field alert
   static const double maxSafeHAccM = GnssThresholds.maxGstM;
   static const double maxSafeVAccM = GnssThresholds.maxGstM;
-  static const double antiLeakRidgeSnapM = 0.08; // 8 cm surveyor-grade ridge snap
+  static const double antiLeakRidgeSnapM =
+      0.08; // 8 cm surveyor-grade ridge snap
   static const int defaultUtmZone = 45;
 
   static double fastDistSqM(
@@ -495,8 +511,7 @@ class SurveyBrain {
     required List<LatLng> savedPoints,
     required List<String> savedNames,
   }) {
-    final cosLat =
-        math.cos(lat * degToRad).abs().clamp(0.1, 1.0).toDouble();
+    final cosLat = math.cos(lat * degToRad).abs().clamp(0.1, 1.0).toDouble();
     final dupSq = nearDuplicateWarnM * nearDuplicateWarnM;
     var bestSq = dupSq + 1.0;
     String? nearName;
@@ -512,8 +527,10 @@ class SurveyBrain {
     final nearDist = isDup ? math.sqrt(bestSq) : null;
     final isExactDup = nearDist != null && nearDist < duplicateThresholdM;
 
-    final hBad = isRtkFixed && hAcc != null && hAcc.isFinite && hAcc > maxSafeHAccM;
-    final vBad = isRtkFixed && vAcc != null && vAcc.isFinite && vAcc > maxSafeVAccM;
+    final hBad =
+        isRtkFixed && hAcc != null && hAcc.isFinite && hAcc > maxSafeHAccM;
+    final vBad =
+        isRtkFixed && vAcc != null && vAcc.isFinite && vAcc > maxSafeVAccM;
     final highErr = hBad || vBad;
 
     String? reason;
@@ -563,13 +580,13 @@ class SurveyBrain {
       final a = ring[i];
       final b = ring[(i + 1) % n];
       perim += math.sqrt(
-        fastDistSqMCached(a.latitude, a.longitude, b.latitude, b.longitude, cosLat),
+        fastDistSqMCached(
+            a.latitude, a.longitude, b.latitude, b.longitude, cosLat),
       );
     }
     final selfX = SurveyAI.hasSelfIntersection(ring);
-    final compactness = perim > 1e-6
-        ? (4.0 * math.pi * areaSqM) / (perim * perim)
-        : 0.0;
+    final compactness =
+        perim > 1e-6 ? (4.0 * math.pi * areaSqM) / (perim * perim) : 0.0;
     String shape;
     if (n == 3) {
       shape = 'Triangle';
@@ -602,7 +619,8 @@ class SurveyBrain {
     );
   }
 
-  static final RegExp _khasraRe = RegExp(r'^[0-9]{1,5}(?:[/\-][0-9A-Za-z]{1,3})?[A-Za-z]?$');
+  static final RegExp _khasraRe =
+      RegExp(r'^[0-9]{1,5}(?:[/\-][0-9A-Za-z]{1,3})?[A-Za-z]?$');
 
   static bool isLikelyPlotNumber(String raw) {
     final s = raw.trim();
@@ -740,8 +758,8 @@ class SurveyToast {
     int? durationMs,
   }) {
     if (messenger == null || message.trim().isEmpty) return;
-    final ms = durationMs ??
-        (severity == DiagnosticSeverity.info ? infoMs : alertMs);
+    final ms =
+        durationMs ?? (severity == DiagnosticSeverity.info ? infoMs : alertMs);
     try {
       messenger.clearSnackBars();
       final ctrl = messenger.showSnackBar(
@@ -810,8 +828,7 @@ class SurveyCoPilot {
     refreshStatus();
   }
 
-  static String t(String hi, String en) =>
-      en;
+  static String t(String hi, String en) => en;
 
   /// Spoken hint (romanised Hindi so the existing en-IN female voice reads it
   /// naturally). Globally rate-limited to one hint every 25 s.
@@ -837,7 +854,8 @@ class SurveyCoPilot {
       h = issue;
     } else if (SurveyPerfGuardian.labelsDeferred.value) {
       s = AiStatus.optimizing;
-      h = t('FPS गार्ड: दूर के लेबल अस्थायी छिपे', 'FPS guard: distant labels deferred');
+      h = t('FPS गार्ड: दूर के लेबल अस्थायी छिपे',
+          'FPS guard: distant labels deferred');
     } else {
       s = AiStatus.optimal;
       h = t('सब ठीक है', 'All good');
@@ -1138,7 +1156,8 @@ class SurveyRtk {
         titleEn: 'Multipath',
         hi: 'पेड़/दीवार के पास मल्टीपाथ सिग्नल, थोड़ा खुले में जाएँ',
         en: 'Multipath near tree/wall — move to open sky',
-        voice: 'Ped ya deewar ke paas multipath signal hai, thoda khule mein jaaiye.',
+        voice:
+            'Ped ya deewar ke paas multipath signal hai, thoda khule mein jaaiye.',
       );
       return;
     }
@@ -1270,10 +1289,7 @@ class PolygonAudit {
   final bool degenerate;
 
   bool get hasProblem =>
-      isUnclosed ||
-      selfIntersects ||
-      duplicatePairs.isNotEmpty ||
-      degenerate;
+      isUnclosed || selfIntersects || duplicatePairs.isNotEmpty || degenerate;
 }
 
 class SurveyAudit {
@@ -1371,7 +1387,8 @@ class SurveyAudit {
     if (!gapOnly) {
       const cellSize = duplicateTolM * 2.0;
       final buckets = <int, List<int>>{};
-      int packKey(int cx, int cy) => ((cx & 0x7FFFFFFF) << 31) ^ (cy & 0x7FFFFFFF);
+      int packKey(int cx, int cy) =>
+          ((cx & 0x7FFFFFFF) << 31) ^ (cy & 0x7FFFFFFF);
       for (var i = 0; i < n; i++) {
         final cx = (xs[i] / cellSize).floor();
         final cy = (ys[i] / cellSize).floor();
@@ -1435,7 +1452,8 @@ class SurveyAudit {
           ));
         }
         if (degenerate) {
-          parts.add(SurveyCoPilot.t('सारे पॉइंट एक सीध में', 'all points collinear'));
+          parts.add(
+              SurveyCoPilot.t('सारे पॉइंट एक सीध में', 'all points collinear'));
         }
         final text = '$prefix${parts.join(' • ')}';
         if (selfX) {
@@ -1503,8 +1521,7 @@ class SurveyCloudAi {
       return SurveyCoPilot.t('Cloud AI बंद है (Settings → AI Co-Pilot)',
           'Cloud AI is off (Settings → AI Co-Pilot)');
     }
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final req = await client
           .postUrl(Uri.parse('https://api.anthropic.com/v1/messages'));
@@ -1530,9 +1547,12 @@ class SurveyCloudAi {
       req.contentLength = body.length;
       req.add(body);
       final resp = await req.close().timeout(const Duration(seconds: 15));
-      final responseBytes = await resp.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
-        if (b.length + chunk.length > 1024 * 1024) throw const FormatException('Cloud AI response exceeds 1 MiB');
-        b.add(chunk); return b;
+      final responseBytes =
+          await resp.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
+        if (b.length + chunk.length > 1024 * 1024)
+          throw const FormatException('Cloud AI response exceeds 1 MiB');
+        b.add(chunk);
+        return b;
       }).timeout(const Duration(seconds: 15));
       final text = utf8.decode(responseBytes.takeBytes());
       if (resp.statusCode != 200) {
@@ -1581,9 +1601,17 @@ class _SurveyAiBadgeState extends State<SurveyAiBadge> {
       builder: (context, _) {
         final st = SurveyCoPilot.status.value;
         final (Color c, String label, IconData icon) = switch (st) {
-          AiStatus.optimal => (SurveyTheme.fixedGreen, 'Optimal', Icons.auto_awesome),
+          AiStatus.optimal => (
+              SurveyTheme.fixedGreen,
+              'Optimal',
+              Icons.auto_awesome
+            ),
           AiStatus.optimizing => (SurveyTheme.cyan, 'Optimizing', Icons.speed),
-          AiStatus.rtkWarning => (SurveyTheme.floatAmber, 'RTK Warning', Icons.satellite_alt),
+          AiStatus.rtkWarning => (
+              SurveyTheme.floatAmber,
+              'RTK Warning',
+              Icons.satellite_alt
+            ),
         };
         final showLabel = _expanded || st != AiStatus.optimal;
         return Material(

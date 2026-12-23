@@ -35,7 +35,8 @@ Future<String> storeByContent(String source, String dir) => Isolate.run(() {
       final stem = (dot > 0 ? name.substring(0, dot) : name)
           .replaceAll(RegExp(r'_h[0-9a-f]{16}$'), '');
       final ext = dot > 0 ? name.substring(dot) : '';
-      final tag = (hash & 0x7fffffffffffffff).toRadixString(16).padLeft(16, '0');
+      final tag =
+          (hash & 0x7fffffffffffffff).toRadixString(16).padLeft(16, '0');
       final dest = '$dir/${stem}_h$tag$ext';
       if (!File(dest).existsSync()) {
         Directory(dir).createSync(recursive: true);
@@ -73,8 +74,8 @@ class Journal {
   static List<Map<String, dynamic>> read(String project) {
     final out = <Map<String, dynamic>>[];
     if (length(project) == 0) return out;
-    final text = utf8.decode(_file(project)!.readAsBytesSync(),
-        allowMalformed: true);
+    final text =
+        utf8.decode(_file(project)!.readAsBytesSync(), allowMalformed: true);
     for (final line in text.split('\n')) {
       try {
         final value = jsonDecode(line);

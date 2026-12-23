@@ -115,8 +115,8 @@ Future<ui.Image?> _renderRegion({
     for (final id in ds.labelIndex.query(minX, minY, maxX, maxY)) {
       if (occupied.length >= 250) break;
       if (id < 0 || id >= ds.labelCount) continue;
-      final at = Offset(
-          px(ds.labelCoords[id * 2]), py(ds.labelCoords[id * 2 + 1]));
+      final at =
+          Offset(px(ds.labelCoords[id * 2]), py(ds.labelCoords[id * 2 + 1]));
       if (occupied.any((r) => r.contains(at))) continue;
       final tp = TextPainter(
         text: TextSpan(

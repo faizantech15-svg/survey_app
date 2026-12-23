@@ -5,10 +5,12 @@ void main() {
   group('NMEA coordinate validation', () {
     test('accepts valid zero and geographic boundaries', () {
       final parser = NmeaParser();
-      final zero = parser.parseLine(r'$GPGGA,120000,0000.000,N,00000.000,E,1,08,0.9,10.0,M,0.0,M,,');
+      final zero = parser.parseLine(
+          r'$GPGGA,120000,0000.000,N,00000.000,E,1,08,0.9,10.0,M,0.0,M,,');
       expect(zero?.lat, 0);
       expect(zero?.lon, 0);
-      final northPole = parser.parseLine(r'$GPGGA,120001,9000.000,N,18000.000,E,1,08,0.9,10.0,M,0.0,M,,');
+      final northPole = parser.parseLine(
+          r'$GPGGA,120001,9000.000,N,18000.000,E,1,08,0.9,10.0,M,0.0,M,,');
       expect(northPole?.lat, 90);
       expect(northPole?.lon, 180);
     });
@@ -42,9 +44,11 @@ void main() {
 
   test('reset clears every field and satellite state', () {
     final parser = NmeaParser();
-    parser.parseLine(r'$GPGGA,120000,2500.000,N,08000.000,E,4,12,0.7,55.0,M,2.0,M,1.0,0100');
+    parser.parseLine(
+        r'$GPGGA,120000,2500.000,N,08000.000,E,4,12,0.7,55.0,M,2.0,M,1.0,0100');
     parser.parseLine(r'$GPGSA,A,3,01,02,03,,,,,,,,,1.0,0.7,0.8');
-    parser.parseLine(r'$GPRMC,120000,A,2500.000,N,08000.000,E,2.0,90.0,221226,,,A');
+    parser.parseLine(
+        r'$GPRMC,120000,A,2500.000,N,08000.000,E,2.0,90.0,221226,,,A');
     parser.reset();
     final next = parser.parseLine(r'$GPGGA,120001,,,,,0,00,,');
     expect(next?.lat, isNull);

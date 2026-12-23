@@ -117,8 +117,7 @@ class _LineStakeoutState extends State<LineStakeoutPage> {
               i < math.min(widget.names.length, widget.points.length);
               i++)
             ListTile(
-                title: Text(widget.names[i]),
-                onTap: () => Navigator.pop(c, i)),
+                title: Text(widget.names[i]), onTap: () => Navigator.pop(c, i)),
         ]),
       ),
     );

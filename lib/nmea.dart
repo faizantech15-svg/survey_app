@@ -271,15 +271,23 @@ class NmeaParser {
       final q = int.tryParse(parts[6]) ?? 0;
       final sats = int.tryParse(parts[7]) ?? 0;
       final hdopRaw = double.tryParse(parts[8]);
-      final hdop = hdopRaw != null && hdopRaw.isFinite && hdopRaw >= 0 && hdopRaw <= 99.9 ? hdopRaw : 99.9;
+      final hdop =
+          hdopRaw != null && hdopRaw.isFinite && hdopRaw >= 0 && hdopRaw <= 99.9
+              ? hdopRaw
+              : 99.9;
       final altRaw = double.tryParse(parts[9]);
-      final alt = altRaw != null && altRaw.isFinite && altRaw.abs() <= 100000 ? altRaw : null;
-      final geoidSeparation =
-          parts.length > 11 ? _finiteNumber(parts[11], min: -100000, max: 100000) : null;
-      final diffAge =
-          parts.length > 13 ? _finiteNumber(parts[13], min: 0, max: 86400) : null;
+      final alt = altRaw != null && altRaw.isFinite && altRaw.abs() <= 100000
+          ? altRaw
+          : null;
+      final geoidSeparation = parts.length > 11
+          ? _finiteNumber(parts[11], min: -100000, max: 100000)
+          : null;
+      final diffAge = parts.length > 13
+          ? _finiteNumber(parts[13], min: 0, max: 86400)
+          : null;
 
-      final valid = const {1, 2, 4, 5, 6}.contains(q) && lat != null && lon != null;
+      final valid =
+          const {1, 2, 4, 5, 6}.contains(q) && lat != null && lon != null;
       _current.lat = valid ? lat : null;
       _current.lon = valid ? lon : null;
       if (!valid) _current.alt = null;
@@ -303,9 +311,7 @@ class NmeaParser {
         _current.geoidSeparation = geoidSeparation;
       }
       _current.diffAgeSeconds =
-          diffAge != null && diffAge.isFinite && diffAge >= 0
-          ? diffAge
-          : null;
+          diffAge != null && diffAge.isFinite && diffAge >= 0 ? diffAge : null;
 
       if (!_hasGst) {
         _estimateAccuracyFromQuality();
@@ -337,9 +343,15 @@ class NmeaParser {
         now,
       );
       _current.sats = math.max(_ggaSats, tracker.usedKeys(now).length);
-      _current.pdop = pdop != null && pdop.isFinite && pdop >= 0 && pdop <= 99.9 ? pdop : 99.9;
-      _current.hdop = hdop != null && hdop.isFinite && hdop >= 0 && hdop <= 99.9 ? hdop : 99.9;
-      _current.vdop = vdop != null && vdop.isFinite && vdop >= 0 && vdop <= 99.9 ? vdop : 99.9;
+      _current.pdop = pdop != null && pdop.isFinite && pdop >= 0 && pdop <= 99.9
+          ? pdop
+          : 99.9;
+      _current.hdop = hdop != null && hdop.isFinite && hdop >= 0 && hdop <= 99.9
+          ? hdop
+          : 99.9;
+      _current.vdop = vdop != null && vdop.isFinite && vdop >= 0 && vdop <= 99.9
+          ? vdop
+          : 99.9;
       return _snapshot();
     } else if (type.endsWith('GST')) {
       _hasGst = false;
@@ -395,9 +407,8 @@ class NmeaParser {
         if (lat != null && lon != null) {
           _current.lat = lat;
           _current.lon = lon;
-          final speedKnots = parts.length > 7
-              ? double.tryParse(parts[7])
-              : null;
+          final speedKnots =
+              parts.length > 7 ? double.tryParse(parts[7]) : null;
           final course = parts.length > 8 ? double.tryParse(parts[8]) : null;
           if (speedKnots != null && speedKnots.isFinite) {
             _current.speedMetersPerSecond = speedKnots * 0.514444;
@@ -424,26 +435,26 @@ class NmeaParser {
   }
 
   GnssFix _snapshot() => GnssFix(
-    lat: _current.lat,
-    lon: _current.lon,
-    alt: _current.alt,
-    fixQuality: _current.fixQuality,
-    sats: _current.sats,
-    pdop: _current.pdop,
-    hdop: _current.hdop,
-    vdop: _current.vdop,
-    hAcc: _current.hAcc,
-    vAcc: _current.vAcc,
-    usesProvisionalAccuracy: _current.usesProvisionalAccuracy,
-    diffAgeSeconds: _current.diffAgeSeconds,
-    rmsResidual: _current.rmsResidual,
-    hasMeasuredAccuracy: _current.hasMeasuredAccuracy,
-    geoidSeparation: _current.geoidSeparation,
-    speedMetersPerSecond: _current.speedMetersPerSecond,
-    bearingDegrees: _current.bearingDegrees,
-    date: _current.date,
-    utcTime: _current.utcTime,
-  );
+        lat: _current.lat,
+        lon: _current.lon,
+        alt: _current.alt,
+        fixQuality: _current.fixQuality,
+        sats: _current.sats,
+        pdop: _current.pdop,
+        hdop: _current.hdop,
+        vdop: _current.vdop,
+        hAcc: _current.hAcc,
+        vAcc: _current.vAcc,
+        usesProvisionalAccuracy: _current.usesProvisionalAccuracy,
+        diffAgeSeconds: _current.diffAgeSeconds,
+        rmsResidual: _current.rmsResidual,
+        hasMeasuredAccuracy: _current.hasMeasuredAccuracy,
+        geoidSeparation: _current.geoidSeparation,
+        speedMetersPerSecond: _current.speedMetersPerSecond,
+        bearingDegrees: _current.bearingDegrees,
+        date: _current.date,
+        utcTime: _current.utcTime,
+      );
 
   static double? _finiteNumber(
     String value, {

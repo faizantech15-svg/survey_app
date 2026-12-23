@@ -13,8 +13,8 @@ class ProjectArchive {
     Map<String, Uint8List> attachments = const {},
     DateTime? exportedAt,
     this.appVersion = '2.4.0',
-  }) : exportedAt = exportedAt ?? DateTime.now().toUtc(),
-       attachments = Map.unmodifiable(attachments) {
+  })  : exportedAt = exportedAt ?? DateTime.now().toUtc(),
+        attachments = Map.unmodifiable(attachments) {
     if (projectId.trim().isEmpty) {
       throw ArgumentError.value(projectId, 'projectId', 'must not be empty');
     }
@@ -22,48 +22,66 @@ class ProjectArchive {
 
   static const format = 'mfplus-project-v2';
   static const schemaVersion = 2;
-  static const int maxArchiveBytes = 64 * 1024 * 1024;
+  static const int maxArchiveBytes = 192 * 1024 * 1024;
   static const int maxFiles = 512;
-  static const int maxExpandedBytes = 256 * 1024 * 1024;
-  static const int maxSingleAttachmentBytes = 64 * 1024 * 1024;
+  static const int maxExpandedBytes = 384 * 1024 * 1024;
+  static const int maxSingleAttachmentBytes = 128 * 1024 * 1024;
 
   final String projectId;
   final String appVersion;
   final DateTime exportedAt;
+
   /// Required keys include points, tracks, attributes, markerStyles, layers,
   /// recordedFeatures, georeferencing, calibration and settings.
   final Map<String, Object?> state;
   final Map<String, Uint8List> attachments;
 
   Map<String, Object?> toManifest() => {
-    'format': format,
-    'schemaVersion': schemaVersion,
-    'appVersion': appVersion,
-    'exportedAt': exportedAt.toIso8601String(),
-    'projectId': projectId,
-    'state': state,
-    'attachments': attachments.keys.toList()..sort(),
-  };
+        'format': format,
+        'schemaVersion': schemaVersion,
+        'appVersion': appVersion,
+        'exportedAt': exportedAt.toIso8601String(),
+        'projectId': projectId,
+        'state': state,
+        'attachments': attachments.keys.toList()..sort(),
+      };
 
+  /// Refuses to write anything [decode] would later reject.
   Uint8List encode() {
+    if (attachments.length > maxFiles - 1) {
+      throw const FormatException('Too many attachments for one backup');
+    }
+    var total = 0;
+    for (final entry in attachments.entries) {
+      total += entry.value.length;
+      if (entry.value.length > maxSingleAttachmentBytes) {
+        throw FormatException('Attachment too large to back up: ${entry.key}');
+      }
+    }
     final archive = Archive();
     final manifest = utf8.encode(jsonEncode(toManifest()));
     archive.addFile(ArchiveFile('manifest.json', manifest.length, manifest));
     for (final entry in attachments.entries) {
       final name = _safeAttachmentName(entry.key);
-      archive.addFile(ArchiveFile('attachments/$name',
-          entry.value.length, entry.value));
+      archive.addFile(
+          ArchiveFile('attachments/$name', entry.value.length, entry.value));
     }
     final encoded = ZipEncoder().encode(archive);
     if (encoded == null) {
       throw StateError('Project archive ZIP encoding failed');
+    }
+    total += manifest.length;
+    if (encoded.length > maxArchiveBytes ||
+        total > maxExpandedBytes ||
+        total > encoded.length * 200) {
+      throw const FormatException('Project is too large to back up safely');
     }
     return Uint8List.fromList(encoded);
   }
 
   static ProjectArchive decode(List<int> bytes) {
     if (bytes.length > maxArchiveBytes) {
-      throw const FormatException('Project archive exceeds 64 MiB limit');
+      throw const FormatException('Project archive exceeds 192 MiB limit');
     }
     final decoded = ZipDecoder().decodeBytes(bytes, verify: true);
     if (decoded.files.length > maxFiles) {
@@ -72,16 +90,20 @@ class ProjectArchive {
     var expandedBytes = 0;
     final zipNames = <String>{};
     for (final entry in decoded.files) {
-      if (!zipNames.add(entry.name)) throw FormatException('Duplicate ZIP entry: ${entry.name}');
+      if (!zipNames.add(entry.name))
+        throw FormatException('Duplicate ZIP entry: ${entry.name}');
       if (entry.isFile) {
         expandedBytes += entry.size;
-        if (entry.size > maxSingleAttachmentBytes || expandedBytes > maxExpandedBytes) {
-          throw const FormatException('Project archive expanded size limit exceeded');
+        if (entry.size > maxSingleAttachmentBytes ||
+            expandedBytes > maxExpandedBytes) {
+          throw const FormatException(
+              'Project archive expanded size limit exceeded');
         }
       }
     }
     if (expandedBytes > bytes.length * 200) {
-      throw const FormatException('Project archive compression ratio is excessive');
+      throw const FormatException(
+          'Project archive compression ratio is excessive');
     }
     final file = decoded.findFile('manifest.json');
     if (file == null) throw const FormatException('Archive manifest missing');
@@ -98,14 +120,18 @@ class ProjectArchive {
       throw const FormatException('Project state is missing or invalid');
     }
     final names = raw['attachments'];
-    if (names is! List) throw const FormatException('Attachment manifest invalid');
-    if (names.length > maxFiles - 1) throw const FormatException('Too many attachments');
+    if (names is! List)
+      throw const FormatException('Attachment manifest invalid');
+    if (names.length > maxFiles - 1)
+      throw const FormatException('Too many attachments');
     final attachments = <String, Uint8List>{};
     final canonicalNames = <String>{};
     for (final item in names) {
-      if (item is! String) throw const FormatException('Invalid attachment name');
+      if (item is! String)
+        throw const FormatException('Invalid attachment name');
       final safe = _safeAttachmentName(item);
-      if (!canonicalNames.add(safe)) throw FormatException('Duplicate attachment path: $safe');
+      if (!canonicalNames.add(safe))
+        throw FormatException('Duplicate attachment path: $safe');
       final attachment = decoded.findFile('attachments/$safe');
       if (attachment == null) {
         throw FormatException('Missing attachment: $safe');
@@ -115,7 +141,8 @@ class ProjectArchive {
     return ProjectArchive(
       projectId: raw['projectId'] as String? ?? '',
       appVersion: raw['appVersion'] as String? ?? 'unknown',
-      exportedAt: DateTime.tryParse(raw['exportedAt'] as String? ?? '')?.toUtc(),
+      exportedAt:
+          DateTime.tryParse(raw['exportedAt'] as String? ?? '')?.toUtc(),
       state: state,
       attachments: attachments,
     );
@@ -124,7 +151,8 @@ class ProjectArchive {
   static String _safeAttachmentName(String name) {
     final normalized = name.replaceAll('\\', '/');
     final parts = normalized.split('/');
-    if (normalized.isEmpty || normalized.startsWith('/') ||
+    if (normalized.isEmpty ||
+        normalized.startsWith('/') ||
         RegExp(r'^[A-Za-z]:').hasMatch(normalized) ||
         parts.any((part) => part.isEmpty || part == '.' || part == '..') ||
         parts.any((part) => part.contains('\u0000'))) {

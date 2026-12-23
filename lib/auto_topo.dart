@@ -8,9 +8,8 @@ import 'nmea.dart';
 
 /// Continuous survey recorder. [_read] returns null when a fix must be skipped.
 class AutoTopo {
-  static final state =
-      ValueNotifier<({bool on, bool paused, int count})>(
-          (on: false, paused: false, count: 0));
+  static final state = ValueNotifier<({bool on, bool paused, int count})>(
+      (on: false, paused: false, count: 0));
   static Timer? _timer;
   static GnssFix? Function() _read = () => null;
   static bool Function(GnssFix) _save = (_) => false;
@@ -42,7 +41,8 @@ class AutoTopo {
     final s = state.value;
     if (!s.on || s.paused) return;
     final f = _read();
-    if (f == null || f.fixQuality == 0 || f.lat == null || f.lon == null) return;
+    if (f == null || f.fixQuality == 0 || f.lat == null || f.lon == null)
+      return;
     // Never record the same receiver epoch twice.
     final epoch = f.utcTime.isNotEmpty ? f.utcTime : '${f.lat},${f.lon}';
     if (epoch == _epoch) return;

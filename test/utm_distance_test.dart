@@ -46,8 +46,8 @@ void main() {
   test('Haversine is NOT used for survey sides any more', () {
     final utm = SurveyUnits.utmDistanceMeters(rect[0].latitude,
         rect[0].longitude, rect[1].latitude, rect[1].longitude);
-    final hav = SurveyUnits.haversineMeters(rect[0].latitude,
-        rect[0].longitude, rect[1].latitude, rect[1].longitude);
+    final hav = SurveyUnits.haversineMeters(rect[0].latitude, rect[0].longitude,
+        rect[1].latitude, rect[1].longitude);
     expect((utm - hav).abs(), greaterThan(0.05)); // spherical error ~16 cm
   });
 

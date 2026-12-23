@@ -3,7 +3,8 @@ import 'dart:typed_data';
 
 /// Per-page content and geospatial frame of a PDF.
 class PdfPageInfo {
-  PdfPageInfo(this.streams, this.mediaBox, this.viewport, this.geoText, this.rotate);
+  PdfPageInfo(
+      this.streams, this.mediaBox, this.viewport, this.geoText, this.rotate);
   final List<Uint8List> streams;
   final List<double> mediaBox; // [x0, y0, x1, y1], normalized
   final List<double>? viewport; // /VP /BBox, normalized
@@ -71,14 +72,15 @@ List<PdfPageInfo> readPdfPages(Uint8List bytes) {
   for (final id in data.keys.toList()) {
     if (!dict[id]!.contains('/ObjStm')) continue;
     final raw = stream(id);
-    final first = int.tryParse(
-        RegExp(r'/First\s+(\d+)').firstMatch(dict[id]!)?[1] ?? '');
+    final first =
+        int.tryParse(RegExp(r'/First\s+(\d+)').firstMatch(dict[id]!)?[1] ?? '');
     if (raw == null || first == null || first > raw.length) continue;
     final text = String.fromCharCodes(raw);
     final head = text.substring(0, first).trim().split(RegExp(r'\s+'));
     for (var i = 0; i + 1 < head.length; i += 2) {
       final a = first + int.parse(head[i + 1]);
-      final b = i + 3 < head.length ? first + int.parse(head[i + 3]) : text.length;
+      final b =
+          i + 3 < head.length ? first + int.parse(head[i + 3]) : text.length;
       dict[int.parse(head[i])] = text.substring(a, b);
     }
   }
@@ -132,7 +134,8 @@ List<PdfPageInfo> readPdfPages(Uint8List bytes) {
     if (array != null) {
       contents.addAll(refs(array[1]!));
     } else if (single != null) {
-      contents.addAll(data.containsKey(single) ? [single] : refs(dict[single] ?? ''));
+      contents.addAll(
+          data.containsKey(single) ? [single] : refs(dict[single] ?? ''));
     }
     final joined = BytesBuilder();
     for (final c in contents) {
