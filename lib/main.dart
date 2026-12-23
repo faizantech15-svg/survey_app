@@ -7653,8 +7653,11 @@ Future<Directory> _projectMapsDir(String project) async {
       onPointerDown: (_) => _touchUserActivity(),
       child: Scaffold(
         appBar: PreferredSize(
-          preferredSize: const Size.fromHeight(52),
-          child: SafeArea(bottom: false, child: _buildStatusPill()),
+          preferredSize: const Size.fromHeight(92),
+          child: SafeArea(
+              bottom: false,
+              child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.15, child: _buildStatusPill())),
         ),
         body: MapPage(
           key: _mapKey,
@@ -7772,11 +7775,6 @@ Future<Directory> _projectMapsDir(String project) async {
           final sats = _satelliteCounts;
           final age = _currentDiffAgeSeconds;
           final base = _corsBaseDistanceKm;
-          final info = [
-            'HDOP ${_fix.lat == null ? '—' : _fix.hdop.toStringAsFixed(2)}',
-            'Age ${age == null ? '—' : '${age.toStringAsFixed(1)}s'}',
-            'Base Station ${base == null ? '—' : SurveySettings.formatSmartDistance(base * 1000)}',
-          ].join('   ');
           return Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
             child: Material(
@@ -7790,8 +7788,11 @@ Future<Directory> _projectMapsDir(String project) async {
                 onTap: _openGnssSheet,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      Row(
+                        children: [
                       Icon(
                           _usbDisconnected
                               ? Icons.usb_off
@@ -7834,25 +7835,36 @@ Future<Directory> _projectMapsDir(String project) async {
                               color: SurveyTheme.textPrimary,
                               fontSize: 13,
                               fontWeight: FontWeight.w800)),
-                      const SizedBox(width: 8),
-                      if (SiteCalibration.active)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 6),
-                          child: Text('CAL',
-                              style: TextStyle(
-                                  color: SurveyTheme.warnOrange,
-                                  fontWeight: FontWeight.w900)),
-                        ),
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Text(info,
-                              style: const TextStyle(
-                                  color: SurveyTheme.textPrimary,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700)),
-                        ),
+                          const Spacer(),
+                          if (SiteCalibration.active)
+                            const Text('CAL  ',
+                                style: TextStyle(
+                                    color: SurveyTheme.warnOrange,
+                                    fontWeight: FontWeight.w900)),
+                          const Icon(Icons.expand_more,
+                              color: SurveyTheme.textMuted),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          _readout(
+                              'HDOP',
+                              _fix.lat == null
+                                  ? '—'
+                                  : _fix.hdop.toStringAsFixed(2)),
+                          _readout(
+                              'Correction age',
+                              age == null
+                                  ? '—'
+                                  : '${age.toStringAsFixed(1)} s'),
+                          _readout(
+                              'Base distance',
+                              base == null
+                                  ? '—'
+                                  : SurveySettings.formatSmartDistance(
+                                      base * 1000)),
+                        ],
                       ),
                     ],
                   ),
@@ -7863,17 +7875,35 @@ Future<Directory> _projectMapsDir(String project) async {
         },
       );
 
+  Widget _readout(String label, String value) => Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label,
+                maxLines: 1,
+                style: const TextStyle(
+                    color: SurveyTheme.textMuted, fontSize: 10.5)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(value,
+                  style: const TextStyle(
+                      color: SurveyTheme.textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      );
+
   Widget _buildDock() => Material(
         color: SurveyTheme.bgElevated,
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
             child: Row(
               children: [
-                _dockButton(
-                    Icons.add_location_alt, 'Record', _recordCurrentPoint,
-                    primary: true),
                 _dockButton(Icons.straighten, 'Measure', _openMeasureSheet),
                 _dockButton(Icons.flag, 'Stakeout', () {
                   if (_savedPoints.isEmpty) {
@@ -7882,8 +7912,11 @@ Future<Directory> _projectMapsDir(String project) async {
                     _openPointsDatabase(pickForStakeout: true);
                   }
                 }),
+                _dockButton(
+                    Icons.add_location_alt, 'Record', _recordCurrentPoint,
+                    primary: true),
                 _dockButton(Icons.file_open, 'Import', _openImportChooser),
-                _dockButton(Icons.menu, 'Menu', _openMenuSheet),
+                _dockButton(Icons.apps, 'Menu', _openMenuSheet),
               ],
             ),
           ),
@@ -7892,49 +7925,45 @@ Future<Directory> _projectMapsDir(String project) async {
 
   Widget _dockButton(IconData icon, String label, VoidCallback onTap,
       {bool primary = false}) {
-    final isActive = _dockActiveLabel == label;
-    final fg = (primary || isActive)
-        ? const Color(0xFF05130B)
-        : SurveyTheme.textPrimary;
+    final isActive = !primary && _dockActiveLabel == label;
+    final fg = isActive ? SurveyTheme.cyan : SurveyTheme.textSecondary;
     return Expanded(
-      flex: primary ? 4 : 3,
       child: Semantics(
         button: true,
         label: label,
-        hint: 'Open $label',
-        child: Tooltip(
-          message: label,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            child: Material(
-              color: (primary || isActive)
-                  ? SurveyTheme.fixedGreen
-                  : SurveyTheme.surfaceCard,
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () {
-                  setState(() => _dockActiveLabel = label);
-                  onTap();
-                },
-                child: SizedBox(
-                  height: 58,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(icon, size: 24, color: fg),
-                      const SizedBox(height: 2),
-                      FittedBox(
-                        child: Text(label,
-                            style: TextStyle(
-                                color: fg,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800)),
-                      ),
-                    ],
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            setState(() => _dockActiveLabel = label);
+            onTap();
+          },
+          child: SizedBox(
+            height: 66,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: primary ? 64 : 52,
+                  height: primary ? 44 : 32,
+                  decoration: BoxDecoration(
+                    color: primary
+                        ? SurveyTheme.record
+                        : (isActive ? SurveyTheme.cyanSoft : null),
+                    borderRadius: BorderRadius.circular(22),
                   ),
+                  child: Icon(icon,
+                      size: primary ? 28 : 24,
+                      color: primary ? Colors.black : fg),
                 ),
-              ),
+                const SizedBox(height: 2),
+                FittedBox(
+                  child: Text(label,
+                      style: TextStyle(
+                          color: primary ? SurveyTheme.record : fg,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700)),
+                ),
+              ],
             ),
           ),
         ),
@@ -8029,52 +8058,100 @@ Future<Directory> _projectMapsDir(String project) async {
 
   void _openMenuSheet() => _openSheet((ctx) => [
         _sheetHeader('Project: $_projectName'),
-        _sheetItem(ctx, Icons.create_new_folder, 'New project', _createSurvey),
-        _sheetItem(ctx, Icons.folder_open, 'Open or lock projects',
+        _tileGrid([
+        _menuTile(ctx, Icons.create_new_folder, 'New project', _createSurvey),
+        _menuTile(ctx, Icons.folder_open, 'Open or lock projects',
             _openSurveyManager),
-        _sheetItem(ctx, Icons.list_alt, 'Point list', _openPointsDatabase),
-        _sheetItem(ctx, Icons.assignment, 'Project attributes',
+        _menuTile(ctx, Icons.list_alt, 'Point list', _openPointsDatabase),
+        _menuTile(ctx, Icons.assignment, 'Project attributes',
             _showProjectAttributes),
-        _sheetItem(ctx, Icons.search, 'Search', _showSearchDialog),
-        _sheetItem(
-            ctx, Icons.save_alt, 'Export Files', _showExportProjectDialog),
-        _sheetItem(ctx, Icons.share, 'Share project', _shareProject),
-        _sheetItem(ctx, Icons.architecture, 'Plot Partition', _openCogo),
-        _sheetItem(ctx, Icons.timeline, 'Line stakeout', _openLineStakeout),
-        _sheetItem(ctx, Icons.auto_mode, 'Auto-Topo recording', _openAutoTopo),
+        _menuTile(ctx, Icons.search, 'Search', _showSearchDialog),
+        _menuTile(ctx, Icons.save_alt, 'Export Files', _showExportProjectDialog),
+        _menuTile(ctx, Icons.share, 'Share project', _shareProject),
+        _menuTile(ctx, Icons.architecture, 'Plot Partition', _openCogo),
+        _menuTile(ctx, Icons.timeline, 'Line stakeout', _openLineStakeout),
+        _menuTile(ctx, Icons.auto_mode, 'Auto-Topo recording', _openAutoTopo),
+        ]),
         _sheetHeader('Record and edit'),
-        _sheetItem(ctx, Icons.polyline, 'Record feature', _showFeatureDialog),
-        _sheetItem(
-            ctx, Icons.timeline, 'Track recording', _showTrackDrawerSheet),
-        _sheetItem(
-            ctx, Icons.photo_camera, 'Geotagged photo', _captureGeotaggedPhoto),
+        _tileGrid([
+        _menuTile(ctx, Icons.polyline, 'Record feature', _showFeatureDialog),
+        _menuTile(ctx, Icons.timeline, 'Track recording', _showTrackDrawerSheet),
+        _menuTile(ctx, Icons.photo_camera, 'Geotagged photo', _captureGeotaggedPhoto),
         if (!_projectLocked) ...[
-          _sheetItem(ctx, Icons.add_circle_outline, 'Add point on map',
+          _menuTile(ctx, Icons.add_circle_outline, 'Add point on map',
               () => _mapKey.currentState?.startPointEdit('add')),
           if (_moveUndoStack.isNotEmpty)
-            _sheetItem(ctx, Icons.undo, 'Undo last point move', _undoLastMove),
+            _menuTile(ctx, Icons.undo, 'Undo last point move', _undoLastMove),
         ],
-        _sheetItem(
-            ctx,
+        _menuTile(ctx,
             Icons.attractions,
             'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}',
             () => _mapKey.currentState?.toggleSnap()),
-        _sheetItem(ctx, Icons.zoom_out_map, 'Zoom to all data',
+        _menuTile(ctx, Icons.zoom_out_map, 'Zoom to all data',
             () => _mapKey.currentState?.zoomToExtents()),
+        ]),
         _sheetHeader('Land calculators'),
-        _sheetItem(
-            ctx, Icons.calculate, 'Area calculator', _showAreaCalculator),
-        _sheetItem(
-            ctx, Icons.architecture, 'COGO calculation', _openCogoCalculator),
-        _sheetItem(
-            ctx, Icons.gps_fixed, 'Control Point Avg', _openCalibrationSheet),
-        _sheetItem(ctx, Icons.crop_square, 'COGO 4th corner',
+        _tileGrid([
+        _menuTile(ctx, Icons.calculate, 'Area calculator', _showAreaCalculator),
+        _menuTile(ctx, Icons.architecture, 'COGO calculation', _openCogoCalculator),
+        _menuTile(ctx, Icons.gps_fixed, 'Control Point Avg', _openCalibrationSheet),
+        _menuTile(ctx, Icons.crop_square, 'COGO 4th corner',
             _openCogo4thCornerDialog),
-        _sheetItem(ctx, Icons.swap_horiz, 'Coordinate converter',
+        _menuTile(ctx, Icons.swap_horiz, 'Coordinate converter',
             _showCoordinateConverter),
+        ]),
         _sheetHeader('System'),
-        _sheetItem(ctx, Icons.info_outline, 'About', _showAboutDialog),
+        _tileGrid([
+        _menuTile(ctx, Icons.info_outline, 'About', _showAboutDialog),
+        ]),
       ]);
+
+  Widget _tileGrid(List<Widget> tiles) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: LayoutBuilder(
+          builder: (context, box) => Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final t in tiles)
+                SizedBox(width: (box.maxWidth - 16) / 3, child: t),
+            ],
+          ),
+        ),
+      );
+
+  Widget _menuTile(
+          BuildContext ctx, IconData icon, String label, VoidCallback action) =>
+      Material(
+        color: SurveyTheme.surfaceCard,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {
+            Navigator.pop(ctx);
+            action();
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 84),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 26, color: SurveyTheme.cyan),
+                  const SizedBox(height: 6),
+                  Text(label,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 enum _SupervisorAutoFix {

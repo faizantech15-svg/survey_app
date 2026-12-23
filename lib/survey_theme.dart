@@ -5,17 +5,18 @@ class SurveyTheme {
   SurveyTheme._();
 
   // Core palette (high contrast for direct sunlight readability)
-  static const Color bg = Color(0xFF090E16);
-  static const Color bgElevated = Color(0xFF0E1521);
-  static const Color surface = Color(0xFF131C2B);
-  static const Color surfaceCard = Color(0xFF172233);
+  static const Color bg = Color(0xFF0B0F14);
+  static const Color bgElevated = Color(0xFF11161D);
+  static const Color surface = Color(0xFF171D26);
+  static const Color surfaceCard = Color(0xFF222A35);
   static const Color surfaceGlass = Color(0xDC0B111C);
   static const Color border = Color(0x4D94A3B8);
   static const Color borderStrong = Color(0x80CBD5E1);
 
   // Survey accents
-  static const Color cyan = Color(0xFF00E5FF);
-  static const Color cyanSoft = Color(0x2400E5FF);
+  static const Color cyan = Color(0xFF4CC9F0);
+  static const Color cyanSoft = Color(0x244CC9F0);
+  static const Color record = Color(0xFFFF7A1A);
   static const Color fixedGreen = Color(0xFF00E676);
   static const Color floatAmber = Color(0xFFFFD600);
   static const Color warnOrange = Color(0xFFFF9100);
@@ -78,7 +79,7 @@ class SurveyTheme {
       canvasColor: bgElevated,
       dividerColor: border,
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF0E1521),
+        backgroundColor: bgElevated,
         foregroundColor: textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -111,7 +112,7 @@ class SurveyTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFF0E1521),
+        fillColor: bgElevated,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         border: OutlineInputBorder(
