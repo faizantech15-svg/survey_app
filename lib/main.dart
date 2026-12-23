@@ -1730,8 +1730,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         (isUsbDetach && (!_usbDisconnected || _usbAttached));
     if (needsStateChange) {
       setState(() {
-        _usingInternalGps = true;
-        _supervisorUsbMessage = reason;
+      _usingInternalGps = false;
+      _supervisorUsbMessage = reason;
         if (isUsbDetach) {
           _usbAttached = false;
           _usbDisconnected = true;
@@ -1942,8 +1942,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
       _phoneGpsSub = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 0,
+          accuracy: LocationAccuracy.high, distanceFilter: 1,
         ),
       ).listen((pos) {
         if (!_roverConnected || _usingInternalGps) {
@@ -2462,9 +2461,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _usbPort = null;
       _btConn = null;
       _roverConnected = false;
-      _usingInternalGps = true;
+      _usingInternalGps = false;
+      _supervisorUsbMessage = '';
     });
-    unawaited(_startInternalGpsFallback());
+    _phoneGpsSub?.cancel();
+    _phoneGpsSub = null;
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
     unawaited(_syncBackgroundService());
