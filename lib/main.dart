@@ -89,6 +89,7 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
+    Future<void>.delayed(const Duration(seconds: 5), () => unawaited(_pruneStaleTempCache()));
     _loadCompanyName();
     _ctrl = AnimationController(
       vsync: this,
@@ -5536,7 +5537,23 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   String _safeProjectDir(String name) =>
       name.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
 
-  Future<Directory> _projectMapsDir(String project) async {
+  Future<void> _pruneStaleTempCache() async {
+  try {
+    final tmp = await getTemporaryDirectory();
+    if (!await tmp.exists()) return;
+    final cutoff = DateTime.now().subtract(const Duration(hours: 6));
+    await for (final ent in tmp.list(followLinks: false)) {
+      try {
+        final st = await ent.stat();
+        if (st.modified.isBefore(cutoff)) {
+          await ent.delete(recursive: true);
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+Future<Directory> _projectMapsDir(String project) async {
     final docs = await getApplicationDocumentsDirectory();
     return Directory(
       p.join(docs.path, 'project_maps', _safeProjectDir(project)),
