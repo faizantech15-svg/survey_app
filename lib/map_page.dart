@@ -5307,22 +5307,31 @@ class MapPageState extends State<MapPage> {
                               ? widget.savedMarkerIcons[i]
                               : 'flag';
                           final mColor = _stakeIdx == i
-                              ? SurveyTheme.warnOrange
-                              : palette[cIdx];
-                          return Container(
-                            width: 20,
-                            height: 20,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.black.withOpacity(0.75),
-                              border: Border.all(color: mColor, width: 1.3),
-                            ),
-                            child: Icon(
-                              iconMap[iKey] ?? Icons.flag,
-                              color: mColor,
-                              size: 13,
-                            ),
-                          );
+                    ? const Color(0xFF00E5FF)
+                    : (cIdx == 0 ? const Color(0xFFFF1744) : palette[cIdx]);
+                return Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0xFF10141A).withOpacity(0.92),
+                    border: Border.all(
+                      color: _stakeIdx == i ? const Color(0xFF00E5FF) : Colors.white,
+                      width: 1.6,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.55),
+                        blurRadius: 4,
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    iconMap[iKey] ?? Icons.flag,
+                    color: mColor,
+                    size: 15,
+                  ),
+                );
                         }),
                       ],
                     ),
