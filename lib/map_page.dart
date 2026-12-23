@@ -5415,7 +5415,7 @@ class MapPageState extends State<MapPage> {
 
   LatLng _visibleEdgeAnchor(LatLng a, LatLng b) {
     try {
-      final bounds = _mapCtrl.camera.visibleBounds;
+      final bounds = _map.camera.visibleBounds;
       final padLat = (bounds.north - bounds.south) * 0.08;
       final padLng = (bounds.east - bounds.west) * 0.08;
       final minLat = bounds.south + padLat;
