@@ -42,6 +42,22 @@ import 'data_safety.dart';
 import 'project_archive.dart';
 import 'public_storage.dart';
 
+Future<void> _pruneStaleTempCache() async {
+  try {
+    final tmp = await getTemporaryDirectory();
+    if (!await tmp.exists()) return;
+    final cutoff = DateTime.now().subtract(const Duration(hours: 6));
+    await for (final ent in tmp.list(followLinks: false)) {
+      try {
+        final st = await ent.stat();
+        if (st.modified.isBefore(cutoff)) {
+          await ent.delete(recursive: true);
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError = (details) {
@@ -5536,22 +5552,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   String _safeProjectDir(String name) =>
       name.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
-
-  Future<void> _pruneStaleTempCache() async {
-  try {
-    final tmp = await getTemporaryDirectory();
-    if (!await tmp.exists()) return;
-    final cutoff = DateTime.now().subtract(const Duration(hours: 6));
-    await for (final ent in tmp.list(followLinks: false)) {
-      try {
-        final st = await ent.stat();
-        if (st.modified.isBefore(cutoff)) {
-          await ent.delete(recursive: true);
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
-}
 
 Future<Directory> _projectMapsDir(String project) async {
     final docs = await getApplicationDocumentsDirectory();
