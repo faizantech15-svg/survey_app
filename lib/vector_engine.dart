@@ -5157,7 +5157,7 @@ class _CompactVectorPainter extends CustomPainter {
   }
 
   void _rebuild(LatLngBounds vis, Size size, double zoom, VectorLodTier tier) {
-    const bufferFrac = 0.85; // FIX66: padded query window
+    const bufferFrac = 0.16; // FIX66: padded query window
     final padLat = math.max(0.0, vis.north - vis.south) * bufferFrac;
     final padLon = math.max(0.0, vis.east - vis.west) * bufferFrac;
     final qSouth = (vis.south - padLat).clamp(-89.99, 89.99).toDouble();
@@ -5237,11 +5237,10 @@ class _CompactVectorPainter extends CustomPainter {
       final by0 = bounds[bo + 1];
       final bx1 = bounds[bo + 2];
       final by1 = bounds[bo + 3];
-      if (cullTiny) {
-        final pxW = (bx1 - bx0) * scale360;
-        final pxH = (by1 - by0) * scale360;
-        if (pxW < minDiagSkip && pxH < minDiagSkip) continue;
-      }
+      final pxW = (bx1 - bx0) * scale360;
+      final pxH = (by1 - by0) * scale360;
+      final effectiveSkip = zoom < 17.5 ? math.max(minDiagSkip, 15.0) : minDiagSkip;
+      if (effectiveSkip > 0.0 && pxW < effectiveSkip && pxH < effectiveSkip) continue;
 
       final styleIdx = id < styleIds.length ? styleIds[id] : 0;
       final style = styleIdx < styles.length ? styles[styleIdx] : styles.first;
@@ -5297,7 +5296,7 @@ class _CompactVectorPainter extends CustomPainter {
             ..color = _withAlpha(e.key, opacity)
             ..style = PaintingStyle.fill
             ..isAntiAlias =
-                !(lowPowerMode && candidateIds.length > 40000), // FIX66
+                !(lowPowerMode && candidateIds.length > 5000), // FIX66
           path: e.value,
         ),
     ];
@@ -5314,7 +5313,7 @@ class _CompactVectorPainter extends CustomPainter {
               ..strokeCap = StrokeCap.round
               ..style = PaintingStyle.stroke
               ..isAntiAlias =
-                  !(lowPowerMode && candidateIds.length > 40000), // FIX66
+                  !(lowPowerMode && candidateIds.length > 5000), // FIX66
             baseWidth: st.strokeWidth,
             path: e.value,
           );
