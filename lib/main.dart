@@ -1776,35 +1776,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   _stopNtrip(status: 'Disconnected (Manual Reconnect)', announce: false);
   unawaited(_syncBackgroundService());
   return;
-    _ntripDataWatchdog.clear();
-    _ntripRetry?.cancel();
-    _ntripSocket?.destroy();
-    _ntripSocket = null;
-    setState(() {
-      _ntripConnected = false;
-      _ntripStatus = 'RTCM stalled. Reconnecting...';
-    });
-    // Manual-only Base Station: never auto-retry after disconnect
-    _stopNtrip(status: 'Disconnected (Manual Reconnect)', announce: false);
-    unawaited(_syncBackgroundService());
-    return;
-    _ntripRetryCount++;
-    if (_ntripRetryCount > 3) {
-      _stopNtrip(status: 'Paused (Offline)', announce: false);
-      SurveyAI.warn('Base Station Offline',
-          'Base Station unreachable after 3 tries. Auto-reconnect paused to save battery.',
-          source: 'Battery Guard');
-      _speak('Base Station offline. Auto reconnect paused to save battery.');
-      return;
-    }
-    _ntripRetryDelay = (_ntripRetryDelay * 2).clamp(2, 10);
-    _speakSupervisorAlert('cors_stalled',
-        'Base Station disconnected. Retry $_ntripRetryCount of 3 in $_ntripRetryDelay seconds.');
-    _ntripRetry = Timer(Duration(seconds: _ntripRetryDelay), () {
-      if (_ntripWanted && mounted) {
-        _startNtrip();
-      }
-    });
   }
 
   void _speakSupervisorAlert(
