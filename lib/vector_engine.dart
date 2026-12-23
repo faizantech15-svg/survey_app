@@ -5148,7 +5148,7 @@ class _CompactVectorPainter extends CustomPainter {
     }
     // While frames are slow (active pinch), stretch the cached picture longer
     // and rebuild once the map settles.
-    final maxZoomDrift = SurveyPerfGuardian.labelsDeferred.value ? 1.8 : 0.65;
+    final maxZoomDrift = SurveyPerfGuardian.labelsDeferred.value ? 0.55 : 0.45;
     if ((zoom - cache.cacheZoom).abs() > maxZoomDrift) return false;
     return vis.south >= cb.south &&
         vis.north <= cb.north &&
@@ -5239,7 +5239,8 @@ class _CompactVectorPainter extends CustomPainter {
       final by1 = bounds[bo + 3];
       final pxW = (bx1 - bx0) * scale360;
       final pxH = (by1 - by0) * scale360;
-      final effectiveSkip = zoom < 17.5 ? math.max(minDiagSkip, 15.0) : minDiagSkip;
+      final isMoving = SurveyPerfGuardian.labelsDeferred.value;
+      final effectiveSkip = (zoom < 17.5 || isMoving) ? math.max(minDiagSkip, 14.0) : minDiagSkip;
       if (effectiveSkip > 0.0 && pxW < effectiveSkip && pxH < effectiveSkip) continue;
 
       final styleIdx = id < styleIds.length ? styleIds[id] : 0;
@@ -5471,7 +5472,7 @@ class _CompactVectorPainter extends CustomPainter {
       // returns the moment the map is idle (labelsDeferred -> false repaints).
       final deferLabels = SurveyPerfGuardian.labelsDeferred.value;
       final labelBudget = deferLabels
-          ? SurveyPerfGuardian.movingLabelBudget
+          ? 0 /* Zero-lag pan: skip labels while sliding */
           : _maxLabelsPerFrame;
       final padFrac = deferLabels ? -0.20 : 0.15;
       final lpLat = (vis.north - vis.south).abs() * padFrac; // FIX66
