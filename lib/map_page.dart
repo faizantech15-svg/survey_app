@@ -533,33 +533,49 @@ class _SimilarityFit {
     double? m12,
     double? m22,
     this.affine = false,
+    this.model,
   })  : m12 = m12 ?? -b,
         m22 = m22 ?? a;
-
-  // East = a*x + m12*y, north = b*x + m22*y (similarity: m12=-b, m22=a).
-  final double m12;
-  final double m22;
 
   final Offset sourceOrigin;
   final LatLng targetOrigin;
   final double a;
   final double b;
+  final double m12;
+  final double m22;
   final double scale;
   final double rmsErrorMeters;
   final bool affine;
+  final GeorefTransform? model;
 
-  /// Ground error of each control pin in metres.
+  String get modelName => model == null
+      ? (affine ? 'Affine (legacy)' : 'Helmert (legacy)')
+      : switch (model!.model) {
+          GeorefModel.helmert => 'Helmert',
+          GeorefModel.affine => 'Affine',
+          GeorefModel.polynomial2 => 'Polynomial 2',
+          GeorefModel.thinPlateSpline => 'TPS',
+        };
+
   List<double> residuals(List<DxfControlPair> pairs, double rotationRad) => [
         for (final p in pairs)
           _latLngToLocalMeters(
-                  transform(p.source, extraRotationRad: rotationRad), p.target)
-              .distance
+            transform(p.source, extraRotationRad: rotationRad), p.target,
+          ).distance,
       ];
 
   LatLng transform(Offset source, {double extraRotationRad = 0.0}) {
-    final centered = source - sourceOrigin;
-    var dx = a * centered.dx + m12 * centered.dy;
-    var dy = b * centered.dx + m22 * centered.dy;
+    double dx;
+    double dy;
+    if (model != null) {
+      final xy = model!.transform(source.dx, source.dy);
+      dx = xy.$1;
+      dy = xy.$2;
+    } else {
+      final centered = source - sourceOrigin;
+      dx = a * centered.dx + m12 * centered.dy;
+      dy = b * centered.dx + m22 * centered.dy;
+    }
     if (extraRotationRad != 0.0) {
       final c = math.cos(extraRotationRad);
       final s = math.sin(extraRotationRad);
@@ -572,6 +588,9 @@ class _SimilarityFit {
   }
 }
 
+/// Original similarity/affine implementation retained verbatim in behaviour
+/// for project restore. Existing project JSON has no transform-version field,
+/// so silently changing its 6+ GCP fits would move already-surveyed geometry.
 _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
   if (pairs.length < 2) return null;
   final sx = _finiteMean(pairs.map((p) => p.source.dx));
@@ -579,7 +598,6 @@ _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
   final tLat = _finiteMean(pairs.map((p) => p.target.latitude));
   final tLon = _finiteMean(pairs.map((p) => p.target.longitude));
   if (sx == null || sy == null || tLat == null || tLon == null) return null;
-
   final sourceOrigin = Offset(sx, sy);
   final targetOrigin = LatLng(tLat, tLon);
   final fit = solveGeoref([
@@ -602,6 +620,39 @@ _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
     affine: fit.affine,
     scale: math.sqrt((fit.m11 * fit.m22 - fit.m12 * fit.m21).abs()),
     rmsErrorMeters: fit.rms,
+  );
+}
+
+/// New georeferences use the shared automatic Helmert/Affine/Polynomial/TPS
+/// engine. This is intentionally separate from the legacy restore path above.
+_SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs) {
+  if (pairs.length < 2) return null;
+  final sx = _finiteMean(pairs.map((p) => p.source.dx));
+  final sy = _finiteMean(pairs.map((p) => p.source.dy));
+  final tLat = _finiteMean(pairs.map((p) => p.target.latitude));
+  final tLon = _finiteMean(pairs.map((p) => p.target.longitude));
+  if (sx == null || sy == null || tLat == null || tLon == null) return null;
+  final targetOrigin = LatLng(tLat, tLon);
+  final samples = <GcpSample>[
+    for (final pair in pairs)
+      (
+        x: pair.source.dx,
+        y: pair.source.dy,
+        e: _latLngToLocalMeters(pair.target, targetOrigin).dx,
+        n: _latLngToLocalMeters(pair.target, targetOrigin).dy,
+      ),
+  ];
+  final model = fitGeorefTransform(samples);
+  if (model == null) return null;
+  return _SimilarityFit(
+    sourceOrigin: Offset(sx, sy),
+    targetOrigin: targetOrigin,
+    a: 1,
+    b: 0,
+    scale: 1,
+    affine: model.model != GeorefModel.helmert,
+    model: model,
+    rmsErrorMeters: model.rms,
   );
 }
 
@@ -1516,6 +1567,9 @@ class _InteractiveGeorefPage extends StatefulWidget {
     required this.existingLayers,
     required this.initialCenter,
     this.rover,
+    required this.fix,
+    required this.isRtkFixed,
+    this.fixListenable,
   });
 
   final MapLayer layer;
@@ -1524,6 +1578,9 @@ class _InteractiveGeorefPage extends StatefulWidget {
   final List<MapLayer> existingLayers;
   final LatLng initialCenter;
   final LatLng? rover;
+  final GnssFix fix;
+  final bool Function() isRtkFixed;
+  final ValueListenable<GnssFix>? fixListenable;
 
   @override
   State<_InteractiveGeorefPage> createState() => _InteractiveGeorefPageState();
@@ -1701,10 +1758,6 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       setState(() => _error = 'First pick a corner on the "Plan Source" tab.');
       return;
     }
-    if (_pairs.length >= 10) {
-      setState(() => _error = 'Maximum 10 control pairs reached.');
-      return;
-    }
     final snapped = _snapTargetOnSatellite(tapPoint);
     setState(() {
       _pendingTarget = snapped.point;
@@ -1749,10 +1802,6 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     final src = _pendingSource;
     final dst = _pendingTarget;
     if (src == null || dst == null) return;
-    if (_pairs.length >= 10) {
-      setState(() => _error = 'Maximum 10 control pairs reached.');
-      return;
-    }
     setState(() {
       _pairs.add(DxfControlPair(source: src, target: dst));
       _pendingSource = null;
@@ -1760,6 +1809,45 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       _pendingTarget = null;
       _error = null;
       if (_pairs.length < 2) _tab = 0;
+    });
+  }
+
+  Future<void> _captureLiveRtkTarget() async {
+    if (_pendingSource == null) {
+      setState(() => _error = 'पहले Source Canvas पर GCP pin करें।');
+      return;
+    }
+    final fix = widget.fixListenable?.value ?? widget.fix;
+    if (fix.lat == null || fix.lon == null ||
+        !fix.lat!.isFinite || !fix.lon!.isFinite ||
+        fix.lat!.abs() > 90 || fix.lon!.abs() > 180) {
+      setState(() => _error = 'Live GNSS coordinate उपलब्ध नहीं है।');
+      return;
+    }
+    if (!widget.isRtkFixed()) {
+      final use = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('RTK Fixed नहीं है'),
+          content: const Text(
+            'वर्तमान GNSS position survey-grade RTK Fixed नहीं है। '
+            'बेहतर विकल्प: RTK Fixed होने तक प्रतीक्षा करें, Satellite Map से point चुनें, '
+            'Saved RTK Point इस्तेमाल करें, या verified coordinate manually डालें। '
+            'क्या आप फिर भी मौजूदा GNSS coordinate इस्तेमाल करना चाहते हैं?',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Use Anyway')),
+          ],
+        ),
+      );
+      if (use != true || !mounted) return;
+    }
+    setState(() {
+      _pendingTarget = LatLng(fix.lat!, fix.lon!);
+      _snapBadge = widget.isRtkFixed() ? 'LIVE RTK FIXED' : 'LIVE GNSS (NOT FIXED)';
+      _tab = 1;
+      _error = null;
     });
   }
 
@@ -1955,7 +2043,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   }
 
   Future<void> _apply() async {
-    final fit = _fitSimilarityTransform(_pairs);
+    final fit = _fitAdvancedTransform(_pairs);
     if (fit == null) {
       const err = 'Need at least 2 distinct control pairs.';
       SurveyAI.error('Georeference Error', err, source: 'Georef');
@@ -2033,7 +2121,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
   @override
   Widget build(BuildContext context) {
-    final fit = _pairs.length >= 2 ? _fitSimilarityTransform(_pairs) : null;
+    final fit = _pairs.length >= 2 ? _fitAdvancedTransform(_pairs) : null;
     final extraRad = _extraRotationDeg * math.pi / 180.0;
     final canApply = fit != null;
 
@@ -2149,18 +2237,20 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                     ),
                   ),
                 ),
-                if (_tab == 1 &&
-                    _pendingSource != null &&
-                    _pendingTarget == null)
+                if (_pendingSource != null && _pendingTarget == null) ...[
                   TextButton.icon(
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: const Size(48, 48),
-                    ),
-                    onPressed: _enterTargetManually,
-                    icon: const Icon(Icons.edit_location_alt, size: 18),
-                    label: const Text('GPS', style: TextStyle(fontSize: 12)),
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 5), minimumSize: const Size(42, 44)),
+                    onPressed: _captureLiveRtkTarget,
+                    icon: const Icon(Icons.gps_fixed, size: 17),
+                    label: const Text('RTK', style: TextStyle(fontSize: 11)),
                   ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 5), minimumSize: const Size(42, 44)),
+                    onPressed: _enterTargetManually,
+                    icon: const Icon(Icons.edit_location_alt, size: 17),
+                    label: const Text('Manual / Saved', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
                 if ((_tab == 0 && _pendingSource != null) ||
                     (_tab == 1 &&
                         _pendingSource != null &&
@@ -2293,8 +2383,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                           if (fit != null)
                             Center(
                               child: Text(
-                                '  ${fit.affine ? 'Affine' : 'Similarity'}'
-                                '${fit.affine && _pairs.length == 3 ? ' (add a 4th point to check)' : ''}'
+                                '  ${fit.modelName}'
                                 '  RMS: ${_rmsOf(fit).toStringAsFixed(2)} m  ('
                                 '${fit.residuals(_pairs, _extraRotationDeg * math.pi / 180.0).asMap().entries.map((e) => 'P${e.key + 1} ${e.value.toStringAsFixed(2)}').join(', ')})',
                                 style: const TextStyle(
@@ -3126,6 +3215,9 @@ class MapPageState extends State<MapPage> {
           existingLayers: widget.layers.layers,
           initialCenter: _roverLatLng ?? _currentCenter,
           rover: _roverLatLng,
+          fix: widget.fix,
+          fixListenable: widget.fixListenable,
+          isRtkFixed: widget.isRtkFixed,
         ),
       ),
     );
