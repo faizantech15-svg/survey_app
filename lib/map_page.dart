@@ -4680,17 +4680,7 @@ class MapPageState extends State<MapPage> {
 
   // ---- Camera Controls ----
 
-  void _zoomIn() {
-    if (!_ready) return;
-    final z = (_currentZoom + 1.0).clamp(_minMapZoom, _maxMapZoom);
-    _map.move(_currentCenter, z);
-  }
 
-  void _zoomOut() {
-    if (!_ready) return;
-    final z = (_currentZoom - 1.0).clamp(_minMapZoom, _maxMapZoom);
-    _map.move(_currentCenter, z);
-  }
 
   void _centerOnRover() {
     final r = _roverLatLng;
@@ -6019,10 +6009,6 @@ class MapPageState extends State<MapPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _zoomBtn(Icons.add, 'Zoom In', _zoomIn),
-            const Divider(height: 1, color: SurveyTheme.border),
-            _zoomBtn(Icons.remove, 'Zoom Out', _zoomOut),
-            const Divider(height: 1, color: SurveyTheme.border),
             _zoomBtn(
               Icons.my_location,
               'Follow Rover',
