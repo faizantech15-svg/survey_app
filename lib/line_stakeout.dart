@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart' hide Path;
 
 import 'cogo_tools.dart' show En;
 import 'nmea.dart';
+import 'units.dart';
 
 class LineStakeoutPage extends StatefulWidget {
   const LineStakeoutPage(
@@ -65,7 +66,11 @@ class _LineStakeoutState extends State<LineStakeoutPage> {
     final pa = En.of(a), ab = En.of(b) - pa;
     if (ab.len < 0.01) return null;
     final u = ab * (1 / ab.len), ap = En.of(LatLng(f.lat!, f.lon!)) - pa;
-    return (s: ap.dot(u), off: u.cross(ap), len: ab.len);
+    // Grid -> ground, same basis as plot sides.
+    final ground = SurveyUnits.utmDistanceMeters(
+        a.latitude, a.longitude, b.latitude, b.longitude);
+    final k = ground / ab.len;
+    return (s: ap.dot(u) * k, off: u.cross(ap) * k, len: ground);
   }
 
   bool get _stale => DateTime.now().difference(_seen).inSeconds >= 4;

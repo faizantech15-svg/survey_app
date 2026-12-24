@@ -3163,9 +3163,34 @@ class MapPageState extends State<MapPage> {
   bool _hadRover = false;
   int _trackLen = 0;
 
+  // Position is stale when no new fix has arrived for 4 seconds.
+  Timer? _staleTimer;
+  String _fixKey = '';
+  DateTime _fixSeen = DateTime.now();
+  bool _fixStale = false;
+
+  void _noteFix() {
+    final f = _currentFix;
+    final key = f.utcTime.isNotEmpty ? f.utcTime : '${f.lat},${f.lon}';
+    if (key == _fixKey) return;
+    _fixKey = key;
+    _fixSeen = DateTime.now();
+    _fixStale = false;
+  }
+
+  void _checkStale() {
+    if (!mounted) return;
+    _noteFix();
+    final stale = DateTime.now().difference(_fixSeen).inSeconds >= 4;
+    if (stale == _fixStale) return;
+    _fixStale = stale;
+    if (_tool == 'rubber') setState(() {});
+  }
+
   void _onFixTick() {
     if (!mounted) return;
     _liveFix = _currentFix;
+    _noteFix();
     final p = _roverLatLng;
     // The rover dot animates itself. Rebuild the map page only when another
     // layer depends on this fix (track, rubber band, stakeout line).
@@ -3212,6 +3237,9 @@ class MapPageState extends State<MapPage> {
     _lastFocusNonce = widget.layers.focusNonce;
     _liveFix = widget.fix;
     widget.fixListenable?.addListener(_onFixTick);
+    _noteFix();
+    _staleTimer =
+        Timer.periodic(const Duration(seconds: 1), (_) => _checkStale());
     if (widget.fix.lat != null && widget.fix.lon != null) {
       _currentCenter = LatLng(widget.fix.lat!, widget.fix.lon!);
     }
@@ -3285,6 +3313,7 @@ class MapPageState extends State<MapPage> {
   @override
   void dispose() {
     widget.fixListenable?.removeListener(_onFixTick);
+    _staleTimer?.cancel();
     _searchTimer?.cancel();
     _cameraHud.dispose();
     widget.layers.removeListener(_onLayersUpdated);
@@ -4930,7 +4959,7 @@ class MapPageState extends State<MapPage> {
     if (_tool == 'rubber' && rover != null && rubberPts.isNotEmpty) {
       for (var i = 0; i < rubberPts.length && i < 5; i++) {
         final target = rubberPts[i];
-        const c = Color(0xFF00E5FF);
+        final c = _fixStale ? Colors.grey : const Color(0xFF00E5FF);
         rubberLines.add(
           Polyline(
             points: [rover, target],
@@ -5464,17 +5493,19 @@ class MapPageState extends State<MapPage> {
     if (angle > math.pi / 2) angle -= math.pi;
     if (angle < -math.pi / 2) angle += math.pi;
 
-    final meters = SurveyBrain.fastDistM(
+    final meters = SurveyUnits.utmDistanceMeters(
       start.latitude,
       start.longitude,
       end.latitude,
       end.longitude,
     );
-    final distTxt = SurveySettings.formatSmartDistance(meters);
+    final distTxt = _fixStale
+        ? 'OLD ${SurveySettings.formatSmartDistance(meters)}'
+        : SurveySettings.formatSmartDistance(meters);
 
     return Marker(
       point: _visibleEdgeAnchor(start, end),
-      width: meters >= 1000.0 ? 170 : 120,
+      width: meters >= 1000.0 ? 200 : 150,
       height: 24,
       child: Transform.rotate(
         angle: angle,
