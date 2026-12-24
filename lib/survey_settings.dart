@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -471,96 +470,4 @@ class SurveySettings {
     final x = (easting - 500000.0) / _k0;
     return _k0 * (1 + x * x / (2 * rho * nu));
   }
-}
-
-/// FIX70: Settings -> AI Co-Pilot dialog (language, voice hints, optional
-/// cloud API key). Every feature works offline without a key.
-Future<void> showSurveyAiSettingsDialog(BuildContext context) async {
-  final keyCtrl = TextEditingController(text: SurveySettings.aiApiKey);
-  var hindi = SurveySettings.aiHindiAlerts;
-  var voice = SurveySettings.aiVoiceHints;
-  var cloud = SurveySettings.aiCloudEnabled;
-  var obscure = true;
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: const Text('AI Co-Pilot'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('हिंदी अलर्ट (Hindi alerts)'),
-                value: hindi,
-                onChanged: (v) => setS(() => hindi = v),
-              ),
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('आवाज़ संकेत (Voice hints)'),
-                value: voice,
-                onChanged: (v) => setS(() => voice = v),
-              ),
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Cloud AI (optional)'),
-                value: cloud,
-                onChanged: (v) => setS(() => cloud = v),
-              ),
-              TextField(
-                controller: keyCtrl,
-                enabled: cloud,
-                obscureText: obscure,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: 'Cloud AI API key (optional)',
-                  isDense: true,
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      obscure ? Icons.visibility : Icons.visibility_off,
-                      size: 18,
-                    ),
-                    onPressed: () => setS(() => obscure = !obscure),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'सारी सुविधाएँ बिना key और बिना इंटरनेट के चलती हैं। Key सिर्फ़ '
-                '"Cloud AI से समझाएँ" बटन के लिए है; केवल alert का टेक्स्ट भेजा '
-                'जाता है, लोकेशन नहीं।',
-                style: TextStyle(fontSize: 11, color: Colors.white60),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              SurveySettings.aiHindiAlerts = hindi;
-              SurveySettings.aiVoiceHints = voice;
-              SurveySettings.aiCloudEnabled = cloud;
-              SurveySettings.aiApiKey = keyCtrl.text.trim();
-              try {
-                final prefs = await SharedPreferences.getInstance();
-                await SurveySettings.saveTo(prefs);
-              } catch (_) {}
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    ),
-  );
-  keyCtrl.dispose();
 }
