@@ -6502,7 +6502,13 @@ Future<Directory> _projectMapsDir(String project) async {
                       labelText: 'Instrument height (m)',
                       isDense: true,
                     ),
-                    onChanged: (_) => _saveSettings(),
+                    onChanged: (v) {
+                    Future.delayed(const Duration(milliseconds: 600), () {
+                      if (mounted && _instrumentHeightCtrl.text == v) {
+                        _saveSettings();
+                      }
+                    });
+                  },
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -8049,7 +8055,7 @@ Future<Directory> _projectMapsDir(String project) async {
           leading: const Icon(Icons.linear_scale,
               size: 22, color: SurveyTheme.textPrimary),
           title: const Text('Multi-Line'),
-          subtitle: const Text('5 live lines in feet'),
+          subtitle: const Text('5 live multi-lines'),
           onTap: () {
             Navigator.pop(ctx);
             _activateTool('rubber');

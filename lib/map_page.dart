@@ -4260,7 +4260,7 @@ class MapPageState extends State<MapPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              '5 live lines in feet',
+              '5 live multi-lines',
               style: TextStyle(fontSize: 12, color: SurveyTheme.textSecondary),
             ),
             const SizedBox(height: 10),
