@@ -78,10 +78,14 @@ List<PdfPageInfo> readPdfPages(Uint8List bytes) {
     final text = String.fromCharCodes(raw);
     final head = text.substring(0, first).trim().split(RegExp(r'\s+'));
     for (var i = 0; i + 1 < head.length; i += 2) {
-      final a = first + int.parse(head[i + 1]);
-      final b =
-          i + 3 < head.length ? first + int.parse(head[i + 3]) : text.length;
-      dict[int.parse(head[i])] = text.substring(a, b);
+      final objId = int.tryParse(head[i]);
+      final offA = int.tryParse(head[i + 1]);
+      if (objId == null || offA == null) continue;
+      final a = first + offA;
+      final offB = i + 3 < head.length ? int.tryParse(head[i + 3]) : null;
+      final b = offB != null ? first + offB : text.length;
+      if (a < first || b < a || b > text.length) continue;
+      dict[objId] = text.substring(a, b);
     }
   }
 
@@ -165,15 +169,19 @@ List<PdfPageInfo> readPdfPages(Uint8List bytes) {
         _box(vp, '/BBox'), vp, rot % 360));
   }
 
-  for (final d in dict.values.toList()) {
-    if (RegExp(r'/Type\s*/Catalog').hasMatch(d)) {
-      final root = refOf(d, '/Pages');
-      if (root != null) {
-        pages.clear();
-        seen.clear();
-        walk(root, null, '', 0);
+  try {
+    for (final d in dict.values.toList()) {
+      if (RegExp(r'/Type\s*/Catalog').hasMatch(d)) {
+        final root = refOf(d, '/Pages');
+        if (root != null) {
+          pages.clear();
+          seen.clear();
+          walk(root, null, '', 0);
+        }
       }
     }
+  } catch (_) {
+    return <PdfPageInfo>[];
   }
   return pages;
 }

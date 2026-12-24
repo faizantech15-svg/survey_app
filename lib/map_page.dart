@@ -1120,7 +1120,12 @@ class _ImportSheet extends StatelessWidget {
     );
     if (!ctx.mounted) return null;
 
-    final pages = await _readPagesAsync(bytes);
+    List<PdfPageInfo> pages;
+    try {
+      pages = await _readPagesAsync(bytes);
+    } catch (_) {
+      pages = const <PdfPageInfo>[];
+    }
     if (!ctx.mounted) return null;
     var page = 1;
     if (forcePage != null && forcePage >= 1 && forcePage <= pages.length) {
@@ -1133,18 +1138,34 @@ class _ImportSheet extends StatelessWidget {
     final info = pages.isEmpty ? null : pages[page - 1];
 
     // Smart GeoPDF check, limited to the chosen page when there are several.
-    final geoBytes = pages.length > 1 ? latin1.encode(info!.geoText) : bytes;
-    final geoPdf = await Isolate.run(() => detectGeoPdfBounds(geoBytes));
+    ({
+      LatLngBounds bounds,
+      LatLng topLeft,
+      LatLng bottomLeft,
+      LatLng bottomRight,
+    })? geoPdf;
+    try {
+      final geoBytes =
+          pages.length > 1 && info != null ? latin1.encode(info.geoText) : bytes;
+      geoPdf = await Isolate.run(() => detectGeoPdfBounds(geoBytes));
+    } catch (_) {
+      geoPdf = null;
+    }
 
     // Unknown page tree: never merge pages; fall through to the raster path.
-    final nativeVec = info == null
-        ? null
-        : await _busy<CompactVectorDataset?>(
-            ctx,
-            'Extracting vector CAD lines...',
-            () => _extractPageAsync(
-                bytes, pages.length > 1 ? info.streams : null),
-          );
+    CompactVectorDataset? nativeVec;
+    if (info != null) {
+      try {
+        nativeVec = await _busy<CompactVectorDataset?>(
+          ctx,
+          'Extracting vector CAD lines...',
+          () => _extractPageAsync(
+              bytes, pages.length > 1 ? info.streams : null),
+        );
+      } catch (_) {
+        nativeVec = null;
+      }
+    }
     if (!ctx.mounted) return null;
     if (nativeVec != null && nativeVec.lineCount >= 18) {
       CompactVectorDataset finalDs = nativeVec;
@@ -1207,6 +1228,7 @@ class _ImportSheet extends StatelessWidget {
       () => _renderPdfWithFallback(bytes, page - 1, targetDpi),
     );
     if (!ctx.mounted) return null;
+    if (png.length < 24) throw StateError('Rendered PDF image is empty.');
     final head = ByteData.sublistView(png, 16, 24); // PNG IHDR size
     final imageSize =
         Size(head.getUint32(0).toDouble(), head.getUint32(4).toDouble());
