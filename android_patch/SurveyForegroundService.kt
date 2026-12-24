@@ -47,6 +47,8 @@ class SurveyForegroundService : Service() {
         @Volatile
         var activityAlive: Boolean = false
 
+        val activeSaves = java.util.concurrent.atomic.AtomicInteger(0)
+
         private const val KILL_GRACE_MS = 1500L
     }
 
@@ -91,16 +93,19 @@ class SurveyForegroundService : Service() {
         // but only after a grace period so in-flight saves can complete, and
         // never if the user already re-opened the app in the meantime.
         val handler = Handler(Looper.getMainLooper())
-        handler.postDelayed({
-            if (!activityAlive) {
-                Process.killProcess(Process.myPid())
-            } else {
-                // Activity still tearing down: check once more.
-                handler.postDelayed({
-                    if (!activityAlive) Process.killProcess(Process.myPid())
-                }, KILL_GRACE_MS)
-            }
-        }, KILL_GRACE_MS)
+        var checks = 0
+        fun scheduleKillCheck() {
+            handler.postDelayed({
+                checks++
+                if (activityAlive) return@postDelayed
+                if (activeSaves.get() <= 0 || checks >= 10) {
+                    Process.killProcess(Process.myPid())
+                } else {
+                    scheduleKillCheck()
+                }
+            }, KILL_GRACE_MS)
+        }
+        scheduleKillCheck()
     }
 
     override fun onDestroy() {

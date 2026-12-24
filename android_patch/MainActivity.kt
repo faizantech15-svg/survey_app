@@ -50,6 +50,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     }
 
     private var pendingCameraResult: MethodChannel.Result? = null
+    private var pendingCameraUri: Uri? = null
     private var compassEvents: EventChannel.EventSink? = null
     private var sensorManager: SensorManager? = null
     private var locationManager: LocationManager? = null
@@ -284,6 +285,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                             )
                         } else {
                             // Disk work off the UI thread; reply on the UI thread.
+                            SurveyForegroundService.activeSaves.incrementAndGet()
                             Thread {
                                 try {
                                     val path = savePublicFile(name, bytes, mime, folder)
@@ -292,6 +294,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                                     runOnUiThread {
                                         result.error("SAVE_FAILED", e.message, null)
                                     }
+                                } finally {
+                                    SurveyForegroundService.activeSaves.decrementAndGet()
                                 }
                             }.start()
                         }
@@ -404,10 +408,22 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                                 )
                             } else {
                                 pendingCameraResult = result
+                                pendingCameraUri = try {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        val cv = ContentValues().apply {
+                                            put(MediaStore.Images.Media.DISPLAY_NAME, "mf_cam_${System.currentTimeMillis()}.jpg")
+                                            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                        }
+                                        contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+                                    } else null
+                                } catch (_: Exception) { null }
+                                pendingCameraUri?.let { intent.putExtra(MediaStore.EXTRA_OUTPUT, it) }
                                 try {
                                     @Suppress("DEPRECATION")
                                     startActivityForResult(intent, CAMERA_REQUEST_CODE)
                                 } catch (e: Exception) {
+                                    pendingCameraUri?.let { try { contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+                                    pendingCameraUri = null
                                     pendingCameraResult = null
                                     result.error("CAMERA_FAILED", e.message, null)
                                 }
@@ -584,10 +600,30 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         if (requestCode != CAMERA_REQUEST_CODE) return
 
         val result = pendingCameraResult
+        val photoUri = pendingCameraUri
         pendingCameraResult = null
-        if (result == null) return
+        pendingCameraUri = null
+        if (result == null) {
+            photoUri?.let { try { contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+            return
+        }
         if (resultCode != RESULT_OK) {
+            photoUri?.let { try { contentResolver.delete(it, null, null) } catch (_: Exception) {} }
             result.success(null)
+            return
+        }
+
+        val fullBytes: ByteArray? = photoUri?.let { uri ->
+            try {
+                contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } catch (_: Exception) {
+                null
+            } finally {
+                try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+            }
+        }
+        if (fullBytes != null && fullBytes.isNotEmpty()) {
+            result.success(fullBytes)
             return
         }
 
@@ -728,6 +764,10 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         }
         gnssStatusCallback = null
         locationManager = null
+        beeper?.release()
+        beeper = null
+        pendingCameraUri?.let { try { contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+        pendingCameraUri = null
         pendingCameraResult?.error("CAMERA_CANCELLED", "Activity was destroyed", null)
         pendingCameraResult = null
         super.onDestroy()

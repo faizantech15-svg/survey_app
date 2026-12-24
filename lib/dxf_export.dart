@@ -1,12 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart' hide Path;
-import 'package:path_provider/path_provider.dart';
 
 import 'cogo_tools.dart' show En;
+import 'public_storage.dart';
 
 typedef DxfLine = ({List<LatLng> pts, bool closed});
 
@@ -129,20 +127,10 @@ String buildDxf({
   return sb.toString();
 }
 
-/// Saves to Download/M.F_PLUS. Returns (shown path, file for the share sheet).
+/// Saves to Documents/MF_PLUS (with permission retry & app-folder fallback).
 Future<({String shown, String share})> saveDxf(String name, String text) async {
   final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
   final bytes = Uint8List.fromList(ascii.encode(text));
-  final tmp = File('${(await getTemporaryDirectory()).path}/$safe');
-  await tmp.writeAsBytes(bytes, flush: true);
-  final path = await const MethodChannel('mfplus/storage')
-      .invokeMethod<String>('saveFile', {
-    'name': safe,
-    'bytes': bytes,
-    'mime': 'application/octet-stream',
-    'folder': 'M.F_PLUS',
-  });
-  if (path == null || path.isEmpty)
-    throw const FileSystemException('Save failed');
-  return (shown: path, share: tmp.path);
+  final saved = await PublicStorage.saveBytes(safe, bytes);
+  return (shown: saved.displayPath, share: saved.sharePath);
 }

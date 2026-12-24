@@ -587,7 +587,11 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
   final nms = d.activeBoundaryNames;
   final claude = key.startsWith('sk-ant-');
   final base = claude ? 'https://api.anthropic.com/v1' : '';
-  final model = claude ? 'claude-sonnet-5-6' : 'gemini-3.5-flash-lite';
+  final model = claude
+      ? (SurveySettings.aiCloudModel.startsWith('claude-')
+          ? SurveySettings.aiCloudModel
+          : 'claude-3-5-haiku-latest')
+      : 'gemini-3.5-flash-lite';
   final g = Geometry(d);
   final langRule = hi ? 'simple Hindi (Devanagari)' : 'clear English';
   final system =
@@ -627,10 +631,14 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     final gemini = base.isEmpty;
     final req = await client.postUrl(Uri.parse(gemini
         ? 'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent'
-        : '$base/chat/completions'));
+        : '$base/messages'));
     req.headers.contentType = ContentType.json;
-    req.headers.set(gemini ? 'x-goog-api-key' : 'authorization',
-        gemini ? key : 'Bearer $key');
+    if (gemini) {
+      req.headers.set('x-goog-api-key', key);
+    } else {
+      req.headers.set('x-api-key', key);
+      req.headers.set('anthropic-version', '2023-06-01');
+    }
     req.add(utf8.encode(jsonEncode(gemini
         ? {
             'system_instruction': {
@@ -649,8 +657,9 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
           }
         : {
             'model': model,
+            'max_tokens': 1024,
+            'system': system,
             'messages': [
-              {'role': 'system', 'content': system},
               {'role': 'user', 'content': user}
             ],
           })));
@@ -671,7 +680,10 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     }
     final j = jsonDecode(body);
     final text = !gemini
-        ? (j['choices']?[0]?['message']?['content'] as String?)
+        ? ((j['content'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((part) => part['text'] ?? '')
+            .join()
         : ((j['candidates']?[0]?['content']?['parts'] as List?) ?? const [])
             .map((part) => part['text'] ?? '')
             .join();

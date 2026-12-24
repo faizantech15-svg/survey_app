@@ -6142,25 +6142,19 @@ class MapPageState extends State<MapPage> {
           bottom: 10,
           child: _buildBottomLeftTelemetry(),
         ),
-        Positioned(
-          left: 10,
-          right: 68,
-          bottom: 62,
-          child: LayoutBuilder(
-            builder: (context, constraints) => constraints.maxHeight < 520
-                ? const SizedBox.shrink()
-                : const _SurveyAiDiagnosticBar(),
+        if (MediaQuery.sizeOf(context).height >= 520) ...[
+          const Positioned(
+            left: 10,
+            right: 68,
+            bottom: 62,
+            child: _SurveyAiDiagnosticBar(),
           ),
-        ),
-        Positioned(
-          left: 10,
-          bottom: 98,
-          child: LayoutBuilder(
-            builder: (context, constraints) => constraints.maxHeight < 520
-                ? const SizedBox.shrink()
-                : const SurveyAiBadge(),
+          const Positioned(
+            left: 10,
+            bottom: 98,
+            child: SurveyAiBadge(),
           ),
-        ),
+        ],
         Positioned(
           right: 10,
           bottom: 10,

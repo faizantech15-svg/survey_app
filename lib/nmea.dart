@@ -252,9 +252,21 @@ class NmeaParser {
     _current = GnssFix();
   }
 
+  static bool _hasValidChecksum(String line, int starIdx) {
+    if (starIdx + 3 > line.length) return false;
+    final expected = int.tryParse(line.substring(starIdx + 1, starIdx + 3), radix: 16);
+    if (expected == null) return false;
+    var cs = 0;
+    for (var i = 1; i < starIdx; i++) {
+      cs ^= line.codeUnitAt(i);
+    }
+    return cs == expected;
+  }
+
   GnssFix? parseLine(String line) {
     if (!line.startsWith('\$')) return null;
     final starIdx = line.indexOf('*');
+    if (starIdx >= 0 && !_hasValidChecksum(line, starIdx)) return null;
     final body = starIdx > 0 ? line.substring(1, starIdx) : line.substring(1);
     final parts = body.split(',');
     if (parts.isEmpty) return null;

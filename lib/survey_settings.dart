@@ -62,21 +62,31 @@ class SurveySettings {
   static String lengthUnit = 'ft'; // 'ft' | 'm' | 'km' | 'mi'
 
   // FIX70: AI Co-Pilot preferences (offline by default; cloud is opt-in).
-  static bool aiHindiAlerts = false;
+  static bool aiHindiAlerts = true;
   static bool aiVoiceHints = true;
   static bool aiCloudEnabled = false;
   static String aiApiKey = '';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
   static Future<void> loadSecureSecrets(SharedPreferences prefs) async {
-    var key = await _secureStorage.read(key: 'ai_api_key');
+    String? key;
+    try {
+      key = await _secureStorage.read(key: 'ai_api_key');
+    } catch (_) {
+      key = null;
+    }
     // One-time migration from legacy plaintext preference into Android Keystore.
     final legacy = prefs.getString('ai_api_key') ?? prefs.getString('ai_key');
     if ((key == null || key.isEmpty) && legacy != null && legacy.isNotEmpty) {
       key = legacy;
-      await _secureStorage.write(key: 'ai_api_key', value: legacy);
+      try {
+        await _secureStorage.write(key: 'ai_api_key', value: legacy);
+        await prefs.remove('ai_api_key');
+        await prefs.remove('ai_key');
+      } catch (_) {}
+    } else {
+      await prefs.remove('ai_api_key');
+      await prefs.remove('ai_key');
     }
-    await prefs.remove('ai_api_key');
-    await prefs.remove('ai_key');
     aiApiKey = key ?? '';
   }
 
@@ -145,7 +155,7 @@ class SurveySettings {
         (aUnit != null && areaUnitOptions.contains(aUnit)) ? aUnit : 'Katha';
     final lUnit = p.getString('sv_length_unit');
     lengthUnit = const {'ft', 'm', 'km', 'mi'}.contains(lUnit) ? lUnit! : 'ft';
-    aiHindiAlerts = false;
+    aiHindiAlerts = p.getBool('ai_hindi_alerts') ?? true;
     aiVoiceHints = p.getBool('ai_voice_hints') ?? true;
     aiCloudEnabled = p.getBool('ai_cloud_enabled') ?? false;
     // aiApiKey is populated separately from Keystore-backed secure storage.
@@ -165,11 +175,13 @@ class SurveySettings {
     await p.setBool('ai_cloud_enabled', aiCloudEnabled);
     await p.remove(
         'ai_api_key'); // Never persist secrets in plain preferences or project backups.
-    if (aiApiKey.trim().isEmpty) {
-      await _secureStorage.delete(key: 'ai_api_key');
-    } else {
-      await _secureStorage.write(key: 'ai_api_key', value: aiApiKey.trim());
-    }
+    try {
+      if (aiApiKey.trim().isEmpty) {
+        await _secureStorage.delete(key: 'ai_api_key');
+      } else {
+        await _secureStorage.write(key: 'ai_api_key', value: aiApiKey.trim());
+      }
+    } catch (_) {}
     await p.setString('ai_cloud_model', aiCloudModel);
   }
 

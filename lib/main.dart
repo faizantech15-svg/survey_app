@@ -5336,7 +5336,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
     }();
     if (bonded == null || !mounted) return;
-    showModalBottomSheet(
+    await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: bonded.isEmpty
@@ -6426,7 +6426,18 @@ Future<Directory> _projectMapsDir(String project) async {
                   const SizedBox(height: 8),
                   if (_connMode == 'USB')
                     DropdownButtonFormField<int>(
-                      value: _baudRate,
+                      value: const [
+                        9600,
+                        19200,
+                        38400,
+                        57600,
+                        115200,
+                        230400,
+                        460800,
+                        921600,
+                      ].contains(_baudRate)
+                          ? _baudRate
+                          : 460800,
                       isDense: true,
                       decoration: const InputDecoration(
                         labelText: 'Baud rate',
@@ -6475,7 +6486,10 @@ Future<Directory> _projectMapsDir(String project) async {
                         overflow: TextOverflow.ellipsis,
                       ),
                       trailing: TextButton(
-                        onPressed: _selectBluetoothDevice,
+                        onPressed: () async {
+                          await _selectBluetoothDevice();
+                          if (ctx.mounted) updateDialog(() {});
+                        },
                         child: const Text('Select'),
                       ),
                     ),
@@ -6522,7 +6536,7 @@ Future<Directory> _projectMapsDir(String project) async {
             FilledButton(
               onPressed: () async {
                 await _toggleRoverConnection();
-                if (mounted) updateDialog(() {});
+                if (ctx.mounted) updateDialog(() {});
               },
               child: Text(_roverConnected ? 'Disconnect' : 'Connect'),
             ),
