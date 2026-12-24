@@ -687,7 +687,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         : ((j['candidates']?[0]?['content']?['parts'] as List?) ?? const [])
             .map((part) => part['text'] ?? '')
             .join();
-    if (text == null || text.trim().isEmpty) {
+    if (text.trim().isEmpty) {
       return CloudAnswerResult(
         errorReason: hi
             ? 'Cloud AI से कोई उत्तर नहीं मिला — ऑफलाइन उत्तर दिखाया गया है।'
