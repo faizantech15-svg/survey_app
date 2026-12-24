@@ -53,6 +53,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var pendingCameraUri: Uri? = null
     private var compassEvents: EventChannel.EventSink? = null
     private var sensorManager: SensorManager? = null
+    private val compassRot = FloatArray(9)
+    private val compassOrient = FloatArray(3)
     private var locationManager: LocationManager? = null
     private var gnssStatusCallback: GnssStatus.Callback? = null
     private var usbEvents: EventChannel.EventSink? = null
@@ -641,11 +643,9 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event?.sensor?.type != Sensor.TYPE_ROTATION_VECTOR) return
-        val rotation = FloatArray(9)
-        val orientation = FloatArray(3)
-        SensorManager.getRotationMatrixFromVector(rotation, event.values)
-        SensorManager.getOrientation(rotation, orientation)
-        val heading = (Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0
+        SensorManager.getRotationMatrixFromVector(compassRot, event.values)
+        SensorManager.getOrientation(compassRot, compassOrient)
+        val heading = (Math.toDegrees(compassOrient[0].toDouble()) + 360.0) % 360.0
         compassEvents?.success(heading)
     }
 
@@ -748,6 +748,20 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             }
         }
         return "/storage/emulated/0/$relative$finalName"
+    }
+
+    override fun onPause() {
+        sensorManager?.unregisterListener(this)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (compassEvents != null) {
+            sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sensor ->
+                sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+            }
+        }
     }
 
     override fun onDestroy() {

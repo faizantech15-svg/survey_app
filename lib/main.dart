@@ -1684,7 +1684,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (!mounted) return;
       final now = DateTime.now();
       if (!_roverConnected && !_ntripWanted && !_ntripConnected && !_trackRecord) {
-        unawaited(_syncBackgroundService());
+        if (_bgServiceOn) unawaited(_syncBackgroundService());
         return;
       }
       if (_roverConnected && _lastRoverPacketTime != null) {
@@ -1929,9 +1929,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         return;
       }
       _phoneGpsSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high, distanceFilter: 1,
-        ),
+        locationSettings: Platform.isAndroid
+            ? AndroidSettings(
+                accuracy: LocationAccuracy.high,
+                distanceFilter: 2,
+                intervalDuration: const Duration(seconds: 2),
+              )
+            : const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                distanceFilter: 2,
+              ),
       ).listen((pos) {
         if (!_roverConnected || _usingInternalGps) {
           if (!mounted) return;
@@ -4880,7 +4887,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _lastUserActivityAt = DateTime.now();
     if (_batteryStage != 0) {
       _batteryStage = 0;
-      _lowPowerMode = _batteryLevel < 15;
+      final nextLow = _batteryLevel < 15;
+      if (nextLow != _lowPowerMode && mounted) {
+        setState(() => _lowPowerMode = nextLow);
+      } else {
+        _lowPowerMode = nextLow;
+      }
     }
   }
 
@@ -4894,7 +4906,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           : (idle >= const Duration(minutes: 3) ? 1 : 0);
       if (nextStage != _batteryStage) {
         _batteryStage = nextStage;
-        _lowPowerMode = nextStage > 0 || _batteryLevel < 15;
+        final nextLow = nextStage > 0 || _batteryLevel < 15;
+        if (nextLow != _lowPowerMode && mounted) {
+          setState(() => _lowPowerMode = nextLow);
+        } else {
+          _lowPowerMode = nextLow;
+        }
         if (nextStage == 1) {
           SurveyAI.info(
               'Battery Optimizer', 'Idle 3m — low-power throttle enabled',
