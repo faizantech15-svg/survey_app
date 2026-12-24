@@ -3863,6 +3863,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               n == 1 ? 'Instant' : '$n samples', () {
             SiteCalibration.epochs = n;
             SiteCalibration.save();
+            _toast(n == 1
+                ? 'Point averaging: Instant (1 sample)'
+                : 'Point averaging: $n samples सेट किया गया');
           }),
         _sheetItem(
             ctx,
@@ -3872,6 +3875,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             'RTK Fixed only guard (HRMS 0.03 m)', () {
           SiteCalibration.fixedGuard = !SiteCalibration.fixedGuard;
           SiteCalibration.save();
+          _toast(SiteCalibration.fixedGuard
+              ? 'RTK Fixed only guard चालू है (ON)'
+              : 'RTK Fixed only guard बंद है (OFF)');
         }),
       ]);
 
@@ -4025,12 +4031,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           '${_csvCell(pName)},${p.latitude.toStringAsFixed(8)},${p.longitude.toStringAsFixed(8)},${utm[0].toStringAsFixed(3)},${utm[1].toStringAsFixed(3)},${pAlt.toStringAsFixed(2)},${_csvCell(pQual)},${_csvCell(i < _savedRemarks.length ? _savedRemarks[i] : '')},${_csvCell(i < _savedAttributes.length ? _savedAttributes[i].entries.map((e) => '${e.key}=${e.value}').join('; ') : '')}',
         );
       }
-      final dir = await _exportDir();
-      final file = File(
-          '${dir.path}/${_safeFilePrefix()}_points_${DateTime.now().toIso8601String().substring(0, 19).replaceAll(RegExp(r'[-:]'), '')}.csv');
-      await file.writeAsString(sb.toString());
-      await _publish(file);
-      _toastShare('CSV exported', file.path);
+      final name =
+          '${_safeFilePrefix()}_points_${DateTime.now().toIso8601String().substring(0, 19).replaceAll(RegExp(r'[-:]'), '')}.csv';
+      final saved = await PublicStorage.saveBytes(
+        name,
+        Uint8List.fromList(utf8.encode(sb.toString())),
+      );
+      _toastShare('CSV (${saved.displayPath})', saved.sharePath);
     } catch (e) {
       _toast('Export failed: $e');
     }
@@ -4164,13 +4171,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           });
         }
       }
-      final file = File(
-        '${(await _exportDir()).path}/${_safeFilePrefix()}.geojson',
+      final saved = await PublicStorage.saveBytes(
+        '${_safeFilePrefix()}.geojson',
+        Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({'type': 'FeatureCollection', 'features': features}),
+          ),
+        ),
       );
-      await file.writeAsString(
-        jsonEncode({'type': 'FeatureCollection', 'features': features}),
-      );
-      _toastShare('GeoJSON exported', file.path);
+      _toastShare('GeoJSON (${saved.displayPath})', saved.sharePath);
     } catch (error) {
       _toast('GeoJSON export failed: $error');
     }
@@ -4229,10 +4238,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         );
       }
       xml.write('</Document></kml>');
-      final file =
-          File('${(await _exportDir()).path}/${_safeFilePrefix()}.kml');
-      await file.writeAsString(xml.toString());
-      _toastShare('KML exported', file.path);
+      final saved = await PublicStorage.saveBytes(
+        '${_safeFilePrefix()}.kml',
+        Uint8List.fromList(utf8.encode(xml.toString())),
+      );
+      _toastShare('KML (${saved.displayPath})', saved.sharePath);
     } catch (error) {
       _toast('KML export failed: $error');
     }
@@ -7593,7 +7603,7 @@ Future<Directory> _projectMapsDir(String project) async {
             autofocus: true,
             decoration: const InputDecoration(
               labelText: 'Point name, remark or lat, lon',
-              hintText: 'P12, boundary, 25.99,86.46',
+              hintText: 'P12, boundary, 25.99,86.46, UTM: 446000,2875000',
             ),
             onSubmitted: (_) => _searchMap(query.text, ctx),
           ),
@@ -8106,7 +8116,14 @@ Future<Directory> _projectMapsDir(String project) async {
         _menuTile(ctx,
             Icons.attractions,
             'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}',
-            () => _mapKey.currentState?.toggleSnap()),
+            () {
+              final map = _mapKey.currentState;
+              if (map == null) return;
+              map.toggleSnap();
+              _toast(map.snapEnabled
+                  ? 'Snap चालू है (Snap ON)'
+                  : 'Snap बंद है (Snap OFF)');
+            }),
         _menuTile(ctx, Icons.zoom_out_map, 'Zoom to all data',
             () => _mapKey.currentState?.zoomToExtents()),
         ]),
