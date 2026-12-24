@@ -441,11 +441,9 @@ class SurveyBrain {
     double lat2,
     double lon2,
   ) {
-    final dy = (lat2 - lat1) * metersPerDegLat;
     final cosLat = math.cos((lat1 + lat2) * 0.5 * degToRad).abs();
     final safeCos = cosLat < 0.1 ? 0.1 : cosLat;
-    final dx = (lon2 - lon1) * metersPerDegLat * safeCos;
-    return dx * dx + dy * dy;
+    return fastDistSqMCached(lat1, lon1, lat2, lon2, safeCos);
   }
 
   static double fastDistM(
@@ -463,8 +461,13 @@ class SurveyBrain {
     double lon2,
     double cosLat,
   ) {
-    final dy = (lat2 - lat1) * metersPerDegLat;
-    final dx = (lon2 - lon1) * metersPerDegLat * cosLat;
+    // WGS84 metres per degree at this latitude (cosLat = cos(latitude)).
+    final c = cosLat;
+    final cos2 = 2 * c * c - 1;
+    final mLat = 111132.92 - 559.82 * cos2 + 1.175 * (2 * cos2 * cos2 - 1);
+    final mLon = 111412.84 * c - 93.5 * (4 * c * c * c - 3 * c);
+    final dy = (lat2 - lat1) * mLat;
+    final dx = (lon2 - lon1) * mLon;
     return dx * dx + dy * dy;
   }
 

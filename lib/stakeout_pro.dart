@@ -100,6 +100,15 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
     _dN = t[0] - r[0];
     _dE = t[1] - r[1];
     _dist = math.sqrt(_dN! * _dN! + _dE! * _dE!);
+    // Grid -> ground, same basis as plot sides.
+    if (_dist! > 0.001) {
+      final ground = SurveyUnits.utmDistanceMeters(f.lat!, f.lon!,
+          widget.target.latitude, widget.target.longitude);
+      final k = ground / _dist!;
+      _dN = _dN! * k;
+      _dE = _dE! * k;
+      _dist = ground;
+    }
     if (_dist! <= 0.50) _zoomed = true;
     if (_dist! > 0.65) _zoomed = false;
   }
@@ -107,7 +116,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
   void _tick() {
     if (!mounted) return;
     final now = DateTime.now();
-    final stale = now.difference(_lastFix).inMilliseconds > 2500;
+    final stale = now.difference(_lastFix).inMilliseconds > 4000;
     if (stale != _stale) setState(() => _stale = stale);
     final d = _dist;
     if (stale || d == null) return;

@@ -188,7 +188,12 @@ class _CogoPageState extends State<CogoPage> {
     final ab = b - a;
     if (ab.len < 0.001) return 'A and B are the same position';
     final u = ab * (1 / ab.len);
-    final base = 'A→B: ${ab.len.toStringAsFixed(3)} m\n'
+    // k converts UTM grid metres to ground metres, as for plot sides.
+    final pA = CogoSession.pts['A']!, pB = CogoSession.pts['B']!;
+    final k = SurveyUnits.utmDistanceMeters(
+            pA.latitude, pA.longitude, pB.latitude, pB.longitude) /
+        ab.len;
+    final base = 'A→B: ${(ab.len * k).toStringAsFixed(3)} m\n'
         'Azimuth ${ab.azimuth.toStringAsFixed(4)}°  '
         'Back ${((ab.azimuth + 180) % 360).toStringAsFixed(4)}°';
 
@@ -196,7 +201,7 @@ class _CogoPageState extends State<CogoPage> {
       final n = int.tryParse(_n.text.trim());
       if (n == null || n < 2 || n > 100) return 'N must be 2 to 100';
       return _CogoResult(
-          '$base\nEach part: ${(ab.len / n).toStringAsFixed(3)} m', [
+          '$base\nEach part: ${(ab.len * k / n).toStringAsFixed(3)} m', [
         for (var i = 1; i < n; i++) a + ab * (i / n)
       ], [
         [a, b]
@@ -240,8 +245,8 @@ class _CogoPageState extends State<CogoPage> {
       final st = ap.dot(u), off = u.cross(ap);
       final foot = a + u * st;
       return _CogoResult(
-          '$base\nStation (A se): ${st.toStringAsFixed(3)} m\n'
-          'Offset: ${off.abs().toStringAsFixed(3)} m '
+          '$base\nStation (A se): ${(st * k).toStringAsFixed(3)} m\n'
+          'Offset: ${(off.abs() * k).toStringAsFixed(3)} m '
           '${off >= 0 ? 'LEFT' : 'RIGHT'}',
           [
             foot
@@ -256,8 +261,8 @@ class _CogoPageState extends State<CogoPage> {
     if (st == null || off == null || !st.isFinite || !off.isFinite) {
       return 'Enter a valid station and offset';
     }
-    final foot = a + u * st;
-    final q = foot + left * off;
+    final foot = a + u * (st / k);
+    final q = foot + left * (off / k);
     return _CogoResult('$base\nNew point: ${q.text}', [
       q
     ], [

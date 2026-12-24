@@ -1932,18 +1932,23 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         locationSettings: Platform.isAndroid
             ? AndroidSettings(
                 accuracy: LocationAccuracy.high,
-                distanceFilter: 2,
+                distanceFilter: 0,
                 intervalDuration: const Duration(seconds: 2),
               )
             : const LocationSettings(
                 accuracy: LocationAccuracy.high,
-                distanceFilter: 2,
+                distanceFilter: 0,
               ),
       ).listen((pos) {
         if (!_roverConnected || _usingInternalGps) {
           if (!mounted) return;
           if (!_usingInternalGps) setState(() => _usingInternalGps = true);
+          // Time stamp (hhmmss.sss, like GGA) so stale checks work.
+          final t = pos.timestamp.toUtc();
+          String two(int v) => v.toString().padLeft(2, '0');
           final fix = GnssFix(
+            utcTime: '${two(t.hour)}${two(t.minute)}${two(t.second)}.'
+                '${t.millisecond.toString().padLeft(3, '0')}',
             lat: pos.latitude,
             lon: pos.longitude,
             alt: pos.altitude,
@@ -3471,13 +3476,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       return;
     if (!mounted) return;
     final project = _projectName;
+    // Started with RTK Fixed: average only Fixed readings.
+    final needFixed = _isRtkFixed;
     final avg = await showDialog<List<double>>(
       context: context,
       barrierDismissible: false,
       builder: (_) => AveragingDialog(
         fixes: _rawRoverNotifier,
         target: 5,
-        accept: (f) => _liveRover != null,
+        accept: (f) => _liveRover != null && (!needFixed || _isRtkFixed),
       ),
     );
     if (avg == null || !mounted || project != _projectName) return;

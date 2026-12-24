@@ -2204,7 +2204,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
         ..clear()
         ..addAll(_pairs);
       widget.layer.dxfExtraRotationDeg = _extraRotationDeg; // FIX66
-      widget.layer.dxfTransformModel = _chosenModel;
+      // Save the model that was actually used, also in Automatic mode, so
+      // reopening the project rebuilds exactly the same fit.
+      widget.layer.dxfTransformModel = fit.model!.model;
       Navigator.of(context).pop(true);
     } catch (e) {
       setState(() => _error = 'Could not apply georeference: $e');
@@ -2428,7 +2430,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                       const SizedBox(width: 6),
                       Text('GCP TABLE  •  ${_pairs.length} points  •  ${_activePairs.length} active', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                       const Spacer(),
-                      if (fit != null) Text('RMS ${fit.rmsErrorMeters.toStringAsFixed(3)} m', style: const TextStyle(fontSize: 10, color: SurveyTheme.fixedGreen)),
+                      if (fit != null) Text('RMS ${fit.rmsErrorMeters.toStringAsFixed(3)} m${fit.rmsErrorMeters < 0.001 ? ' (check point se jaanchein)' : ''}', style: const TextStyle(fontSize: 10, color: SurveyTheme.fixedGreen)),
                     ]),
                   ),
                 ),
@@ -6847,10 +6849,11 @@ Future<MapLayer?> mapLayerFromProjectJson(
           }
         }
       }
-      final fit = pairs.length >= 2
+      final used = pairs.where((p) => p.active).toList();
+      final fit = used.length >= 2
           ? (savedModel == null
-              ? _fitSimilarityTransform(pairs)
-              : _fitAdvancedTransform(pairs, model: savedModel))
+              ? _fitSimilarityTransform(used)
+              : _fitAdvancedTransform(used, model: savedModel))
           : null;
       if (fit == null) return null;
       final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
@@ -6903,10 +6906,11 @@ Future<MapLayer?> mapLayerFromProjectJson(
           }
         }
       }
-      final fit = pairs.length >= 2
+      final used = pairs.where((p) => p.active).toList();
+      final fit = used.length >= 2
           ? (savedModel == null
-              ? _fitSimilarityTransform(pairs)
-              : _fitAdvancedTransform(pairs, model: savedModel))
+              ? _fitSimilarityTransform(used)
+              : _fitAdvancedTransform(used, model: savedModel))
           : null;
       if (fit != null) {
         final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
