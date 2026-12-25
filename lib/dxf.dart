@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:isolate';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -204,7 +203,7 @@ class _DoubleBuffer {
 
   void addPair(double x, double y) {
     if (_length + 2 > _data.length) {
-      final newCapacity = max(_data.length * 2, _length + 2);
+      final newCapacity = math.max(_data.length * 2, _length + 2);
       final grown = Float64List(newCapacity);
       grown.setRange(0, _length, _data);
       _data = grown;
@@ -271,10 +270,10 @@ class SpatialBoundsIndex {
     for (var id = 0; id < itemCount; id++) {
       if (!_validBox(bounds, id)) continue;
       final offset = id * 4;
-      minX = min(minX, bounds[offset]);
-      minY = min(minY, bounds[offset + 1]);
-      maxX = max(maxX, bounds[offset + 2]);
-      maxY = max(maxY, bounds[offset + 3]);
+      minX = math.min(minX, bounds[offset]);
+      minY = math.min(minY, bounds[offset + 1]);
+      maxX = math.max(maxX, bounds[offset + 2]);
+      maxY = math.max(maxY, bounds[offset + 3]);
     }
     if (!minX.isFinite) {
       return SpatialBoundsIndex._(
@@ -291,11 +290,11 @@ class SpatialBoundsIndex {
       );
     }
     final double cellSize =
-        max(max(maxX - minX, maxY - minY) / 256, 1e-12).toDouble();
+        math.max(math.max(maxX - minX, maxY - minY) / 256, 1e-12).toDouble();
     final columns =
-        max(1, ((maxX - minX) / cellSize).ceil()).clamp(1, 256).toInt();
+        math.max(1, ((maxX - minX) / cellSize).ceil()).clamp(1, 256).toInt();
     final rows =
-        max(1, ((maxY - minY) / cellSize).ceil()).clamp(1, 256).toInt();
+        math.max(1, ((maxY - minY) / cellSize).ceil()).clamp(1, 256).toInt();
     int cellX(double value) =>
         ((value - minX) / cellSize).floor().clamp(0, columns - 1).toInt();
     int cellY(double value) =>
@@ -560,10 +559,10 @@ class VectorSegmentIndex {
         bounds[offset + 3] = double.nan;
         continue;
       }
-      bounds[offset] = min(x1, x2);
-      bounds[offset + 1] = min(y1, y2);
-      bounds[offset + 2] = max(x1, x2);
-      bounds[offset + 3] = max(y1, y2);
+      bounds[offset] = math.min(x1, x2);
+      bounds[offset + 1] = math.min(y1, y2);
+      bounds[offset + 2] = math.max(x1, x2);
+      bounds[offset + 3] = math.max(y1, y2);
     }
     return VectorSegmentIndex._(
       safeVertices,
@@ -650,10 +649,10 @@ class VectorSegmentIndex {
   void recordPoint(double x, double y) {
     vertexBuffer.addPair(x, y);
     vertexCount++;
-    minX = min(minX, x);
-    maxX = max(maxX, x);
-    minY = min(minY, y);
-    maxY = max(maxY, y);
+    minX = math.min(minX, x);
+    maxX = math.max(maxX, x);
+    minY = math.min(minY, y);
+    maxY = math.max(maxY, y);
   }
 
   void beginLine() => lineStartBuffer.add(vertexCount);
@@ -714,7 +713,7 @@ class VectorSegmentIndex {
       }
       var exponentDigits = 0;
       while (index < end && bytes[index] >= 48 && bytes[index] <= 57) {
-        exponent = min(308, exponent * 10 + bytes[index] - 48);
+        exponent = math.min(308, exponent * 10 + bytes[index] - 48);
         exponentDigits++;
         index++;
       }
@@ -763,10 +762,10 @@ class VectorSegmentIndex {
     }
     if (end <= a0) end = a0 + 360.0;
     final sweep = (end - a0).clamp(0.0, 360.0);
-    final n = max(8, min(144, (sweep / 7.5).ceil()));
+    final n = math.max(8, math.min(144, (sweep / 7.5).ceil()));
     beginLine();
     for (var i = 0; i <= n; i++) {
-      final rad = (a0 + sweep * i / n) * pi / 180.0;
+      final rad = (a0 + sweep * i / n) * math.pi / 180.0;
       recordPoint(cx + r * cos(rad), cy + r * sin(rad));
     }
   }
@@ -821,9 +820,9 @@ class VectorSegmentIndex {
             final theta = 4 * atan(bulge);
             final h = 0.5 / tan(theta / 2); // centre offset / chord length
             final cx = (x1 + x2) / 2 - dy * h, cy = (y1 + y2) / 2 + dx * h;
-            final r = sqrt((x1 - cx) * (x1 - cx) + (y1 - cy) * (y1 - cy));
+            final r = math.sqrt((x1 - cx) * (x1 - cx) + (y1 - cy) * (y1 - cy));
             final a0 = atan2(y1 - cy, x1 - cx);
-            final steps = max(2, min(144, (theta.abs() / (pi / 24)).ceil()));
+            final steps = math.max(2, math.min(144, (theta.abs() / (math.pi / 24)).ceil()));
             for (var t = 1; t < steps; t++) {
               final angle = a0 + theta * t / steps;
               recordPoint(cx + r * cos(angle), cy + r * sin(angle));
@@ -866,10 +865,10 @@ class VectorSegmentIndex {
       if (x != null && y != null && label.trim().isNotEmpty) {
         textDataBuffer.addPair(x, y);
         textStrings.add(_cleanDxfText(label));
-        minX = min(minX, x);
-        maxX = max(maxX, x);
-        minY = min(minY, y);
-        maxY = max(maxY, y);
+        minX = math.min(minX, x);
+        maxX = math.max(maxX, x);
+        minY = math.min(minY, y);
+        maxY = math.max(maxY, y);
       }
     } else if (type == 'POLYLINE') {
       polyBuffer = _DoubleBuffer();
