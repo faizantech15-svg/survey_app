@@ -3112,6 +3112,9 @@ class MapPage extends StatefulWidget {
 }
 
 class MapPageState extends State<MapPage> {
+  // One HTTP client per source for the life of the map, not one per rebuild.
+  final NetworkTileProvider _baseTiles = NetworkTileProvider();
+  final _BingHybridTileProvider _bingTiles = _BingHybridTileProvider();
   static const double _maxMapZoom = 28.0;
   static const double _minMapZoom = 2.0;
   static const double _feetPerMeter = 3.280839895;
@@ -3602,7 +3605,8 @@ class MapPageState extends State<MapPage> {
   LatLng _snapTapPoint(LatLng raw, {int? excludeIdx}) {
     if (!_snapEnabled) return raw;
     LatLng? best;
-    var bestD = _snap15FtMeters;
+    final tolerance = _magnetMeters(raw, 12); // 12 px, capped at 15 ft
+    var bestD = tolerance;
     for (var i = 0; i < widget.savedPoints.length; i++) {
       if (i == excludeIdx) continue;
       final d = SurveyUnits.utmDistanceMeters(
@@ -3617,7 +3621,7 @@ class MapPageState extends State<MapPage> {
       }
     }
     if (best != null) return best;
-    final fileHit = _nearestFileVertices(raw, 1, maxMeters: _snap15FtMeters);
+    final fileHit = _nearestFileVertices(raw, 1, maxMeters: tolerance);
     return fileHit.isNotEmpty ? fileHit.first : raw;
   }
 
@@ -4987,8 +4991,8 @@ class MapPageState extends State<MapPage> {
         maxNativeZoom: widget.layers.baseMapMode == 0 ? 18 : 19,
                 maxZoom: _maxMapZoom,
                 tileProvider: widget.layers.baseMapMode == 2
-                    ? _BingHybridTileProvider()
-                    : NetworkTileProvider(),
+                    ? _bingTiles
+                    : _baseTiles,
       ),
 
       // Offline MBTiles
@@ -5683,7 +5687,7 @@ class MapPageState extends State<MapPage> {
     final ll = SurveyUnits.utmToLatLon(uL1[0] + t * dx1, uL1[1] + t * dy1);
     final corner = LatLng(ll[0], ll[1]);
     final offM = _utmDistPts(ring[selIdx], corner);
-    if (offM < 0.03 || offM > 80.0) return null;
+    if (offM < 0.03 || offM > 5.0) return null;
 
     return (
       corner: corner,
@@ -5693,12 +5697,31 @@ class MapPageState extends State<MapPage> {
     );
   }
 
-  void _applyTrueCornerSnap() {
+  Future<void> _applyTrueCornerSnap() async {
     final i = _selVertex;
     if (i == null || i < 0 || i >= _areaEditPts.length) return;
     final closed = _tool == 'area' && _areaEditPts.length >= 3;
     final tc = _computeTrueCorner(_areaEditPts, i, closed: closed);
     if (tc == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Fix corner?'),
+        content: Text('The corner moves ${tc.offsetFt.toStringAsFixed(2)} ft. '
+            'Area and side lengths will change.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Fix')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted || i >= _areaEditPts.length) return;
+    final before = List<LatLng>.of(_areaEditPts);
+    final tool = _tool;
     _safeSetState(() {
       final pts = List<LatLng>.from(_areaEditPts);
       final toRemove = <int>{};
@@ -5728,9 +5751,22 @@ class MapPageState extends State<MapPage> {
         }
         pts..clear()..addAll(next);
       }
+      if (pts.length < 3) pts..clear()..addAll(before);
       _areaEditPts..clear()..addAll(pts);
     });
-    _showMsg('Corner straightened (${tc.offsetFt.toStringAsFixed(2)} ft shift applied).');
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: const Text('Corner updated'),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () {
+          if (!mounted || _tool != tool) return;
+          _safeSetState(() {
+            _areaEditPts..clear()..addAll(before);
+            _selVertex = null;
+          });
+        },
+      ),
+    ));
   }
 
   Widget _buildVertexMover() {
@@ -5784,7 +5820,7 @@ class MapPageState extends State<MapPage> {
                       GestureDetector(
                         onTap: _applyTrueCornerSnap,
                         child: Container(
-                          height: 36,
+                          height: 48,
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(color: SurveyTheme.fixedGreen, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
                           child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.crop_square, size: 15, color: Colors.white), SizedBox(width: 4), Text('Fix Corner', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800))]),
@@ -5796,11 +5832,14 @@ class MapPageState extends State<MapPage> {
                         _safeSetState(() {
                           _cogoTarget = tc.corner;
                           _cogoLabel = 'TRUE CORNER';
+                          _stakeIdx = null;
+                          _selVertex = null;
+                          _tool = 'stakeout';
                         });
                         _showMsg('Stakeout set to True Corner (+${tc.offsetFt.toStringAsFixed(2)} ft).');
                       },
                       child: Container(
-                        height: 36,
+                        height: 48,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(color: SurveyTheme.cyan, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
                         child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.flag, size: 15, color: Colors.black), SizedBox(width: 4), Text('Stake', style: TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800))]),

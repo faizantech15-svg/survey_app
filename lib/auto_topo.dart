@@ -50,12 +50,8 @@ class AutoTopo {
       return;
     }
     // Accuracy guard: skip noisy/unsafe fixes for auto-topo records.
-    final hdop = f.hdop;
-    if (hdop.isFinite && hdop > 5.0) return;
-    final hAcc = f.hAcc;
-    if (hAcc.isFinite && hAcc > 10.0) return;
-    final vAcc = f.vAcc;
-    if (vAcc.isFinite && vAcc > 15.0) return;
+    if (f.hdop > GnssThresholds.maxHdop) return;
+    if (!f.hasMeasuredAccuracy || f.hAcc > GnssThresholds.maxGstM) return;
     // Never record the same receiver epoch twice.
     final epoch = f.utcTime.isNotEmpty ? f.utcTime : '$lat,$lon';
     if (epoch == _epoch) return;

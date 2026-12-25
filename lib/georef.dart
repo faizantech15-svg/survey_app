@@ -95,11 +95,9 @@ GeorefTransform? fitGeorefTransform(
   final te = _mean(points.map((p) => p.e));
   final tn = _mean(points.map((p) => p.n));
   if ([sx, sy, te, tn].any((v) => v == null)) return null;
-  final chosen = model ?? (points.length == 2
-      ? GeorefModel.helmert
-      : points.length < 6
-          ? GeorefModel.affine
-          : GeorefModel.polynomial2);
+  // Automatic: never polynomial/TPS; affine only with a redundant 4th point.
+  final chosen = model ??
+      (points.length < 4 ? GeorefModel.helmert : GeorefModel.affine);
   if (chosen == GeorefModel.helmert && points.length < 2) return null;
   if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) && points.length < 3) return null;
   if (chosen == GeorefModel.polynomial2 && points.length < 6) return null;

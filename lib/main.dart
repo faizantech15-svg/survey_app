@@ -466,24 +466,38 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
   }
 
+  Future<void> _backupTail = Future<void>.value();
+
   /// Dated backup first, then the project file, in Documents/MF_PLUS.
-  Future<void> _backupPublic() async {
+  Future<void> _backupPublic() {
     _backupTimer?.cancel();
     _backupTimer = null;
-    if (_corruptProjects.contains(_projectName)) return;
+    return _backupTail = _backupTail.then((_) => _writeBackup());
+  }
+
+  Future<void> _writeBackup() async {
+    final project = _projectName;
+    final base = _safeFilePrefix();
+    if (_corruptProjects.contains(project)) return;
     try {
       final bytes = await _buildProjectArchiveBytes();
+      if (project != _projectName) return; // switched while reading
       final dir = await _exportDir();
-      final base = _safeFilePrefix();
       final day = DateTime.now().toIso8601String().substring(0, 10);
-      final dated = File('${dir.path}/${base}_backup_$day.mfplus.zip');
-      await dated.writeAsBytes(bytes, flush: true);
+      await _writeAtomic(
+          File('${dir.path}/${base}_backup_$day.mfplus.zip'), bytes);
       final latest = File('${dir.path}/${base}_project.mfplus.zip');
-      await latest.writeAsBytes(bytes, flush: true);
+      await _writeAtomic(latest, bytes);
       await _publish(latest);
     } catch (e) {
       _toast('Project backup failed: $e');
     }
+  }
+
+  Future<void> _writeAtomic(File target, Uint8List bytes) async {
+    final temp = File('${target.path}.tmp');
+    await temp.writeAsBytes(bytes, flush: true);
+    await temp.rename(target.path);
   }
 
   Future<Map<String, Object?>> _projectArchiveState() async {
@@ -491,12 +505,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final project = _projectName;
     final projectPrefs = <String, Object?>{};
     for (final key in prefs.getKeys()) {
-      if (key.endsWith('_$project') ||
-          key.startsWith('project_${project}_') ||
-          key.startsWith('calibration_${project}_') ||
-          key.startsWith('sv_') ||
-          key == 'units_distance' ||
-          key == 'units_area') {
+      if (_isProjectSettingKey(key, project)) {
         final value = prefs.get(key);
         if (value is String ||
             value is num ||
@@ -602,7 +611,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       projectId: _projectName,
       state: state,
       attachments: attachments,
-    ).encode();
+    ).encodeOffThread();
   }
 
   Map<String, Object?> _pointRecord(int i) => {
@@ -693,6 +702,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   /// Manual internal-GPS disconnect: never auto-restarts the location stream.
   void _stopPhoneGps() {
+    final wasInternal = _usingInternalGps;
     _phoneGpsWanted = false;
     _usingInternalGps = false;
     _phoneGpsSub?.cancel();
@@ -700,6 +710,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _phoneGnssStatusSub?.cancel();
     _phoneGnssStatusSub = null;
     _phoneSatelliteSignals.clear();
+    if (wasInternal) _resetLiveFix();
   }
 
   Future<void> _publish(File file) async {
@@ -742,6 +753,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _lastGgaPacketTime = null;
     _roverNotifier.value = GnssFix();
     _rawRoverNotifier.value = GnssFix();
+    _resetLiveFix();
+  }
+
+  /// A dead source must never leave its last position on screen or saveable.
+  void _resetLiveFix() {
+    if (!mounted) return;
+    _fix = GnssFix();
+    _rawFix = GnssFix();
+    _fixNotifier.value = _fix;
+    _roverPose.value = null;
   }
 
   double get _poleHeight =>
@@ -939,7 +960,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   int _ntripRetryCount = 0;
   int _ntripRetryDelay = 1;
   final NtripDataWatchdog _ntripDataWatchdog =
-      NtripDataWatchdog(timeout: Duration(seconds: 4));
+      NtripDataWatchdog(timeout: Duration(seconds: 10));
+  int _ntripStalls = 0;
+  DateTime? _ntripStreamSince;
   StreamSubscription<dynamic>? _usbDeviceSub;
   bool _usbAttached = true;
   bool _usbDisconnected = false;
@@ -1095,14 +1118,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (voices.isEmpty) return null;
     // Highest-clarity railway-announcement style Google Neural / Network Indian Female priority.
     const preferredOrder = [
-      'en-in-x-ena-network',
-      'en-in-x-enc-network',
-      'hi-in-x-hia-network',
-      'hi-in-x-hie-network',
       'en-in-x-ena-local',
       'en-in-x-enc-local',
       'hi-in-x-hia-local',
       'hi-in-x-hie-local',
+      'en-in-x-ena-network',
+      'en-in-x-enc-network',
+      'hi-in-x-hia-network',
+      'hi-in-x-hie-network',
       'en-in-language',
     ];
     for (final wanted in preferredOrder) {
@@ -1262,7 +1285,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       await _tts.setSpeechRate(0.50);
       await _tts.setPitch(1.02);
       final spoken = text
-          .replaceAll(RegExp(r'\bCORS\b', caseSensitive: false), 'Base Station')
           .replaceAll('M.F Plus', 'M F Plus');
       await _tts.speak(spoken);
     } catch (_) {}
@@ -1410,7 +1432,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (isFixed && !_lastRtkFixed) {
       _speak('RTK Fixed.');
       _dismissSignalBanner();
-    } else if (isFloat && !_lastRtkFloat && !_lastRtkFixed) {
+    } else if (isFloat && _lastRtkFixed) {
+      _speak('RTK Fix lost. Float.');
+    } else if (isFloat && !_lastRtkFloat) {
       _speak('RTK Float.');
     } else if ((_lastRtkFixed || _lastRtkFloat) && !isFixed && !isFloat) {
       _speak('RTK Fix lost.');
@@ -1770,7 +1794,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         if (!mounted) return;
         final value = event?.toString();
         if (value == 'usb_detached') {
-          _handleExternalRoverLost('Satellite', hardDetach: true);
+          unawaited(_onUsbDetached());
         } else if (value == 'usb_attached') {
           // Manual-only connect: do NOT auto-connect USB until user taps Connect.
           setState(() {
@@ -1781,6 +1805,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       },
       onError: (_) {},
     );
+  }
+
+  /// Ignores the start-up status event and unrelated USB devices.
+  Future<void> _onUsbDetached() async {
+    if (_usbPort == null) return;
+    final left = await UsbSerial.listDevices();
+    if (!mounted || _pickVerifiedUsbDevice(left) != null) return;
+    _handleExternalRoverLost('Satellite', hardDetach: true);
   }
 
   /// External rover / USB link was lost. Tear down all active links and timers;
@@ -1829,21 +1861,35 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     _syncPowerTimers();
     if (wasRoverConnected || isUsbDetach) {
+      final what = reason == 'Satellite'
+          ? 'Satellite disconnected'
+          : '$reason. Satellite disconnected';
       _speakSupervisorAlert(
         'rover_lost_$reason',
-        '$reason. Satellite disconnected. Reconnect manually when ready.',
+        '$what. Reconnect manually when ready.',
       );
-      _toast('$reason. Satellite disconnected.', seconds: 3);
+      _toast('$what.', seconds: 3);
     }
   }
 
   void _recoverStalledNtrip() {
-    if (!_ntripWanted && !_ntripConnected) return;
-    _stopNtrip(status: 'Disconnected (Manual Reconnect)', announce: false);
-    _syncPowerTimers();
+    if (!_ntripWanted) return;
+    final since = _ntripStreamSince;
+    if (since != null && DateTime.now().difference(since).inSeconds >= 60) {
+      _ntripStalls = 0;
+    }
+    _ntripStreamSince = null;
+    _ntripDataWatchdog.clear();
+    _ntripSocket?.destroy();
+    _ntripSocket = null;
+    if (++_ntripStalls > 3) {
+      _stopNtrip(status: 'Paused (No corrections)');
+      _speak('CORS warning. No corrections. Tap to reconnect.');
+      return;
+    }
+    _speak('CORS warning. Corrections stalled.');
+    _scheduleNtripRetry('No RTCM for 10 s', gen: _ntripGen);
   }
-
-  final DateTime _appBootTime = DateTime.now();
 
   void _speakSupervisorAlert(
     String key,
@@ -1851,7 +1897,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     Duration cooldown = const Duration(seconds: 30),
   }) {
     final now = DateTime.now();
-    if (now.difference(_appBootTime).inSeconds < 8) return;
     final last = _lastSupervisorAlertAt[key];
     if (last != null && now.difference(last) < cooldown) return;
     _lastSupervisorAlertAt[key] = now;
@@ -1899,7 +1944,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (now.difference(_lastSupervisorRun).inSeconds < 2) return;
     _lastSupervisorRun = now;
     final snapshot = _buildSupervisorSnapshot();
-    AppSupervisorEngine.diagnose(snapshot);
 
     final usbLostEdge = snapshot.usbDisconnected && !_wasUsbDisconnected;
     final roverLostEdge =
@@ -1947,9 +1991,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     try {
       final value = await _bgChannel.invokeMethod<int>('getBatteryLevel');
       if (value == null || !mounted) return;
+      final level = value.clamp(0, 100).toInt();
+      if (level == _batteryLevel) return;
       setState(() {
-        _batteryLevel = value.clamp(0, 100).toInt();
-        _lowPowerMode = _batteryLevel < 15;
+        _batteryLevel = level;
+        _lowPowerMode = level < 15 || _batteryStage > 0;
       });
     } catch (_) {
       // Android BatteryManager is optional on unsupported builds.
@@ -2027,15 +2073,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           pdop: 99.9,
           vdop: 99.9,
           hAcc: pos.accuracy,
-          vAcc: pos.altitudeAccuracy > 0
-              ? pos.altitudeAccuracy
-              : pos.accuracy * 1.5,
+          vAcc: pos.altitudeAccuracy > 0 ? pos.altitudeAccuracy : 99.9,
           hasMeasuredAccuracy: true,
         );
         _recordTrack(fix);
         _updateFix(fix);
       }, onError: (_) {
         _stopPhoneGps();
+        if (mounted) setState(() {});
+        _syncPowerTimers();
       });
       if (mounted && _phoneGpsSub != null && !_usingInternalGps) {
         setState(() => _usingInternalGps = true);
@@ -2137,7 +2183,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         f.lat == null ||
         f.lon == null ||
         f.fixQuality == 0 ||
-        (f.hasMeasuredAccuracy ? f.hAcc > _trackMinAccuracy : !_isRtkFixed)) {
+        !f.hasMeasuredAccuracy ||
+        f.hAcc > _trackMinAccuracy) {
       return;
     }
     final now = DateTime.now();
@@ -2175,13 +2222,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _onIncomingSerialBytes(Uint8List bytes) {
-    _lastRoverPacketTime = DateTime.now();
     _nmeaBuffer += ascii.decode(bytes, allowInvalid: true);
     while (_nmeaBuffer.contains('\n')) {
       final idx = _nmeaBuffer.indexOf('\n');
       final line = _nmeaBuffer.substring(0, idx).trim();
       _nmeaBuffer = _nmeaBuffer.substring(idx + 1);
       if (!line.startsWith('\$') || !_nmeaChecksumOk(line)) continue;
+      _lastRoverPacketTime = DateTime.now();
       _handleLg290pAckLine(line);
       _recentNmea.add(line);
       if (_recentNmea.length > 100) _recentNmea.removeAt(0);
@@ -2191,7 +2238,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _rtk.onLine(line);
       if (line.contains('GGA')) _lastGgaPacketTime = receivedAt;
       final updated = _nmea.parseLine(line);
-      if (line.contains('GSV') || line.contains('GSA')) _syncSatelliteSignals();
+      if (line.contains('GGA')) _syncSatelliteSignals();
       if (updated == null || !mounted) continue;
       // Leave phone fallback only on a valid rover GGA.
       if (line.contains('GGA') && updated.fixQuality > 0) {
@@ -2307,6 +2354,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   Future<void> _toggleRoverConnection() async {
     if (_roverConnected) {
       await _disconnectRover(manual: true);
+    } else if (_btConnecting || (_btReconnectTimer?.isActive ?? false)) {
+      _btWanted = false;
+      _btReconnectTimer?.cancel();
+      _btReconnectTimer = null;
+      _btReconnectAttempts = 0;
+      _toast('Bluetooth connect cancelled');
     } else {
       if (_connMode == 'USB') {
         await _connectUsb();
@@ -2457,6 +2510,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     if (_btConnecting) return;
     _btConnecting = true;
+    var retry = false;
     try {
       if (!await _ensureBtPermission()) return;
       _stopPhoneGps();
@@ -2473,7 +2527,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final conn = await _bluetooth.connect(_btDeviceAddress);
       if (conn == null) {
         if (!isReconnect) _toast('Bluetooth connection failed');
-        if (_btWanted) _scheduleBluetoothReconnect();
+        retry = true;
+        return;
+      }
+      if (!_btWanted || !mounted) {
+        conn.dispose(); // cancelled while connecting
         return;
       }
       _btReconnectAttempts = 0;
@@ -2511,9 +2569,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
     } catch (e) {
       if (!isReconnect) _toast('Bluetooth error: $e');
-      if (_btWanted) _scheduleBluetoothReconnect();
+      retry = true;
     } finally {
       _btConnecting = false;
+      if (retry && _btWanted) _scheduleBluetoothReconnect();
     }
   }
 
@@ -2664,6 +2723,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     await _saveSettings();
     _ntripRetryDelay = 1;
     _ntripRetryCount = 0;
+    _ntripStalls = 0;
     _ntripWanted = true;
     _syncPowerTimers();
     await _startNtrip();
@@ -2791,6 +2851,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         return;
       }
       _ntripHeaderDone = true;
+      _ntripStreamSince = DateTime.now();
       _ntripHeaderTimeout?.cancel();
       _ntripHeaderTimeout = null;
       payload = Uint8List.fromList(buf.sublist(end + skip));
@@ -2923,11 +2984,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _ntripSocket?.destroy();
     _ntripSocket = null;
     if (!mounted) return;
-    _syncPowerTimers();
     setState(() {
       _ntripConnected = false;
       _ntripStatus = status;
     });
+    _syncPowerTimers();
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
     if (announce && (wasConnected || wasWanted)) {
@@ -2967,7 +3028,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   String _fmtFixAcc(GnssFix f, double acc) {
-    if (!_usingInternalGps && !f.hasMeasuredAccuracy) return 'N/A';
+    // Only a fresh $GPGST from the rover counts as measured accuracy.
+    if (_usingInternalGps || !f.hasMeasuredAccuracy) return 'N/A';
     return _fmtAcc(acc);
   }
 
@@ -3046,12 +3108,46 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   // Each survey keeps its own points.
+  void _loadProjectExtras(SharedPreferences prefs) {
+    _loadMarkerStylesFromPrefs(prefs);
+    _projectAttributeNames.clear();
+    final raw = prefs.getString('project_attributes_$_projectName');
+    if (raw == null) return;
+    try {
+      final value = jsonDecode(raw);
+      if (value is List) _projectAttributeNames.addAll(value.map((e) => '$e'));
+    } on FormatException {
+      // Damaged list: keep it empty.
+    }
+  }
+
+  bool _isProjectSettingKey(String key, String project) {
+    const prefixes = [
+      'track_name_',
+      'track_remarks_',
+      'locked_',
+      'pin_',
+      'cal_de_',
+      'cal_dn_',
+      'cal_dh_',
+      'cal_on_',
+      'mcolors_',
+      'micons_',
+      'project_attributes_',
+    ];
+    return key.startsWith('sv_') ||
+        key == 'units_distance' ||
+        key == 'units_area' ||
+        prefixes.any((prefix) => key == '$prefix$project');
+  }
+
   Future<void> _openSurvey(String name) async {
     CogoSession.useProject(name);
     if (name != _projectName) {
       _trackRecord = false;
       AutoTopo.stop();
       _syncPowerTimers();
+      await _saveSettings();
       await _savePointsToPrefs();
       await _backupPublic();
       await _saveRecordedGeometryLayers();
@@ -3079,12 +3175,19 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _loadPointListIntoState(ptsRaw, name);
       _replayJournal();
       SiteCalibration.loadFrom(prefs, name);
+      _loadProjectExtras(prefs);
     });
     await _savePointsToPrefs();
     await _saveSettings();
-    await _restorePhotoLayers(name);
-    await _restoreRecordedGeometryLayers(name);
-    await _restoreProjectImportedLayers(name); // FIX66
+    // Block layer auto-save until the new project's layers are all loaded.
+    _projectLayersBusy = true;
+    try {
+      await _restorePhotoLayers(name);
+      await _restoreRecordedGeometryLayers(name);
+      await _restoreProjectImportedLayers(name); // FIX66
+    } finally {
+      _projectLayersBusy = false;
+    }
   }
 
   Future<bool> _projectIsLocked(String name) async {
@@ -3216,7 +3319,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     } catch (_) {}
     await prefs.remove('locked_$name');
     await prefs.remove('pin_$name');
-    for (final k in ['cal_de_', 'cal_dn_', 'cal_on_']) {
+    for (final k in [
+      'cal_de_',
+      'cal_dn_',
+      'cal_dh_',
+      'cal_on_',
+      'mcolors_',
+      'micons_',
+      'project_attributes_',
+    ]) {
       await prefs.remove('$k$name');
     }
     if (name == _projectName) {
@@ -3236,6 +3347,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _loadTrackFromPrefs(defaultTrackRaw);
         _loadPointListIntoState(defaultPtsRaw, 'Default_Survey');
         SiteCalibration.loadFrom(prefs, 'Default_Survey');
+        _loadProjectExtras(prefs);
       });
       _syncPowerTimers();
       await _restorePhotoLayers('Default_Survey');
@@ -3432,6 +3544,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _toast('No GPS position available');
       return;
     }
+    if (!_usingInternalGps && _liveRover == null) {
+      _toast('Rover position is not live');
+      return;
+    }
     var fix = _fix; // snapshot at button press
     var rtkFixed = _isRtkFixed;
     final label = _qualityText(fix.fixQuality); // label at button press
@@ -3498,6 +3614,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (weak && !guard.needsConfirm) {
       if (!await _confirm('Weak fix', 'RTK is not Fixed. Save anyway?')) return;
     }
+    if (rtkFixed &&
+        !_usingInternalGps &&
+        !fix.hasMeasuredAccuracy &&
+        !guard.needsConfirm) {
+      if (!mounted) return;
+      if (!await _confirm(
+          'Accuracy N/A', 'No fresh GST from the rover. Save anyway?')) return;
+    }
+    if (!mounted) return;
     var label2 = label;
     if (SiteCalibration.epochs > 1) {
       if (_liveRover == null) {
@@ -3798,7 +3923,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       sats: f?.sats ?? 0,
       hdop: f?.hdop ?? 99.9,
       pdop: f?.pdop ?? 99.9,
-      hrms: f != null && f.hasMeasuredAccuracy ? f.hAcc : null,
+      hrms: f != null && !_usingInternalGps && f.hasMeasuredAccuracy
+          ? f.hAcc
+          : null,
       diffAge: f?.diffAgeSeconds,
       ntrip: _ntripConnected,
       calOn: SiteCalibration.active,
@@ -4096,6 +4223,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (idx < _savedQualities.length) _savedQualities.removeAt(idx);
       if (idx < _savedRemarks.length) _savedRemarks.removeAt(idx);
       if (idx < _savedAttributes.length) _savedAttributes.removeAt(idx);
+      if (idx < _savedMarkerColors.length) _savedMarkerColors.removeAt(idx);
+      if (idx < _savedMarkerIcons.length) _savedMarkerIcons.removeAt(idx);
       _stakeIndex = null;
     });
     _savePointsToPrefs();
@@ -4477,8 +4606,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final points = state['points'];
     if (points is! List)
       throw const FormatException('Archive points are missing');
-    _unrestored.remove(project);
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    if (prefs.containsKey('pts_$project') &&
+        !await _confirm('Replace project?',
+            '"$project" already exists and will be overwritten.')) return;
+    await _savePointsToPrefs();
+    _unrestored.remove(project);
     final mapDir = await _projectMapsDir(project);
     await mapDir.create(recursive: true);
     final token = DateTime.now().microsecondsSinceEpoch.toString();
@@ -4596,11 +4730,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         for (final entry in settings.entries) {
           final key = entry.key;
           final value = entry.value;
-          if (key is String && key != 'ai_api_key' && value is String)
+          if (key is! String || !_isProjectSettingKey(key, project)) continue;
+          if (value is String)
             writes[key] = value;
-          else if (key is String &&
-              key != 'ai_api_key' &&
-              (value is bool ||
+          else if ((value is bool ||
                   value is int ||
                   value is double ||
                   value is List<String>)) writes[key] = value as Object;
@@ -4609,7 +4742,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final calibration = state['calibration'];
       if (calibration is Map) {
         for (final entry in calibration.entries) {
-          if (entry.key is String && entry.value is num)
+          if (entry.key is String &&
+              _isProjectSettingKey(entry.key as String, project) &&
+              entry.value is num)
             writes[entry.key as String] = (entry.value as num).toDouble();
         }
       }
@@ -4626,8 +4761,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         else if (v is List<String>) await prefs.setStringList(entry.key, v);
       }
       if (!mounted) return;
+      AutoTopo.stop();
       setState(() {
         _projectName = project;
+        _projectLocked = false; // so archived points are not refused
+        _trackRecord = false;
+        _lastTrackPointAt = null;
+        _stakeIndex = null;
+        _cogoStakeTarget = null;
         _companyName = state['company']?.toString() ?? _companyName;
         _trackName = state['trackName']?.toString() ?? _trackName;
         _trackRemarks = state['trackRemarks']?.toString() ?? _trackRemarks;
@@ -4637,8 +4778,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _savedQualities.clear();
         _savedRemarks.clear();
         _savedAttributes.clear();
-        _appendImportedPoints(points);
+        if (points.isNotEmpty) _appendImportedPoints(points);
         _loadTrackFromPrefs(jsonEncode(track ?? []));
+        SiteCalibration.loadFrom(prefs, project);
+        _projectLocked = prefs.getBool('locked_$project') ?? false;
         _projectAttributeNames
           ..clear()
           ..addAll(attributes is List
@@ -4653,9 +4796,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ..clear()
           ..addAll(icons is List ? icons.map((v) => '$v') : const <String>[]);
       });
-      await _restorePhotoLayers(project);
-      await _restoreRecordedGeometryLayers(project);
-      await _restoreProjectImportedLayers(project);
+      _syncPowerTimers();
+      _projectLayersBusy = true;
+      try {
+        await _restorePhotoLayers(project);
+        await _restoreRecordedGeometryLayers(project);
+        await _restoreProjectImportedLayers(project);
+      } finally {
+        _projectLayersBusy = false;
+      }
       _toast(_unrestored[project]?.isNotEmpty == true
           ? 'Archive restored with ${_unrestored[project]!.length} missing layer(s)'
           : 'Complete project archive restored');
@@ -8030,8 +8179,8 @@ Future<Directory> _projectMapsDir(String project) async {
                         children: [
                           _readout(
                               'HDOP',
-                              _fix.lat == null
-                                  ? '—'
+                              _fix.lat == null || _fix.hdop >= 90
+                                  ? 'N/A'
                                   : _fix.hdop.toStringAsFixed(2)),
                           _readout(
                               'Correction age',
@@ -8341,14 +8490,6 @@ Future<Directory> _projectMapsDir(String project) async {
       );
 }
 
-enum _SupervisorAutoFix {
-  usbReconnect,
-  phoneGps,
-  corsReconnect,
-  tts,
-  powerMode,
-}
-
 class AppSupervisorSnapshot {
   const AppSupervisorSnapshot({
     required this.roverConnected,
@@ -8407,182 +8548,6 @@ class AppSupervisorSnapshot {
   final int incompleteGeoreferenceCount;
   final bool ttsReady;
   final bool databaseReady;
-}
-
-class _SupervisorFinding {
-  _SupervisorFinding({
-    required this.title,
-    required this.advice,
-    required this.critical,
-    this.autoFixType,
-  });
-
-  final String title;
-  final String advice;
-  final bool critical;
-  final _SupervisorAutoFix? autoFixType;
-  Future<void> Function()? autoFix;
-}
-
-class AppSupervisorEngine {
-  static List<_SupervisorFinding> diagnose(AppSupervisorSnapshot s) {
-    final findings = <_SupervisorFinding>[];
-
-    if (s.usbDisconnected ||
-        (!s.roverConnected && s.bluetoothConnected == false)) {
-      findings.add(_SupervisorFinding(
-        title: 'Hardware / GNSS',
-        advice:
-            'Hardware issue: the external rover is not connected. Reconnect the USB cable or select Bluetooth. The app may fall back to Phone GPS.'
-            '',
-        critical: s.usbDisconnected,
-        autoFixType: s.usbConnected
-            ? _SupervisorAutoFix.usbReconnect
-            : _SupervisorAutoFix.phoneGps,
-      ));
-    } else if (!s.gnssFresh) {
-      findings.add(_SupervisorFinding(
-        title: 'GNSS Data Flow',
-        advice:
-            'No GNSS data for 1.5 seconds. Possible USB timeout, wrong baud rate or stopped output. Reconnect the cable or check 460800 baud. Phone GPS fallback remains available.'
-            '',
-        critical: true,
-        autoFixType: _SupervisorAutoFix.phoneGps,
-      ));
-    } else {
-      findings.add(_SupervisorFinding(
-        title: 'Hardware / GNSS',
-        advice:
-            '${s.usbConnected ? 'USB' : s.bluetoothConnected ? 'Bluetooth' : 'Phone GPS'} link; ${s.rtKFixed ? 'RTK Fixed' : 'RTK Float or other'}. Satellites: ${s.satelliteUsedCount} in use of ${s.satelliteCount} reported. ${s.rtKFixed ? '' : 'For a Fixed solution, check the Base Station and open sky.'}'
-            ''
-            ''
-            'PDOP ${s.pdop.toStringAsFixed(1)}.'
-            '',
-        critical: false,
-      ));
-    }
-
-    findings.add(_SupervisorFinding(
-      title: 'QGIS R-Tree + GPU Vector Engine / CAD Performance',
-      advice:
-          'Vector engine active (${s.vectorLayerCount} layers, ${s.vectorSegmentCount} segments). ${s.vectorCullingActive ? 'Viewport culling is on.' : 'Viewport culling is off.'} ${s.vectorSegmentCount >= 50000 || s.lowPowerVectorThrottleActive ? 'Render throttle is active due to heavy data or low power. ' : ''}${s.incompleteGeoreferenceCount > 0 ? 'Georeference the remaining layers with control points, then apply.' : 'Layer health is normal.'}'
-          ''
-          ''
-          ''
-          ''
-          '',
-      critical: !s.vectorCullingActive ||
-          (s.vectorSegmentCount >= 50000 && !s.lowPowerVectorThrottleActive),
-    ));
-
-    if (s.ntripWanted) {
-      findings.add(
-        s.ntripConnected && s.correctionFresh
-            ? _SupervisorFinding(
-                title: 'Base Station',
-                advice: s.corsBaseDistanceKm == null
-                    ? 'Base Station data is flowing, but the Base Station position has not arrived in RTCM yet. Distance will be shown once it does.'
-                    : 'Base Station data is healthy. Distance from Base Station is ${SurveySettings.formatSmartDistance(s.corsBaseDistanceKm! * 1000)}.',
-                critical: false,
-              )
-            : _SupervisorFinding(
-                title: 'Base Station',
-                advice:
-                    'Base Station RTCM data has stopped or the connection is incomplete. Check internet, mountpoint or socket timeout. Tap Base Station to reconnect manually.'
-                    '',
-                critical: true,
-                autoFixType: _SupervisorAutoFix.corsReconnect,
-              ),
-      );
-    } else {
-      findings.add(_SupervisorFinding(
-        title: 'Base Station',
-        advice:
-            'Base Station is off. No RTK corrections. Enter a verified Host, Port and Mountpoint, then start the Base Station.',
-        critical: false,
-      ));
-    }
-
-    if (s.incompleteGeoreferenceCount > 0) {
-      findings.add(_SupervisorFinding(
-        title: 'Map / Georeferencing',
-        advice:
-            '${s.incompleteGeoreferenceCount} image or DXF layers are not fully georeferenced. Add control points to each layer, then apply.'
-            '',
-        critical: true,
-      ));
-    } else {
-      findings.add(_SupervisorFinding(
-        title: 'Map / Georeferencing',
-        advice:
-            'Map modules are fine. Active layers: ${s.layerCount}. No incomplete georeferencing found.',
-        critical: false,
-      ));
-    }
-
-    if (s.savedPointCount == 0) {
-      findings.add(_SupervisorFinding(
-        title: 'Survey / Stakeout / COGO',
-        advice:
-            'No recorded points yet. Use Record Point before Stakeout or COGO.',
-        critical: false,
-      ));
-    } else {
-      findings.add(_SupervisorFinding(
-        title: 'Survey / Stakeout / COGO',
-        advice: s.projectLocked
-            ? 'Project is locked. Data is safe but editing is disabled. ${s.savedPointCount} points recorded.'
-            : s.stakeoutActive
-                ? 'A Stakeout or COGO target is active, with ${s.savedPointCount} saved points available.'
-                : '${s.savedPointCount} saved points. Project editing is normal.',
-        critical: false,
-      ));
-    }
-
-    if (!s.ttsReady) {
-      findings.add(_SupervisorFinding(
-        title: 'Storage / TTS',
-        advice:
-            'The voice engine is not ready. It may not be initialized or the language is unavailable.',
-        critical: false,
-        autoFixType: _SupervisorAutoFix.tts,
-      ));
-    } else {
-      findings.add(_SupervisorFinding(
-        title: 'Storage / TTS',
-        advice:
-            'Storage and field tools are available. Voice, export and area tools are usable.',
-        critical: false,
-      ));
-    }
-
-    if (s.batteryLevel < 15 || s.lowPowerMode) {
-      findings.add(_SupervisorFinding(
-        title: 'Power / Memory',
-        advice:
-            'Battery is at ${s.batteryLevel} percent or lower. Use low-power throttle to reduce drain.',
-        critical: true,
-        autoFixType: _SupervisorAutoFix.powerMode,
-      ));
-    } else {
-      findings.add(_SupervisorFinding(
-        title: 'Power / Memory',
-        advice:
-            'Battery is at ${s.batteryLevel} percent. Keep simplification on at high zoom.',
-        critical: false,
-      ));
-    }
-
-    if (!s.databaseReady) {
-      findings.add(_SupervisorFinding(
-        title: 'Database',
-        advice:
-            'The project database is not responding. Check storage permission or a file lock.',
-        critical: true,
-      ));
-    }
-    return findings;
-  }
 }
 
 class _SatelliteSignal {

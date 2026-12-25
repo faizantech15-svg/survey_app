@@ -118,7 +118,7 @@ jobs:
           perms = "".join(f'<uses-permission android:name="android.permission.{n}"/>\n    ' for n in names)
           perms += '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>\n    '
           perms += '<uses-feature android:name="android.hardware.usb.host" android:required="false"/>\n    '
-          perms += '<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>\n    '
+          perms += '<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent></queries>\n    '
           m = m.replace("<application", perms + "<application", 1)
           m = m.replace('android:label="survey_app"', 'android:label="M.F PLUS"')
 

@@ -16,6 +16,7 @@ import 'package:latlong2/latlong.dart' hide Path;
 
 import 'dxf.dart';
 import 'dxf_expand.dart';
+import 'project_archive.dart';
 import 'survey_ai.dart';
 import 'survey_settings.dart';
 
@@ -1012,6 +1013,11 @@ Future<CompactVectorDataset> parseVectorPathIsolate({
     return _parseGeoJsonBytesToCompact(bytes).toTransfer();
   });
   final ds = CompactVectorDataset.fromTransfer(transfer);
+  if (File(path).lengthSync() > ProjectArchive.maxSingleAttachmentBytes) {
+    SurveyAI.warn('Backup Warning',
+        'File is over 128 MB: this project backup will fail.',
+        source: 'Import');
+  }
   for (final w in ds.importWarnings) {
     SurveyAI.warn('Import Warning', w, source: 'Import');
   }

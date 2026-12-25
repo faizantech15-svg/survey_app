@@ -106,10 +106,17 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     "$1=[REDACTED]")
                 .replace(Regex("/(?:data|storage)/[^\\s]+"), "[PATH_REDACTED]")
             val report = java.io.File(dir, "crash_${System.currentTimeMillis()}.txt")
-            report.writeText("Android ${Build.VERSION.SDK_INT} ${Build.MODEL}\\n$safe")
+            report.writeText("Android ${Build.VERSION.SDK_INT} ${Build.MODEL}\n$safe")
         } catch (_: Throwable) {
             // Crash reporting must never replace the original exception.
         }
+    }
+
+    // Back on the root screen must not destroy the Flutter engine mid-survey.
+    override fun popSystemNavigator(): Boolean {
+        if (!SurveyForegroundService.isRunning) return false
+        moveTaskToBack(true)
+        return true
     }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -443,14 +450,25 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                             result.success(false)
                         } else {
                             try {
-                                val exifClass = Class.forName("android.media.ExifInterface")
-                                val exif = exifClass
-                                    .getConstructor(String::class.java)
-                                    .newInstance(path)
-                                exifClass
-                                    .getMethod("setLatLong", DoubleArray::class.java)
-                                    .invoke(exif, doubleArrayOf(latitude, longitude))
-                                exifClass.getMethod("saveAttributes").invoke(exif)
+                                val exif = android.media.ExifInterface(path)
+                                fun dms(value: Double): String {
+                                    val total = Math.round(Math.abs(value) * 3600.0 * 10000.0)
+                                    val degrees = total / 36000000L
+                                    val minutes = (total % 36000000L) / 600000L
+                                    val seconds = total % 600000L
+                                    return "$degrees/1,$minutes/1,$seconds/10000"
+                                }
+                                exif.setAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE, dms(latitude))
+                                exif.setAttribute(
+                                    android.media.ExifInterface.TAG_GPS_LATITUDE_REF,
+                                    if (latitude >= 0) "N" else "S"
+                                )
+                                exif.setAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE, dms(longitude))
+                                exif.setAttribute(
+                                    android.media.ExifInterface.TAG_GPS_LONGITUDE_REF,
+                                    if (longitude >= 0) "E" else "W"
+                                )
+                                exif.saveAttributes()
                                 result.success(true)
                             } catch (e: Exception) {
                                 result.error("EXIF_TAG_FAILED", e.message, null)
@@ -681,8 +699,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         val relative = "${root}/$folder/"
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
-        // Overwrite our own earlier file of the same name instead of piling up copies.
-        var target: Uri? = null
+        // Never truncate the only good copy: write a new row, then drop the old.
+        var previous: Uri? = null
         resolver.query(
             collection,
             arrayOf(MediaStore.MediaColumns._ID),
@@ -690,53 +708,50 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             arrayOf(safe, relative),
             null
         )?.use { c ->
-            if (c.moveToFirst()) target = ContentUris.withAppendedId(collection, c.getLong(0))
+            if (c.moveToFirst()) previous = ContentUris.withAppendedId(collection, c.getLong(0))
         }
-        var wroteExisting = false
-        target?.let { existing ->
-            try {
-                resolver.openOutputStream(existing, "wt")?.use {
-                    it.write(bytes)
-                    it.flush()
-                } ?: throw IOException("openOutputStream returned null")
-                wroteExisting = true
-            } catch (e: Exception) {
-                // Not ours / not writable (e.g. created by an earlier install):
-                // fall through and insert a new file; MediaStore renames on clash.
-                target = null
-            }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        if (!wroteExisting) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(collection, values)
-                ?: throw IOException("MediaStore insert failed")
+        val target: Uri = resolver.insert(collection, values)
+            ?: throw IOException("MediaStore insert failed")
+        try {
+            resolver.openOutputStream(target, "wt")?.use {
+                it.write(bytes)
+                it.flush()
+            } ?: throw IOException("openOutputStream returned null")
+            resolver.update(
+                target,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                null, null
+            )
+        } catch (e: Exception) {
             try {
-                resolver.openOutputStream(uri, "wt")?.use {
-                    it.write(bytes)
-                    it.flush()
-                } ?: throw IOException("openOutputStream returned null")
-                val done = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                resolver.update(uri, done, null, null)
-            } catch (e: Exception) {
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (_: Exception) {
-                }
-                throw e
+                resolver.delete(target, null, null)
+            } catch (_: Exception) {
             }
-            target = uri
+            throw e
+        }
+        previous?.let { old ->
+            try {
+                if (resolver.delete(old, null, null) > 0) {
+                    resolver.update(
+                        target,
+                        ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, safe) },
+                        null, null
+                    )
+                }
+            } catch (_: Exception) {
+                // Old file belongs to an earlier install: keep both.
+            }
         }
 
         // Read back the final display name (MediaStore may have renamed it).
         var finalName = safe
-        target?.let { uri ->
+        target.let { uri ->
             resolver.query(
                 uri,
                 arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
