@@ -946,7 +946,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   int _batteryLevel = 100;
   DateTime _lastBatteryRead = DateTime.fromMillisecondsSinceEpoch(0);
   bool _lowPowerMode = false;
-  String _supervisorUsbMessage = '';
   final RtcmBaseStationParser _rtcmBaseStationParser = RtcmBaseStationParser();
   ({double latitude, double longitude})? _corsBasePosition;
 
@@ -1771,7 +1770,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           setState(() {
             _usbAttached = true;
             _usbDisconnected = false;
-            _supervisorUsbMessage = '';
           });
         }
       },
@@ -1803,7 +1801,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _usbAttached = false;
         _usbDisconnected = true;
       }
-      _supervisorUsbMessage = reason;
     });
     if (closeUsb) {
       unawaited(_usbSub?.cancel());
@@ -2539,7 +2536,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _btConn = null;
       _roverConnected = false;
       _usingInternalGps = false;
-      _supervisorUsbMessage = '';
     });
     _stopPhoneGps();
     if (manual) {

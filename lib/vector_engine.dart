@@ -992,7 +992,14 @@ Future<CompactVectorDataset> parseVectorPathIsolate({
   final transfer = await Isolate.run(() {
     _vecZone = zone;
     _vecNorth = north;
-    final bytes = File(path).readAsBytesSync();
+    final file = File(path);
+    final len = file.lengthSync();
+    const maxBytes = 96 * 1024 * 1024; // guard against OOM on low-RAM devices
+    if (len > maxBytes) {
+      throw FormatException(
+          'File too large to import safely (${(len / (1024 * 1024)).toStringAsFixed(1)} MB > 96 MB).');
+    }
+    final bytes = file.readAsBytesSync();
     if (ext == 'dxf' || ext == 'dwg') {
       return _parseDxfBytesToCompact(bytes).toTransfer();
     }

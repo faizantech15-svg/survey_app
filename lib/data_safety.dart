@@ -20,30 +20,34 @@ bool affineAcceptable(double m11, double m12, double m21, double m22) {
 /// an updated map with the same file name never reuses the old copy.
 Future<String> storeByContent(String source, String dir) => Isolate.run(() {
       final input = File(source).openSync();
-      final buffer = Uint8List(1 << 16);
-      var hash = 0xcbf29ce484222325; // FNV-1a 64
-      for (var n = input.readIntoSync(buffer);
-          n > 0;
-          n = input.readIntoSync(buffer)) {
-        for (var i = 0; i < n; i++) {
-          hash = (hash ^ buffer[i]) * 0x100000001b3;
+      try {
+        final buffer = Uint8List(1 << 16);
+        var hash = 0xcbf29ce484222325; // FNV-1a 64
+        for (var n = input.readIntoSync(buffer);
+            n > 0;
+            n = input.readIntoSync(buffer)) {
+          for (var i = 0; i < n; i++) {
+            hash = (hash ^ buffer[i]) * 0x100000001b3;
+          }
         }
+        final name = source.split('/').last;
+        final dot = name.lastIndexOf('.');
+        final stem = (dot > 0 ? name.substring(0, dot) : name)
+            .replaceAll(RegExp(r'_h[0-9a-f]{16}$'), '');
+        final ext = dot > 0 ? name.substring(dot) : '';
+        final tag =
+            (hash & 0x7fffffffffffffff).toRadixString(16).padLeft(16, '0');
+        final dest = '$dir/${stem}_h$tag$ext';
+        if (!File(dest).existsSync()) {
+          Directory(dir).createSync(recursive: true);
+          final tmp = '$dest.tmp';
+          File(source).copySync(tmp);
+          File(tmp).renameSync(dest);
+        }
+        return dest;
+      } finally {
+        input.closeSync();
       }
-      input.closeSync();
-      final name = source.split('/').last;
-      final dot = name.lastIndexOf('.');
-      final stem = (dot > 0 ? name.substring(0, dot) : name)
-          .replaceAll(RegExp(r'_h[0-9a-f]{16}$'), '');
-      final ext = dot > 0 ? name.substring(dot) : '';
-      final tag =
-          (hash & 0x7fffffffffffffff).toRadixString(16).padLeft(16, '0');
-      final dest = '$dir/${stem}_h$tag$ext';
-      if (!File(dest).existsSync()) {
-        Directory(dir).createSync(recursive: true);
-        File(source).copySync('$dest.tmp');
-        File('$dest.tmp').renameSync(dest);
-      }
-      return dest;
     });
 
 /// Append-only, flushed-per-record journal for recording sessions.
