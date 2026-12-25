@@ -2634,13 +2634,20 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 tapToPick: true,
                 fixedCenterPick: true,
                 onPick: (p, size) {
-                  final box = _sourceKey.currentContext?.findRenderObject();
-                  if (box is! RenderBox || !box.hasSize) return;
-                  // The plan is centred in the viewport; drop the empty margin.
-                  final margin = Offset((size.width - box.size.width) / 2,
-                      (size.height - box.size.height) / 2);
-                  _commitSourceAt(_sourceCtrl.toScene(p) - margin);
-                },
+              final box = _sourceKey.currentContext?.findRenderObject();
+              if (box is! RenderBox || !box.hasSize) return;
+              final scenePt = _sourceCtrl.toScene(p);
+              final viewerBox = context.findRenderObject() as RenderBox?;
+              if (viewerBox != null && viewerBox.hasSize) {
+                final childOffset = Offset(
+                  (viewerBox.size.width - box.size.width) / 2,
+                  (viewerBox.size.height - box.size.height) / 2,
+                );
+                _commitSourceAt(scenePt - childOffset);
+              } else {
+                _commitSourceAt(scenePt);
+              }
+            },
                 child: InteractiveViewer(
                   transformationController: _sourceCtrl,
                   minScale: 0.5,
@@ -2669,7 +2676,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                               Image(
                                 image: widget.layer.image!,
                                 fit: BoxFit.fill,
-                                filterQuality: FilterQuality.medium,
+                                filterQuality: FilterQuality.high,
                               ),
                             if (!_isLocalVector)
                               CustomPaint(
@@ -2943,56 +2950,66 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 }
 
 class _ImageGeorefPinPainter extends CustomPainter {
-  const _ImageGeorefPinPainter({required this.pins, this.pendingNorm});
-
   final List<Offset> pins;
   final Offset? pendingNorm;
+  const _ImageGeorefPinPainter({required this.pins, this.pendingNorm});
+
+  void _drawQgisCross(Canvas canvas, Offset c, Color color, String label, double invScale) {
+    final arm = 10.0 * invScale;
+    final r = 4.0 * invScale;
+    final sw = (1.6 * invScale).clamp(0.02, 3.0);
+
+    final bgPaint = Paint()
+      ..color = const Color(0xD9000000)
+      ..strokeWidth = sw * 2.2
+      ..style = PaintingStyle.stroke;
+    final fgPaint = Paint()
+      ..color = color
+      ..strokeWidth = sw
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawLine(Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), bgPaint);
+    canvas.drawLine(Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), bgPaint);
+    canvas.drawLine(Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), fgPaint);
+    canvas.drawLine(Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), fgPaint);
+
+    canvas.drawCircle(c, r, bgPaint);
+    canvas.drawCircle(c, r, fgPaint);
+
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: color,
+          fontSize: (11.0 * invScale).clamp(0.15, 16.0),
+          fontWeight: FontWeight.bold,
+          backgroundColor: const Color(0xCC0A1019),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, Offset(c.dx + 6.0 * invScale, c.dy - 14.0 * invScale));
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (var i = 0; i < pins.length; i++) {
-      final pt = Offset(pins[i].dx * size.width, pins[i].dy * size.height);
-      canvas.drawCircle(pt, 10, Paint()..color = SurveyTheme.cyan);
-      canvas.drawCircle(
-        pt,
-        10,
-        Paint()
-          ..color = Colors.black
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${i + 1}',
-          style: const TextStyle(
-            color: Colors.black,
-            fontSize: 12,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(pt.dx - tp.width / 2, pt.dy - tp.height / 2));
+    final m = canvas.getTransform();
+    final scaleX = m[0].abs();
+    final invScale = scaleX > 0.0001 ? (1.0 / scaleX) : 1.0;
+
+    for (int i = 0; i < pins.length; i++) {
+      final p = Offset(pins[i].dx * size.width, pins[i].dy * size.height);
+      _drawQgisCross(canvas, p, const Color(0xFF00E676), '#${i + 1}', invScale);
     }
     if (pendingNorm != null) {
-      final p = Offset(
-        pendingNorm!.dx * size.width,
-        pendingNorm!.dy * size.height,
-      );
-      canvas.drawCircle(
-        p,
-        12,
-        Paint()
-          ..color = SurveyTheme.floatAmber
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5,
-      );
+      final p = Offset(pendingNorm!.dx * size.width, pendingNorm!.dy * size.height);
+      _drawQgisCross(canvas, p, const Color(0xFFFFD600), 'GCP', invScale);
     }
   }
 
   @override
   bool shouldRepaint(covariant _ImageGeorefPinPainter old) =>
-      old.pins.length != pins.length || old.pendingNorm != pendingNorm;
+      old.pins != pins || old.pendingNorm != pendingNorm;
 }
 
 class _ReticlePainter extends CustomPainter {
