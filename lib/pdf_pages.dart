@@ -26,7 +26,7 @@ List<double>? _box(String text, String key) {
 /// Pages in document order; empty when the page tree cannot be resolved.
 List<PdfPageInfo> readPdfPages(Uint8List bytes) {
   // Guard: avoid huge in-memory string copies on low-RAM field devices.
-  if (bytes.length > 64 * 1024 * 1024) return <PdfPageInfo>[];
+  if (bytes.length > 350 * 1024 * 1024) return <PdfPageInfo>[];
   final s = String.fromCharCodes(bytes);
   final dict = <int, String>{};
   final data = <int, (int, int)>{};
