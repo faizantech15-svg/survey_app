@@ -8233,20 +8233,20 @@ Future<Directory> _projectMapsDir(String project) async {
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
             child: Row(
               children: [
-                _dockButton(Icons.straighten, 'Measure', _openMeasureSheet),
-                _dockButton(Icons.flag, 'Stakeout', () {
-                  if (_savedPoints.isEmpty) {
-                    _toast('No saved points');
-                  } else {
-                    _openPointsDatabase(pickForStakeout: true);
-                  }
-                }),
-                _dockButton(
-                    Icons.add_location_alt, 'Record', _recordCurrentPoint,
-                    primary: true),
-                _dockButton(Icons.file_open_outlined, 'Import', _openImportChooser),
-                _dockButton(Icons.grid_view_outlined, 'Menu', _openMenuSheet),
-              ],
+              _dockButton(Icons.straighten_outlined, 'Measure', _openMeasureSheet),
+              _dockButton(Icons.navigation_outlined, 'Navigate', () {
+                if (_savedPoints.isEmpty) {
+                  _toast('Tap any plot corner on map or save a point first');
+                } else {
+                  _openPointsDatabase(pickForStakeout: true);
+                }
+              }),
+              _dockButton(
+                  Icons.gps_fixed_outlined, 'Mark Pt', _recordCurrentPoint,
+                  primary: true),
+              _dockButton(Icons.folder_open_outlined, 'Files', _openImportChooser),
+              _dockButton(Icons.grid_view_outlined, 'Tools', _openMenuSheet),
+            ],
             ),
           ),
         ),

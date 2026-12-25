@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
 
 import 'nmea.dart';
-import 'survey_settings.dart';
 import 'survey_theme.dart';
 import 'units.dart';
 
@@ -146,9 +145,14 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
     }
   }
 
-  String _len(double m) => m.abs() < 1.0
-      ? '${(m.abs() * 100).toStringAsFixed(1)} cm'
-      : SurveySettings.formatSmartDistance(m.abs());
+  String _len(double m) {
+    if (m.abs() < 1.0) return '${(m.abs() * 100).toStringAsFixed(1)} cm';
+    final ft = m.abs() * 3.280839895;
+    final kadiTot = ft / 0.66;
+    final j = kadiTot ~/ 100;
+    final k = kadiTot - (j * 100);
+    return '${ft.toStringAsFixed(1)} ft ($j J ${k.toStringAsFixed(0)} K)';
+  }
 
   Widget _offset(IconData icon, String dir, double value) => Expanded(
         child: Row(
@@ -205,7 +209,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
                         const BoxConstraints(minWidth: 48, minHeight: 48),
                     padding: const EdgeInsets.all(12),
                     onPressed: widget.onSave,
-                    icon: const Icon(Icons.save)),
+                    icon: const Icon(Icons.save_outlined)),
               IconButton(
                   tooltip: _muted ? 'Unmute beep' : 'Mute beep',
                   constraints:
