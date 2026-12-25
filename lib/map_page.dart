@@ -6231,7 +6231,11 @@ class MapPageState extends State<MapPage> {
       text = SurveySettings.formatSmartDistance(0);
     } else {
       final dM = _polylineLengthMeters(_measurePts);
-      text = 'Distance: ${SurveySettings.formatSmartDistance(dM)}';
+      final totalFt = dM * 3.280839895;
+      final totalKadi = totalFt / 0.66;
+      final jarib = totalKadi ~/ 100;
+      final kadi = totalKadi - (jarib * 100);
+      text = '${totalFt.toStringAsFixed(2)} ft | $jarib Jarib ${kadi.toStringAsFixed(1)} Kadi';
     }
     return Container(
       padding: const EdgeInsets.fromLTRB(9, 2, 3, 2),
