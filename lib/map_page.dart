@@ -2634,29 +2634,18 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 tapToPick: false,
                 fixedCenterPick: true,
                 onPick: (p, size) {
-              final box = _sourceKey.currentContext?.findRenderObject();
-              if (box is! RenderBox || !box.hasSize) return;
-              final scenePt = _sourceCtrl.toScene(p);
-              final viewerBox = context.findRenderObject() as RenderBox?;
-              if (viewerBox != null && viewerBox.hasSize) {
-                final childOffset = Offset(
-                  (viewerBox.size.width - box.size.width) / 2,
-                  (viewerBox.size.height - box.size.height) / 2,
-                );
-                _commitSourceAt(scenePt - childOffset);
-              } else {
-                _commitSourceAt(scenePt);
-              }
+              _commitSourceAt(_sourceCtrl.toScene(p));
             },
-                child: InteractiveViewer(
+            child: InteractiveViewer(
                   transformationController: _sourceCtrl,
                   minScale: 0.5,
                   // High zoom is required to pick cadastral corners precisely on
                   // large DXF plans. Detail rendering remains tile/region bounded.
                   maxScale: 500.0,
                   child: GestureDetector(
-                    child: Center(
-                      child: AspectRatio(
+                    child: Align(
+                alignment: Alignment.topLeft,
+                child: AspectRatio(
                         key: _sourceKey,
                         aspectRatio: _sourceAspect,
                         child: Stack(
@@ -2766,14 +2755,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   void _pickCenterCrosshair() {
     if (_planViewport == Size.zero) return;
     final centerPt = _planViewport.center(Offset.zero);
-    final box = _sourceKey.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return;
     final scenePt = _sourceCtrl.toScene(centerPt);
-    final childOffset = Offset(
-      (_planViewport.width - box.size.width) / 2.0,
-      (_planViewport.height - box.size.height) / 2.0,
-    );
-    _commitSourceAt(scenePt - childOffset);
+    _commitSourceAt(scenePt);
   }
 
   void _nudgeSource(Offset screenDelta) {
