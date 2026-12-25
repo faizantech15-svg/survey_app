@@ -153,7 +153,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
   Widget _offset(IconData icon, String dir, double value) => Expanded(
         child: Row(
           children: [
-            Icon(icon, size: 36, color: SurveyTheme.floatAmber),
+            Icon(icon, size: 36, color: SurveyTheme.cyan),
             const SizedBox(width: 4),
             Expanded(
               child: FittedBox(

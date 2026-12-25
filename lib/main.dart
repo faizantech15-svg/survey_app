@@ -168,7 +168,7 @@ class _SplashScreenState extends State<SplashScreen>
     const bgMidnight = Color(0xFF060A12);
     const emerald = Color(0xFF00E676);
     const cyan = Color(0xFF00E5FF);
-    const gold = Color(0xFFFFB300);
+    const gold = Color(0xFF10B981);
 
     return Scaffold(
       backgroundColor: bgMidnight,
@@ -784,7 +784,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   final List<String> _savedMarkerIcons = [];
 
   static const List<Color> _kMarkerPalette = [
-    Colors.orange,
+    Colors.cyan,
     Colors.redAccent,
     Color(0xFF00E676),
     Colors.cyanAccent,
@@ -3017,7 +3017,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   Color _liveFixColor() => switch (_rtkStatus) {
         RtkStatus.fixed => Colors.greenAccent,
-        RtkStatus.float || RtkStatus.dgps => Colors.amberAccent,
+        RtkStatus.float || RtkStatus.dgps => Colors.pinkAccent,
         _ => Colors.redAccent,
       };
 
@@ -3403,7 +3403,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         leading: Icon(
                           active ? Icons.folder_open : Icons.folder,
                           color:
-                              active ? Colors.greenAccent : Colors.amberAccent,
+                              active ? Colors.greenAccent : Colors.pinkAccent,
                         ),
                         title: Text(sv.key),
                         isThreeLine:
@@ -6993,7 +6993,7 @@ Future<Directory> _projectMapsDir(String project) async {
                 color: _ntripConnected
                     ? Colors.greenAccent
                     : _ntripWanted
-                        ? Colors.orangeAccent
+                        ? Colors.cyanAccent
                         : Colors.redAccent,
               ),
               const SizedBox(width: 8),
@@ -7129,7 +7129,7 @@ Future<Directory> _projectMapsDir(String project) async {
                     style: TextStyle(
                       color: _ntripConnected
                           ? Colors.greenAccent
-                          : Colors.orangeAccent,
+                          : Colors.cyanAccent,
                       fontSize: 12,
                     ),
                   ),
@@ -7342,7 +7342,7 @@ Future<Directory> _projectMapsDir(String project) async {
                             style:
                                 TextStyle(fontSize: 12, color: Colors.white70)),
                         SizedBox(width: 8),
-                        Icon(Icons.square, size: 9, color: Colors.amberAccent),
+                        Icon(Icons.square, size: 9, color: Colors.pinkAccent),
                         SizedBox(width: 3),
                         Text('25–34',
                             style:
@@ -7708,7 +7708,7 @@ Future<Directory> _projectMapsDir(String project) async {
                     items: const [
                       (Colors.greenAccent, 'Green'),
                       (Colors.cyanAccent, 'Cyan'),
-                      (Colors.orangeAccent, 'Orange'),
+                      (Colors.cyanAccent, 'Orange'),
                       (Colors.pinkAccent, 'Pink'),
                     ].map((entry) {
                       return DropdownMenuItem(
@@ -8146,7 +8146,7 @@ Future<Directory> _projectMapsDir(String project) async {
                               ? Colors.grey
                               : (age != null && age <= 3
                                   ? SurveyTheme.fixedGreen
-                                  : SurveyTheme.floatAmber)),
+                                  : SurveyTheme.cyan)),
                       const SizedBox(width: 8),
                       _TowerSignalBars(
                         bars: _isRtkFixed
@@ -8584,7 +8584,7 @@ class _SatelliteSignal {
 
 Color _satelliteSnrColor(double snr) {
   if (snr >= 35) return Colors.greenAccent;
-  if (snr >= 25) return Colors.amberAccent;
+  if (snr >= 25) return Colors.pinkAccent;
   return Colors.lightBlueAccent;
 }
 

@@ -223,7 +223,7 @@ class _Rings extends CustomPainter {
             : 2 + math.min(d - 1, 2) / 2;
     // The dot is the rover: left of the line is drawn left of centre.
     canvas.drawCircle(c.translate((off > 0 ? -1 : 1) * r * k / 3, 0), 10,
-        Paint()..color = d <= 0.1 ? Colors.green : Colors.orange);
+        Paint()..color = d <= 0.1 ? Colors.green : Colors.cyan);
   }
 
   @override

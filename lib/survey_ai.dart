@@ -1613,7 +1613,7 @@ class _SurveyAiBadgeState extends State<SurveyAiBadge> {
             ),
           AiStatus.optimizing => (SurveyTheme.cyan, 'Optimizing', Icons.speed),
           AiStatus.rtkWarning => (
-              SurveyTheme.floatAmber,
+              SurveyTheme.cyan,
               'RTK Warning',
               Icons.satellite_alt
             ),

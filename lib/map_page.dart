@@ -962,7 +962,7 @@ class _ImportSheet extends StatelessWidget {
               builder: (dctx) => AlertDialog(
                 title: const Row(
                   children: [
-                    Icon(Icons.info_outline, color: SurveyTheme.floatAmber),
+                    Icon(Icons.info_outline, color: SurveyTheme.cyan),
                     SizedBox(width: 8),
                     Expanded(child: Text('Binary AutoCAD DWG Detected')),
                   ],
@@ -1516,7 +1516,7 @@ class _ImportSheet extends StatelessWidget {
             _tile(
               context,
               icon: Icons.architecture,
-              color: SurveyTheme.floatAmber,
+              color: SurveyTheme.cyan,
               title: 'AutoCAD DXF / DWG',
               subtitle: 'CAD drawing, placed automatically or with 2 points',
               exts: const {'dxf', 'dwg'},
@@ -1670,7 +1670,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
   Future<void> _buildPlanOverlay() async {
     final png = await renderDxfOverviewPng(widget.layer.compactDataset!,
-        color: SurveyTheme.floatAmber);
+        color: SurveyTheme.cyan);
     if (!mounted || png == null) return;
     setState(() => _planOverlay = MemoryImage(png));
   }
@@ -2247,7 +2247,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             icon: Icon(
               Icons.attractions,
               color:
-                  _snapEnabled ? SurveyTheme.floatAmber : SurveyTheme.textMuted,
+                  _snapEnabled ? SurveyTheme.cyan : SurveyTheme.textMuted,
             ),
             onPressed: () => setState(() => _snapEnabled = !_snapEnabled),
           ),
@@ -2309,7 +2309,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                   size: 15,
                   color: _pendingSource != null
                       ? SurveyTheme.cyan
-                      : SurveyTheme.floatAmber,
+                      : SurveyTheme.cyan,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -2519,7 +2519,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                         const Icon(
                           Icons.rotate_right,
                           size: 16,
-                          color: SurveyTheme.floatAmber,
+                          color: SurveyTheme.cyan,
                         ),
                         const SizedBox(width: 6),
                         Text(
@@ -2850,7 +2850,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                       CircleMarker(
                         point: p,
                         radius: 5,
-                        color: SurveyTheme.floatAmber,
+                        color: SurveyTheme.cyan,
                         borderColor: Colors.black,
                         borderStrokeWidth: 1.5,
                       ),
@@ -2941,14 +2941,14 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: SurveyTheme.glassPanel(
-                borderColor: SurveyTheme.floatAmber,
+                borderColor: SurveyTheme.cyan,
                 radius: 20,
               ),
               child: Text(
                 'Snapped to $_snapBadge (15 ft)',
                 style: const TextStyle(
                   fontSize: 11,
-                  color: SurveyTheme.floatAmber,
+                  color: SurveyTheme.cyan,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -4292,7 +4292,7 @@ class MapPageState extends State<MapPage> {
               style: const TextStyle(
                 fontSize: 12.0,
                 fontWeight: FontWeight.w900,
-                color: SurveyTheme.floatAmber,
+                color: SurveyTheme.cyan,
               ),
             ),
             const Text(
@@ -4335,7 +4335,7 @@ class MapPageState extends State<MapPage> {
               ),
             ),
           const SizedBox(width: 3),
-          if (onUndo != null) icon(Icons.undo, SurveyTheme.floatAmber, onUndo),
+          if (onUndo != null) icon(Icons.undo, SurveyTheme.cyan, onUndo),
           icon(Icons.close, SurveyTheme.textPrimary, onClose),
         ],
       ),
@@ -4402,7 +4402,7 @@ class MapPageState extends State<MapPage> {
               ctx,
               1,
               Icons.gps_fixed,
-              SurveyTheme.floatAmber,
+              SurveyTheme.cyan,
               'Survey Points',
               '15 ft snap to saved points',
             ),
@@ -4880,7 +4880,7 @@ class MapPageState extends State<MapPage> {
                                               tooltip: 'Zoom to layer',
                                               icon: const Icon(
                                                 Icons.center_focus_strong,
-                                                color: SurveyTheme.floatAmber,
+                                                color: SurveyTheme.cyan,
                                                 size: 21,
                                               ),
                                               onPressed: () {
@@ -5190,12 +5190,12 @@ class MapPageState extends State<MapPage> {
                   PolylineLayer(
                     polylines: [
                       Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 4.5, color: Colors.black.withOpacity(0.85)),
-                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 2.6, color: SurveyTheme.floatAmber, pattern: StrokePattern.dashed(segments: const [10, 6])),
+                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 2.6, color: SurveyTheme.cyan, pattern: StrokePattern.dashed(segments: const [10, 6])),
                     ],
                   ),
                   CircleLayer(
                     circles: [
-                      CircleMarker(point: tc.corner, radius: 8, color: SurveyTheme.floatAmber, borderColor: Colors.black, borderStrokeWidth: 2.2),
+                      CircleMarker(point: tc.corner, radius: 8, color: SurveyTheme.cyan, borderColor: Colors.black, borderStrokeWidth: 2.2),
                     ],
                   ),
                   MarkerLayer(
@@ -5208,8 +5208,8 @@ class MapPageState extends State<MapPage> {
                         child: IgnorePointer(
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(color: Colors.black.withOpacity(0.88), borderRadius: BorderRadius.circular(6), border: Border.all(color: SurveyTheme.floatAmber, width: 1.2)),
-                            child: Text('CORNER +${tc.offsetFt.toStringAsFixed(2)} ft\nL:${lFt.toStringAsFixed(1)} | R:${rFt.toStringAsFixed(1)} ft', textAlign: TextAlign.center, style: const TextStyle(color: SurveyTheme.floatAmber, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.15)),
+                            decoration: BoxDecoration(color: Colors.black.withOpacity(0.88), borderRadius: BorderRadius.circular(6), border: Border.all(color: SurveyTheme.cyan, width: 1.2)),
+                            child: Text('CORNER +${tc.offsetFt.toStringAsFixed(2)} ft\nL:${lFt.toStringAsFixed(1)} | R:${rFt.toStringAsFixed(1)} ft', textAlign: TextAlign.center, style: const TextStyle(color: SurveyTheme.cyan, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.15)),
                           ),
                         ),
                       ),
@@ -5251,7 +5251,7 @@ class MapPageState extends State<MapPage> {
                 radius: ci == _selVertex ? 8 : 5, // FIX66
                 color: ci == _selVertex
                     ? SurveyTheme.fixedGreen
-                    : SurveyTheme.floatAmber,
+                    : SurveyTheme.cyan,
                 borderColor: ci == _selVertex ? Colors.white : Colors.black,
                 borderStrokeWidth: 1.5,
               ),
@@ -5302,7 +5302,7 @@ class MapPageState extends State<MapPage> {
                 radius: (_tool == 'area' && vi == _selVertex) ? 8 : 5, // FIX66
                 color: (_tool == 'area' && vi == _selVertex)
                     ? SurveyTheme.fixedGreen
-                    : SurveyTheme.floatAmber,
+                    : SurveyTheme.cyan,
                 borderColor: (_tool == 'area' && vi == _selVertex)
                     ? Colors.white
                     : Colors.black,
@@ -5351,7 +5351,7 @@ class MapPageState extends State<MapPage> {
               point: _rubberSnapRing!,
               radius: 14,
               color: Colors.transparent,
-              borderColor: SurveyTheme.floatAmber,
+              borderColor: SurveyTheme.cyan,
               borderStrokeWidth: 2.2,
             ),
           ],
@@ -5464,7 +5464,7 @@ class MapPageState extends State<MapPage> {
                         const SizedBox(height: 2),
                         Builder(builder: (_) {
                           const palette = [
-                            Colors.orange,
+                            Colors.cyan,
                             Colors.redAccent,
                             Color(0xFF00E676),
                             Colors.cyanAccent,
@@ -6047,7 +6047,7 @@ class MapPageState extends State<MapPage> {
         else if (_pickingMovePoint)
           _statusPill(
             Icons.open_with,
-            SurveyTheme.floatAmber,
+            SurveyTheme.cyan,
             'Tap saved point to move',
             () => _safeSetState(() => _pickingMovePoint = false),
           )
@@ -6061,7 +6061,7 @@ class MapPageState extends State<MapPage> {
         else if (_movingPointIdx != null)
           _statusPill(
             Icons.open_with,
-            SurveyTheme.floatAmber,
+            SurveyTheme.cyan,
             'Tap new spot for ${widget.savedNames[_movingPointIdx!]}',
             () => _safeSetState(() => _movingPointIdx = null),
           )
@@ -6169,7 +6169,7 @@ class MapPageState extends State<MapPage> {
           divider(),
           action(
             'Undo',
-            SurveyTheme.floatAmber,
+            SurveyTheme.cyan,
             canEdit && _measurePts.isNotEmpty
                 ? () => _safeSetState(() {
                       _measurePts.removeLast();
@@ -6259,7 +6259,7 @@ class MapPageState extends State<MapPage> {
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: SurveyTheme.floatAmber,
+                color: SurveyTheme.cyan,
               ),
             ),
           ],
@@ -6271,7 +6271,7 @@ class MapPageState extends State<MapPage> {
                 width: 48,
                 height: 48,
                 child:
-                    Icon(Icons.undo, size: 19, color: SurveyTheme.floatAmber),
+                    Icon(Icons.undo, size: 19, color: SurveyTheme.cyan),
               ),
             ),
           if (_drawingFeatureName != null &&
@@ -6678,7 +6678,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
               Icons.error_outline
             ),
           DiagnosticSeverity.warning => (
-              SurveyTheme.floatAmber,
+              SurveyTheme.cyan,
               Icons.warning_amber_rounded
             ),
           DiagnosticSeverity.info => (
@@ -6742,7 +6742,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
     final accent = diag.severity == DiagnosticSeverity.error
         ? SurveyTheme.alertRed
         : diag.severity == DiagnosticSeverity.warning
-            ? SurveyTheme.floatAmber
+            ? SurveyTheme.cyan
             : SurveyTheme.fixedGreen;
     showDialog<void>(
       context: context,

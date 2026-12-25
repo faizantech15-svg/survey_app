@@ -166,7 +166,7 @@ class _AveragingDialogState extends State<AveragingDialog> {
               Text(
                 'Skipped (weak fix): $_skipped',
                 style: const TextStyle(
-                  color: Colors.amberAccent,
+                  color: Colors.pinkAccent,
                   fontWeight: FontWeight.w700,
                 ),
               ),
