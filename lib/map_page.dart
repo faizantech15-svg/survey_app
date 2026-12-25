@@ -3627,9 +3627,7 @@ class MapPageState extends State<MapPage> {
     double? maxMeters,
   }) {
     if (count <= 0) return const [];
-    final cosLat =
-        math.cos(from.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
-    final limitSq = maxMeters == null ? double.infinity : maxMeters * maxMeters;
+    final limitM = maxMeters == null ? double.infinity : maxMeters;
     final bestD = <double>[];
     final bestP = <LatLng>[];
     final seen = <int>{};
@@ -3638,20 +3636,24 @@ class MapPageState extends State<MapPage> {
       final qx = (pt.longitude * 1e7).round();
       final qy = (pt.latitude * 1e7).round();
       if (!seen.add((qx * 73856093) ^ (qy * 19349663))) return;
-      final dy = (pt.latitude - from.latitude) * 111320.0;
-      final dx = (pt.longitude - from.longitude) * 111320.0 * cosLat;
-      final d2 = dx * dx + dy * dy;
-      if (d2 > limitSq) return;
-      if (bestD.length == count && d2 >= bestD.last) return;
+      // Use the same planar Bihar UTM distance as all survey measurements/labels.
+      final d = SurveyUnits.utmDistanceMeters(
+        from.latitude,
+        from.longitude,
+        pt.latitude,
+        pt.longitude,
+      );
+      if (!d.isFinite || d > limitM) return;
+      if (bestD.length == count && d >= bestD.last) return;
       var i = bestD.length;
-      bestD.add(d2);
+      bestD.add(d);
       bestP.add(pt);
-      while (i > 0 && bestD[i - 1] > d2) {
+      while (i > 0 && bestD[i - 1] > d) {
         bestD[i] = bestD[i - 1];
         bestP[i] = bestP[i - 1];
         i--;
       }
-      bestD[i] = d2;
+      bestD[i] = d;
       bestP[i] = pt;
       if (bestD.length > count) {
         bestD.removeLast();

@@ -51,11 +51,11 @@ class AutoTopo {
     }
     // Accuracy guard: skip noisy/unsafe fixes for auto-topo records.
     final hdop = f.hdop;
-    if (hdop != null && hdop.isFinite && hdop > 5.0) return;
+    if (hdop.isFinite && hdop > 5.0) return;
     final hAcc = f.hAcc;
-    if (hAcc != null && hAcc.isFinite && hAcc > 10.0) return;
+    if (hAcc.isFinite && hAcc > 10.0) return;
     final vAcc = f.vAcc;
-    if (vAcc != null && vAcc.isFinite && vAcc > 15.0) return;
+    if (vAcc.isFinite && vAcc > 15.0) return;
     // Never record the same receiver epoch twice.
     final epoch = f.utcTime.isNotEmpty ? f.utcTime : '$lat,$lon';
     if (epoch == _epoch) return;

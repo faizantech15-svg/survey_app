@@ -173,7 +173,7 @@ class CompactVectorDataset {
     final bestDist = <double>[];
     final bestPts = <LatLng>[];
     final seen = <int>{};
-    final limitSq = maxMeters == null ? double.infinity : maxMeters * maxMeters;
+    final limitM = maxMeters ?? double.infinity;
 
     void consider(double lon, double lat) {
       if (!lon.isFinite || !lat.isFinite) return;
@@ -181,20 +181,19 @@ class CompactVectorDataset {
       final qy = (lat * 1e7).round();
       final hash = (qx * 73856093) ^ (qy * 19349663);
       if (!seen.add(hash)) return;
-      final dy = (lat - from.latitude) * 111320.0;
-      final dx = (lon - from.longitude) * 111320.0 * cosLat;
-      final d2 = dx * dx + dy * dy;
-      if (d2 > limitSq) return;
-      if (bestDist.length == count && d2 >= bestDist.last) return;
+      // Planar UTM meters (Bihar Zone 45N) for exact survey-distance parity.
+      final d = SurveySettings.utmDistanceMeters(from.latitude, from.longitude, lat, lon);
+      if (!d.isFinite || d > limitM) return;
+      if (bestDist.length == count && d >= bestDist.last) return;
       var pos = bestDist.length;
-      bestDist.add(d2);
+      bestDist.add(d);
       bestPts.add(LatLng(lat, lon));
-      while (pos > 0 && bestDist[pos - 1] > d2) {
+      while (pos > 0 && bestDist[pos - 1] > d) {
         bestDist[pos] = bestDist[pos - 1];
         bestPts[pos] = bestPts[pos - 1];
         pos--;
       }
-      bestDist[pos] = d2;
+      bestDist[pos] = d;
       bestPts[pos] = LatLng(lat, lon);
       if (bestDist.length > count) {
         bestDist.removeLast();
@@ -226,7 +225,7 @@ class CompactVectorDataset {
           consider(verts[v * 2], verts[v * 2 + 1]);
         }
       }
-      if (bestPts.length >= count && bestDist.last <= (r * 0.9) * (r * 0.9)) {
+      if (bestPts.length >= count && bestDist.last <= (r * 0.9)) {
         break;
       }
     }
