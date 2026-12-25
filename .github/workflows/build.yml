@@ -210,7 +210,6 @@ jobs:
       - name: Build Signed Release APK & Play Store AAB
         run: |
           flutter build apk --release --build-number=${{ github.run_number }}
-          flutter build appbundle --release --build-number=${{ github.run_number }}
 
       - name: Verify APK signature
         run: |
@@ -222,7 +221,6 @@ jobs:
         run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/MF_PLUS_Update.apk
 
       - name: Rename Output AAB
-        run: cp build/app/outputs/bundle/release/app-release.aab build/app/outputs/bundle/release/MF_PLUS_PlayStore.aab
 
       - name: Upload Signed APK & Play Store AAB Artifacts
         uses: actions/upload-artifact@v4
@@ -230,4 +228,3 @@ jobs:
           name: MF_PLUS_Update
           path: |
             build/app/outputs/flutter-apk/MF_PLUS_Update.apk
-            build/app/outputs/bundle/release/MF_PLUS_PlayStore.aab

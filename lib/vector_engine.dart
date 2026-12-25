@@ -1582,6 +1582,9 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
     final src = latin1.decode(stream, allowInvalid: true);
     if (!src.contains(' m') &&
         !src.contains(' l') &&
+        !src.contains(' c') &&
+        !src.contains(' v') &&
+        !src.contains(' y') &&
         !src.contains(' re') &&
         !src.contains(' Tj') &&
         !src.contains(' TJ')) {
