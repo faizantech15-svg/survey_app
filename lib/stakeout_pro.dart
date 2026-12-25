@@ -201,14 +201,23 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
               if (widget.onSave != null)
                 IconButton(
                     tooltip: 'Save target',
+                    constraints:
+                        const BoxConstraints(minWidth: 48, minHeight: 48),
+                    padding: const EdgeInsets.all(12),
                     onPressed: widget.onSave,
                     icon: const Icon(Icons.save)),
               IconButton(
                   tooltip: _muted ? 'Unmute beep' : 'Mute beep',
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  padding: const EdgeInsets.all(12),
                   onPressed: () => setState(() => _muted = !_muted),
                   icon: Icon(_muted ? Icons.volume_off : Icons.volume_up)),
               IconButton(
                   tooltip: 'Stop stakeout',
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  padding: const EdgeInsets.all(12),
                   onPressed: widget.onClose,
                   icon: const Icon(Icons.close)),
             ],

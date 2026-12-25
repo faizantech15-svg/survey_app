@@ -379,6 +379,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   bool _roverConnected = false;
   bool _usingInternalGps = false;
+  bool _phoneGpsWanted = false;
   DateTime? _lastRoverPacketTime;
   DateTime? _lastGgaPacketTime;
   DateTime? _lastCorrectionPacketTime;
@@ -662,22 +663,43 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
   }
 
-  void _flushPoints() {
+  /// Persist active points and tracks before app close / task removal.
+  /// Writes SharedPreferences first, then flushes the project archive through
+  /// the native storage channel (which holds the foreground-service kill grace).
+  Future<void> _flushPoints() async {
     final pending = _saveTimer != null || _backupTimer != null;
-    if (_saveTimer != null) unawaited(_savePointsToPrefs());
-    if (pending) unawaited(_backupPublic());
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    await _savePointsToPrefs();
+    if (_projectLayersSaveTimer != null) {
+      _projectLayersSaveTimer?.cancel();
+      _projectLayersSaveTimer = null;
+      try {
+        await _saveProjectImportedLayers();
+      } catch (_) {}
+    }
+    if (pending) {
+      await _backupPublic();
+    } else {
+      _backupTimer?.cancel();
+      _backupTimer = null;
+    }
   }
 
   void _onAutoTopoState() {
     final s = AutoTopo.state.value;
-    if (!s.on || s.paused) _flushPoints();
+    if (!s.on || s.paused) unawaited(_flushPoints());
   }
 
+  /// Manual internal-GPS disconnect: never auto-restarts the location stream.
   void _stopPhoneGps() {
+    _phoneGpsWanted = false;
+    _usingInternalGps = false;
     _phoneGpsSub?.cancel();
     _phoneGpsSub = null;
     _phoneGnssStatusSub?.cancel();
     _phoneGnssStatusSub = null;
+    _phoneSatelliteSignals.clear();
   }
 
   Future<void> _publish(File file) async {
@@ -949,6 +971,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   DateTime _lastSupervisorRun = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, DateTime> _lastSupervisorAlertAt = {};
   bool _wasRoverConnected = false;
+  bool _wasUsbDisconnected = false;
   bool _wasNtripHealthy = false;
   bool _wasLowBattery = false;
 
@@ -960,15 +983,18 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     FileIntent.listen(_drainIncomingFiles);
     unawaited(_drainIncomingFiles());
     SurveyCoPilot.attach(onVoice: (t) => _speak(t)); // FIX70
-    _startSmartBatteryOptimizer();
     unawaited(_initTts());
     unawaited(_askBatteryExemptionOnce());
-    _startInternalGpsFallback();
-    _lifecycle =
-        AppLifecycleListener(onPause: _flushPoints, onDetach: _flushPoints);
+    // Zero background drain on launch: no GPS stream, watchdog or idle timer
+    // until the user explicitly connects a rover, Base Station, Phone GPS or track.
+    _lifecycle = AppLifecycleListener(
+      onHide: () => unawaited(_flushPoints()),
+      onPause: () => unawaited(_flushPoints()),
+      onDetach: () => unawaited(_flushPoints()),
+    );
     AutoTopo.state.addListener(_onAutoTopoState);
     _startUsbDeviceHeartbeat();
-    _startWatchdog();
+    _syncPowerTimers();
   }
 
   // ---- Android "Open with" ----------------------------------------------
@@ -1677,14 +1703,34 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   // ---- GNSS / Watchdog / Serial -------------------------------------------
 
+  bool get _hasActiveConnection =>
+      _roverConnected ||
+      _ntripWanted ||
+      _ntripConnected ||
+      _trackRecord ||
+      _usingInternalGps;
+
+  /// Start/stop periodic timers and the foreground service with actual work.
+  /// When everything is disconnected, no periodic Dart timer stays alive.
+  void _syncPowerTimers() {
+    if (!mounted) return;
+    if (!_hasActiveConnection) {
+      if (_backupTimer != null) unawaited(_backupPublic());
+    }
+    _startWatchdog();
+    _startSmartBatteryOptimizer();
+    unawaited(_syncBackgroundService());
+  }
+
   void _startWatchdog() {
     _watchdogTimer?.cancel();
-    _batteryIdleTimer?.cancel();
+    _watchdogTimer = null;
+    if (!_hasActiveConnection) return;
     _watchdogTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
       if (!mounted) return;
       final now = DateTime.now();
-      if (!_roverConnected && !_ntripWanted && !_ntripConnected && !_trackRecord) {
-        if (_bgServiceOn) unawaited(_syncBackgroundService());
+      if (!_hasActiveConnection) {
+        _syncPowerTimers();
         return;
       }
       if (_roverConnected && _lastRoverPacketTime != null) {
@@ -1692,7 +1738,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         if (missingFor >= 5000 && !_usingInternalGps) {
           final reason =
               _connMode == 'USB' ? 'Satellite' : 'Bluetooth Disconnected';
-          _switchToPhoneGps(reason);
+          _handleExternalRoverLost(reason);
         }
       }
       if (_ntripDataWatchdog.isStalled(connected: _ntripConnected)) {
@@ -1719,80 +1765,79 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         if (!mounted) return;
         final value = event?.toString();
         if (value == 'usb_detached') {
-          _switchToPhoneGps('Satellite', hardDetach: true);
+          _handleExternalRoverLost('Satellite', hardDetach: true);
         } else if (value == 'usb_attached') {
-          _usbAttached = true;
-          _usbDisconnected = false;
-          _supervisorUsbMessage = '';
-          // Manual-only connect: do NOT auto-connect USB until user taps Connect in menu
-          _usbAttached = true;
-          setState(() {});
+          // Manual-only connect: do NOT auto-connect USB until user taps Connect.
+          setState(() {
+            _usbAttached = true;
+            _usbDisconnected = false;
+            _supervisorUsbMessage = '';
+          });
         }
       },
       onError: (_) {},
     );
   }
 
-  void _switchToPhoneGps(String reason, {bool hardDetach = false}) {
+  /// External rover / USB link was lost. Tear down all active links and timers;
+  /// never auto-start Phone GPS, BT/USB reconnect or NTRIP after a disconnect.
+  void _handleExternalRoverLost(String reason, {bool hardDetach = false}) {
     if (!mounted) return;
-    _clearRover();
-    final wasUsingPhoneGps = _usingInternalGps;
-    // Battery Saver: Do NOT auto-start internal phone GPS when external rover disconnects
     final wasRoverConnected = _roverConnected;
-    final wasUsbDisconnected = _usbDisconnected;
     final isUsbDetach = hardDetach;
-    final needsStateChange = !_usingInternalGps ||
-        _roverConnected ||
-        _supervisorUsbMessage != reason ||
-        (isUsbDetach && (!_usbDisconnected || _usbAttached));
-    if (needsStateChange) {
-      setState(() {
+    _clearRover();
+    _btWanted = false;
+    _btReconnectTimer?.cancel();
+    _btReconnectTimer = null;
+    _btReconnectAttempts = 0;
+    _lg290pConfigGen++;
+    _lg290pAckTimer?.cancel();
+    _lg290pAckTimer = null;
+
+    final closeUsb = hardDetach || _connMode == 'USB' || _usbPort != null;
+    final closeBt = hardDetach || _connMode == 'BT' || _btConn != null;
+    setState(() {
+      _roverConnected = false;
       _usingInternalGps = false;
+      if (isUsbDetach) {
+        _usbAttached = false;
+        _usbDisconnected = true;
+      }
       _supervisorUsbMessage = reason;
-        if (isUsbDetach) {
-          _usbAttached = false;
-          _usbDisconnected = true;
-        }
-        if (hardDetach && (_connMode == 'USB' || _usbPort != null)) {
-          _roverConnected = false;
-          unawaited(_usbSub?.cancel());
-          _usbSub = null;
-          unawaited(_usbPort?.close());
-          _usbPort = null;
-        }
-        if (hardDetach && (_connMode == 'BT' || _btConn != null)) {
-          _roverConnected = false;
-          unawaited(_btSub?.cancel());
-          _btSub = null;
-          try {
-            _btConn?.dispose();
-          } catch (_) {}
-          _btConn = null;
-        }
-      });
+    });
+    if (closeUsb) {
+      unawaited(_usbSub?.cancel());
+      _usbSub = null;
+      try {
+        unawaited(_usbPort?.close());
+      } catch (_) {}
+      _usbPort = null;
     }
-    // Manual-only reconnect: never auto-reconnect BT/USB or keep NTRIP draining battery
-  _btWanted = false;
-  if ((_ntripWanted || _ntripConnected) && !_trackRecord) {
-    _stopNtrip(status: 'Paused (Rover Disconnected)', announce: false);
-  }
-  unawaited(_syncBackgroundService());
-    if (!wasUsingPhoneGps ||
-        wasRoverConnected ||
-        (isUsbDetach && !wasUsbDisconnected)) {
+    if (closeBt) {
+      unawaited(_btSub?.cancel());
+      _btSub = null;
+      try {
+        _btConn?.dispose();
+      } catch (_) {}
+      _btConn = null;
+    }
+    if (_ntripWanted || _ntripConnected) {
+      _stopNtrip(status: 'Paused (Rover Disconnected)', announce: false);
+    }
+    _syncPowerTimers();
+    if (wasRoverConnected || isUsbDetach) {
       _speakSupervisorAlert(
-        'fallback_$reason',
-        '$reason. Switching to Phone GPS.',
+        'rover_lost_$reason',
+        '$reason. Rover disconnected. Reconnect manually when ready.',
       );
+      _toast('$reason. Rover disconnected.', seconds: 3);
     }
-    _toast(reason, seconds: 3);
   }
 
   void _recoverStalledNtrip() {
-  if (!_ntripWanted && !_ntripConnected) return;
-  _stopNtrip(status: 'Disconnected (Manual Reconnect)', announce: false);
-  unawaited(_syncBackgroundService());
-  return;
+    if (!_ntripWanted && !_ntripConnected) return;
+    _stopNtrip(status: 'Disconnected (Manual Reconnect)', announce: false);
+    _syncPowerTimers();
   }
 
   void _speakSupervisorAlert(
@@ -1850,27 +1895,24 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final snapshot = _buildSupervisorSnapshot();
     AppSupervisorEngine.diagnose(snapshot);
 
-    if (snapshot.usbDisconnected && !snapshot.usingPhoneGps) {
-      _switchToPhoneGps('Satellite');
-    } else if (_wasRoverConnected &&
-        !snapshot.roverConnected &&
-        !snapshot.usingPhoneGps) {
-      _switchToPhoneGps(
-        _connMode == 'USB' ? 'Satellite' : 'Bluetooth Disconnected',
-      );
-    } else if (snapshot.roverConnected &&
+    final usbLostEdge = snapshot.usbDisconnected && !_wasUsbDisconnected;
+    final roverLostEdge =
+        _wasRoverConnected && !snapshot.roverConnected && !_usingInternalGps;
+    final staleRoverEdge = snapshot.roverConnected &&
         !snapshot.gnssFresh &&
-        !snapshot.usingPhoneGps) {
-      _switchToPhoneGps(
+        !_usingInternalGps;
+    if (usbLostEdge || roverLostEdge || staleRoverEdge) {
+      _handleExternalRoverLost(
         _connMode == 'USB' ? 'Satellite' : 'Bluetooth Disconnected',
       );
     }
+    _wasUsbDisconnected = snapshot.usbDisconnected;
     _wasRoverConnected = snapshot.roverConnected;
 
     final ntripHealthy = snapshot.ntripConnected && snapshot.correctionFresh;
     if (snapshot.ntripWanted && _wasNtripHealthy && !ntripHealthy) {
       _speakSupervisorAlert(
-          'cors_lost', 'Base Station disconnected. Reconnecting.');
+          'cors_lost', 'Base Station disconnected. Tap Connect to retry.');
     }
     _wasNtripHealthy = ntripHealthy;
 
@@ -1908,26 +1950,46 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
   }
 
+  /// Manual Phone GPS connect/disconnect. Never auto-starts on rover loss.
+  Future<void> _togglePhoneGps() async {
+    if (_usingInternalGps || _phoneGpsSub != null || _phoneGnssStatusSub != null) {
+      _stopPhoneGps();
+      if (mounted) setState(() {});
+      _syncPowerTimers();
+      _toast('Phone GPS disconnected');
+      return;
+    }
+    if (_roverConnected) {
+      _toast('Disconnect the external rover first');
+      return;
+    }
+    if (_ntripWanted || _ntripConnected) {
+      _stopNtrip(status: 'Paused (Phone GPS)', announce: false);
+    }
+    await _startInternalGpsFallback();
+    _syncPowerTimers();
+  }
+
   Future<void> _startInternalGpsFallback() async {
+    if (!mounted ||
+        _roverConnected ||
+        _phoneGpsWanted ||
+        _phoneGpsSub != null) {
+      return;
+    }
     LocationPermission perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
     }
     if (perm == LocationPermission.deniedForever ||
         perm == LocationPermission.denied) {
+      _toast('Location permission required for Phone GPS');
       return;
     }
-
-    if (!mounted ||
-        _phoneGpsSub != null ||
-        (_roverConnected && !_usingInternalGps)) return;
+    if (!mounted || _roverConnected || _phoneGpsSub != null) return;
+    _phoneGpsWanted = true;
     _startAndroidGnssStatus();
     try {
-      final perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) {
-        return;
-      }
       _phoneGpsSub = Geolocator.getPositionStream(
         locationSettings: Platform.isAndroid
             ? AndroidSettings(
@@ -1940,34 +2002,41 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 distanceFilter: 0,
               ),
       ).listen((pos) {
-        if (!_roverConnected || _usingInternalGps) {
-          if (!mounted) return;
-          if (!_usingInternalGps) setState(() => _usingInternalGps = true);
-          // Time stamp (hhmmss.sss, like GGA) so stale checks work.
-          final t = pos.timestamp.toUtc();
-          String two(int v) => v.toString().padLeft(2, '0');
-          final fix = GnssFix(
-            utcTime: '${two(t.hour)}${two(t.minute)}${two(t.second)}.'
-                '${t.millisecond.toString().padLeft(3, '0')}',
-            lat: pos.latitude,
-            lon: pos.longitude,
-            alt: pos.altitude,
-            fixQuality: 1,
-            sats: _phoneSatelliteSignals.values
-                .where((satellite) => satellite.usedInFix)
-                .length,
-            hdop: 1.0,
-            pdop: 1.0,
-            hAcc: pos.accuracy,
-            vAcc: pos.altitudeAccuracy > 0
-                ? pos.altitudeAccuracy
-                : pos.accuracy * 1.5,
-          );
-          _recordTrack(fix);
-          _updateFix(fix);
-        }
-      }, onError: (_) {});
+        if (!mounted || !_phoneGpsWanted || _roverConnected) return;
+        if (!_usingInternalGps) setState(() => _usingInternalGps = true);
+        // Time stamp (hhmmss.sss, like GGA) so stale checks work.
+        final t = pos.timestamp.toUtc();
+        String two(int v) => v.toString().padLeft(2, '0');
+        final fix = GnssFix(
+          utcTime: '${two(t.hour)}${two(t.minute)}${two(t.second)}.'
+              '${t.millisecond.toString().padLeft(3, '0')}',
+          lat: pos.latitude,
+          lon: pos.longitude,
+          alt: pos.altitude,
+          fixQuality: 1,
+          sats: _cleanPhoneSatelliteCount,
+          // Phone Location API does not report DOP: leave unknown (99.9) so
+          // the strict HDOP <= 1.2 / PDOP <= 1.8 filter is never bypassed.
+          hdop: 99.9,
+          pdop: 99.9,
+          vdop: 99.9,
+          hAcc: pos.accuracy,
+          vAcc: pos.altitudeAccuracy > 0
+              ? pos.altitudeAccuracy
+              : pos.accuracy * 1.5,
+          hasMeasuredAccuracy: true,
+        );
+        _recordTrack(fix);
+        _updateFix(fix);
+      }, onError: (_) {
+        _stopPhoneGps();
+      });
+      if (mounted && _phoneGpsSub != null && !_usingInternalGps) {
+        setState(() => _usingInternalGps = true);
+      }
+      _toast('Phone GPS connected');
     } catch (e) {
+      _stopPhoneGps();
       debugPrint('Internal GPS fallback skipped: $e');
     }
   }
@@ -2023,17 +2092,23 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             (updated['$talker:$id']?.usedInFix ?? false),
       );
     }
-    if (!mounted) return;
+    if (!mounted || !_phoneGpsWanted) return;
     _phoneSatelliteSignals
       ..clear()
       ..addAll(updated);
     if (_usingInternalGps) {
-      _fix.sats =
-          updated.values.where((satellite) => satellite.usedInFix).length;
+      _fix.sats = _cleanPhoneSatelliteCount;
     }
     _satNotifier.value++;
     _skyplotDialogSetState?.call(() {});
   }
+
+  int get _cleanPhoneSatelliteCount => _phoneSatelliteSignals.values
+      .where((satellite) =>
+          satellite.usedInFix &&
+          satellite.elevation >= GnssThresholds.minElevationDeg &&
+          satellite.snr >= GnssThresholds.minSnrDbHz)
+      .length;
 
   List<_SatelliteSignal> get _currentSkyplotSatellites =>
       (_usingInternalGps ? _phoneSatelliteSignals : _satelliteSignals)
@@ -2175,7 +2250,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final int used;
     final int inView;
     if (_usingInternalGps) {
-      used = _phoneSatelliteSignals.values.where((s) => s.usedInFix).length;
+      used = _cleanPhoneSatelliteCount;
       inView = _phoneSatelliteSignals.length;
     } else {
       // A stale fix must not keep showing satellites after a disconnect.
@@ -2242,6 +2317,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _btWanted = false;
       _btReconnectTimer?.cancel();
       _btReconnectAttempts = 0;
+      _stopPhoneGps();
       await _usbSub?.cancel();
       _usbSub = null;
       try {
@@ -2306,7 +2382,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _sendLg290pAntiMultipathConfig(usb: port);
       _feedRtkDiagnostics();
       _handleFixQualityTransition();
-      unawaited(_syncBackgroundService());
+      _syncPowerTimers();
       _speak('Rover connected.');
       _toast(
         'Rover connected (USB: ${verified.productName ?? verified.deviceName})',
@@ -2377,6 +2453,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _btConnecting = true;
     try {
       if (!await _ensureBtPermission()) return;
+      _stopPhoneGps();
       _btWanted = true;
       _btReconnectTimer?.cancel();
       _btReconnectTimer = null;
@@ -2420,7 +2497,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _sendLg290pAntiMultipathConfig(bt: conn);
       _feedRtkDiagnostics();
       _handleFixQualityTransition();
-      unawaited(_syncBackgroundService());
+      _syncPowerTimers();
       _speak('Rover connected.');
       _toast(
         isReconnect ? 'Bluetooth reconnected' : 'Rover connected (Bluetooth)',
@@ -2464,11 +2541,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _usingInternalGps = false;
       _supervisorUsbMessage = '';
     });
-    _phoneGpsSub?.cancel();
-    _phoneGpsSub = null;
+    _stopPhoneGps();
+    if (manual) {
+      _usbDisconnected = false;
+      _usbAttached = true;
+      if (_ntripWanted || _ntripConnected) {
+        _stopNtrip(status: 'Disconnected', announce: false);
+      }
+    }
+    _syncPowerTimers();
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
-    unawaited(_syncBackgroundService());
     if (wasConnected) {
       _speak('Rover disconnected.');
     }
@@ -2507,7 +2590,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _applyBackgroundService() async {
-    final want = _roverConnected || _ntripWanted || _trackRecord;
+    final want = _roverConnected ||
+        _ntripWanted ||
+        _trackRecord ||
+        _usingInternalGps;
     if (!want) {
       if (_bgServiceOn) {
         _bgServiceOn = false;
@@ -2574,7 +2660,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _ntripRetryDelay = 1;
     _ntripRetryCount = 0;
     _ntripWanted = true;
-    unawaited(_syncBackgroundService());
+    _syncPowerTimers();
     await _startNtrip();
   }
 
@@ -2727,7 +2813,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           _scheduleNtripRetry('No RTCM data', gen: gen);
         });
       }
-      unawaited(_syncBackgroundService());
+      _syncPowerTimers();
       if (!wasConnected) {
         _speak('Base Station connected.');
       }
@@ -2803,7 +2889,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
-    unawaited(_syncBackgroundService());
+    _syncPowerTimers();
     if (wasConnected) {
       _speak('Base Station disconnected.');
     }
@@ -2831,8 +2917,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _ntripRetry?.cancel();
     _ntripSocket?.destroy();
     _ntripSocket = null;
-    unawaited(_syncBackgroundService());
     if (!mounted) return;
+    _syncPowerTimers();
     setState(() {
       _ntripConnected = false;
       _ntripStatus = status;
@@ -2960,7 +3046,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (name != _projectName) {
       _trackRecord = false;
       AutoTopo.stop();
-      unawaited(_syncBackgroundService());
+      _syncPowerTimers();
       await _savePointsToPrefs();
       await _backupPublic();
       await _saveRecordedGeometryLayers();
@@ -3146,6 +3232,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _loadPointListIntoState(defaultPtsRaw, 'Default_Survey');
         SiteCalibration.loadFrom(prefs, 'Default_Survey');
       });
+      _syncPowerTimers();
       await _restorePhotoLayers('Default_Survey');
       await _restoreRecordedGeometryLayers('Default_Survey');
       await _restoreProjectImportedLayers('Default_Survey'); // FIX66
@@ -4841,7 +4928,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     void transmit() {
       if (!_lg290pEleAck) {
         try {
-          usb?.write(eleCmd);
+          usb?.write(eleCmd).catchError((_) {});
         } catch (_) {}
         try {
           bt?.output.add(eleCmd);
@@ -4849,7 +4936,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
       if (!_lg290pGstAck) {
         try {
-          usb?.write(gstCmd);
+          usb?.write(gstCmd).catchError((_) {});
         } catch (_) {}
         try {
           bt?.output.add(gstCmd);
@@ -4905,6 +4992,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _startSmartBatteryOptimizer() {
     _batteryIdleTimer?.cancel();
+    _batteryIdleTimer = null;
+    if (!_hasActiveConnection) {
+      _batteryStage = 0;
+      final nextLow = _batteryLevel < 15;
+      if (nextLow != _lowPowerMode && mounted) {
+        setState(() => _lowPowerMode = nextLow);
+      }
+      return;
+    }
     _batteryIdleTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!mounted) return;
       final idle = DateTime.now().difference(_lastUserActivityAt);
@@ -4954,7 +5050,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     setState(() => _trackRecord = v);
                     setS(() {});
                     _saveSettings();
-                    unawaited(_syncBackgroundService());
+                    _syncPowerTimers();
                     SurveyAI.info(
                       'Track',
                       v ? 'Track recording started' : 'Track recording stopped',
@@ -6355,15 +6451,23 @@ Future<Directory> _projectMapsDir(String project) async {
     FileIntent.stop();
     AutoTopo.state.removeListener(_onAutoTopoState);
     AutoTopo.stop();
-    _flushPoints();
+    unawaited(_flushPoints());
     _lifecycle?.dispose();
     _uiTimer?.cancel();
     _signalBannerTimer?.cancel();
     _signalBanner.dispose();
     unawaited(_tts.stop());
+    _ntripGen++;
     _ntripWanted = false;
+    _ntripConnected = false;
+    _btWanted = false;
+    _phoneGpsWanted = false;
+    _usingInternalGps = false;
+    _trackRecord = false;
+    _roverConnected = false;
+    _bgServiceOn = false;
+    unawaited(_bgChannel.invokeMethod<bool>('stop').catchError((_) => false));
     _ntripRetry?.cancel();
-    _projectLayersSaveTimer?.cancel(); // FIX66
     _layers.removeListener(_onLayersChanged);
     _layers.dispose();
     _ntripHeaderTimeout?.cancel();
@@ -6373,16 +6477,22 @@ Future<Directory> _projectMapsDir(String project) async {
     _backupTimer?.cancel();
     _saveTimer?.cancel();
     _watchdogTimer?.cancel();
+    _batteryIdleTimer?.cancel();
     _usbDeviceSub?.cancel();
     _phoneGpsSub?.cancel();
     _phoneGnssStatusSub?.cancel();
     _usbSub?.cancel();
     try {
-      _usbPort?.close();
+      unawaited(_usbPort?.close());
     } catch (_) {}
     _btSub?.cancel();
-    _btConn?.dispose();
+    try {
+      _btConn?.dispose();
+    } catch (_) {}
     _ntripSocket?.destroy();
+    _ntripHeader.clear();
+    _rtcmBaseStationParser.clear();
+    _ntripDataWatchdog.clear();
     _hostCtrl.dispose();
     _portCtrl.dispose();
     _mountCtrl.dispose();
@@ -6558,7 +6668,7 @@ Future<Directory> _projectMapsDir(String project) async {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Status: ${_roverConnected ? 'Connected' : _usingInternalGps ? 'Phone GPS fallback' : 'Disconnected'}',
+                    'Status: ${_roverConnected ? 'Connected' : _usingInternalGps ? 'Phone GPS (manual)' : 'Disconnected'}',
                     style: TextStyle(
                       color: _liveFixColor(),
                       fontWeight: FontWeight.w600,
@@ -6569,6 +6679,17 @@ Future<Directory> _projectMapsDir(String project) async {
             ),
           ),
           actions: [
+            OutlinedButton(
+              onPressed: () async {
+                await _togglePhoneGps();
+                if (ctx.mounted) updateDialog(() {});
+              },
+              child: Text(
+                _usingInternalGps || _phoneGpsSub != null
+                    ? 'Stop Phone GPS'
+                    : 'Phone GPS',
+              ),
+            ),
             TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Close'),
@@ -7517,7 +7638,7 @@ Future<Directory> _projectMapsDir(String project) async {
                   _lastTrackPointAt = null;
                 });
                 unawaited(_saveSettings());
-                unawaited(_syncBackgroundService());
+                _syncPowerTimers();
                 Navigator.pop(ctx);
                 _toast(
                   _trackRecord ? 'Track recording started' : 'Track stopped',
@@ -8362,7 +8483,7 @@ class AppSupervisorEngine {
             : _SupervisorFinding(
                 title: 'Base Station',
                 advice:
-                    'Base Station RTCM data has stopped or the connection is incomplete. Check internet, mountpoint or socket timeout. Auto-reconnect is on.'
+                    'Base Station RTCM data has stopped or the connection is incomplete. Check internet, mountpoint or socket timeout. Tap Base Station to reconnect manually.'
                     '',
                 critical: true,
                 autoFixType: _SupervisorAutoFix.corsReconnect,
