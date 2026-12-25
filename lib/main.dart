@@ -1402,15 +1402,21 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
   }
 
+  bool _lastRtkFloat = false;
+
   void _handleFixQualityTransition() {
     final isFixed = _isRtkFixed;
+    final isFloat = !isFixed && _rtkStatus == RtkStatus.float;
     if (isFixed && !_lastRtkFixed) {
       _speak('RTK Fixed.');
       _dismissSignalBanner();
-    } else if (_lastRtkFixed && !isFixed) {
+    } else if (isFloat && !_lastRtkFloat && !_lastRtkFixed) {
+      _speak('RTK Float.');
+    } else if ((_lastRtkFixed || _lastRtkFloat) && !isFixed && !isFloat) {
       _speak('RTK Fix lost.');
     }
     _lastRtkFixed = isFixed;
+    _lastRtkFloat = isFloat;
   }
 
   void _updateFix(GnssFix next) {
@@ -1825,9 +1831,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (wasRoverConnected || isUsbDetach) {
       _speakSupervisorAlert(
         'rover_lost_$reason',
-        '$reason. Rover disconnected. Reconnect manually when ready.',
+        '$reason. Satellite disconnected. Reconnect manually when ready.',
       );
-      _toast('$reason. Rover disconnected.', seconds: 3);
+      _toast('$reason. Satellite disconnected.', seconds: 3);
     }
   }
 
@@ -1837,12 +1843,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _syncPowerTimers();
   }
 
+  final DateTime _appBootTime = DateTime.now();
+
   void _speakSupervisorAlert(
     String key,
     String message, {
     Duration cooldown = const Duration(seconds: 30),
   }) {
     final now = DateTime.now();
+    if (now.difference(_appBootTime).inSeconds < 8) return;
     final last = _lastSupervisorAlertAt[key];
     if (last != null && now.difference(last) < cooldown) return;
     _lastSupervisorAlertAt[key] = now;
@@ -1909,7 +1918,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final ntripHealthy = snapshot.ntripConnected && snapshot.correctionFresh;
     if (snapshot.ntripWanted && _wasNtripHealthy && !ntripHealthy) {
       _speakSupervisorAlert(
-          'cors_lost', 'Base Station disconnected. Tap Connect to retry.');
+          'cors_lost', 'CORS disconnected. Tap Connect to retry.');
     }
     _wasNtripHealthy = ntripHealthy;
 
@@ -2380,7 +2389,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _feedRtkDiagnostics();
       _handleFixQualityTransition();
       _syncPowerTimers();
-      _speak('Rover connected.');
+      _speak('Satellite connected.');
       _toast(
         'Rover connected (USB: ${verified.productName ?? verified.deviceName})',
         seconds: 2,
@@ -2495,7 +2504,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _feedRtkDiagnostics();
       _handleFixQualityTransition();
       _syncPowerTimers();
-      _speak('Rover connected.');
+      _speak('Satellite connected.');
       _toast(
         isReconnect ? 'Bluetooth reconnected' : 'Rover connected (Bluetooth)',
         seconds: 2,
@@ -2549,7 +2558,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
     if (wasConnected) {
-      _speak('Rover disconnected.');
+      _speak('Satellite disconnected.');
     }
   }
 
@@ -2811,7 +2820,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
       _syncPowerTimers();
       if (!wasConnected) {
-        _speak('Base Station connected.');
+        _speak('CORS connected.');
       }
     }
     if (payload.isNotEmpty) {
@@ -2874,7 +2883,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       SurveyAI.warn('Base Station Offline',
           '$why. Stopped after 3 tries to save battery. Tap Base Station to retry.',
           source: 'Battery Guard');
-      _speak('Base Station offline. Auto reconnect paused to save battery.');
+      _speak('CORS offline. Auto reconnect paused to save battery.');
       return;
     }
     _ntripRetryDelay = (_ntripRetryDelay * 2).clamp(2, 10);
@@ -2887,7 +2896,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _handleFixQualityTransition();
     _syncPowerTimers();
     if (wasConnected) {
-      _speak('Base Station disconnected.');
+      _speak('CORS disconnected.');
     }
     _ntripRetry?.cancel();
     _ntripRetry = Timer(Duration(seconds: _ntripRetryDelay), () {
@@ -2922,7 +2931,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
     if (announce && (wasConnected || wasWanted)) {
-      _speak('Base Station disconnected.');
+      _speak('CORS disconnected.');
     }
   }
 
