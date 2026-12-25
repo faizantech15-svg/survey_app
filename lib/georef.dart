@@ -85,6 +85,7 @@ class GeorefTransform {
 GeorefTransform? fitGeorefTransform(
   List<GcpSample> points, {
   GeorefModel? model,
+  bool enforceShapeGuard = true,
 }) {
   if (points.length < 2 || points.any((p) =>
       !p.x.isFinite || !p.y.isFinite || !p.e.isFinite || !p.n.isFinite)) {
@@ -95,9 +96,14 @@ GeorefTransform? fitGeorefTransform(
   final te = _mean(points.map((p) => p.e));
   final tn = _mean(points.map((p) => p.n));
   if ([sx, sy, te, tn].any((v) => v == null)) return null;
-  // Automatic: never polynomial/TPS; affine only with a redundant 4th point.
-  final chosen = model ??
-      (points.length < 4 ? GeorefModel.helmert : GeorefModel.affine);
+  // Automatic never bends: a guarded Affine, otherwise Helmert, at any count.
+  if (model == null) {
+    final affine = points.length < 3
+        ? null
+        : fitGeorefTransform(points, model: GeorefModel.affine);
+    return affine ?? fitGeorefTransform(points, model: GeorefModel.helmert);
+  }
+  final chosen = model;
   if (chosen == GeorefModel.helmert && points.length < 2) return null;
   if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) && points.length < 3) return null;
   if (chosen == GeorefModel.polynomial2 && points.length < 6) return null;
@@ -144,6 +150,10 @@ GeorefTransform? fitGeorefTransform(
     if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) && ce != null && cn != null) {
       final det = ce[1] * cn[2] - ce[2] * cn[1];
       if (!det.isFinite || det <= 1e-12) return null;
+      if (enforceShapeGuard &&
+          !affineAcceptable(ce[1], ce[2], cn[1], cn[2])) {
+        return null;
+      }
     }
   }
   if (ce == null || cn == null || ce.any((v) => !v.isFinite) || cn.any((v) => !v.isFinite)) return null;
@@ -152,6 +162,30 @@ GeorefTransform? fitGeorefTransform(
     targetOriginE: tev, targetOriginN: tnv, east: ce, north: cn,
     tpsX: tx, tpsY: ty,
   );
+  // Curved models must keep true shape locally at every control point.
+  if (enforceShapeGuard &&
+      (chosen == GeorefModel.polynomial2 ||
+          chosen == GeorefModel.thinPlateSpline)) {
+    var spread = 0.0;
+    for (final p in samples) {
+      spread += p.$1 * p.$1 + p.$2 * p.$2;
+    }
+    final h = math.sqrt(spread / samples.length) * 1e-4;
+    if (!(h > 0)) return null;
+    for (final p in points) {
+      final xa = provisional.transform(p.x - h, p.y);
+      final xb = provisional.transform(p.x + h, p.y);
+      final ya = provisional.transform(p.x, p.y - h);
+      final yb = provisional.transform(p.x, p.y + h);
+      if (!affineAcceptable(
+          (xb.$1 - xa.$1) / (2 * h),
+          (yb.$1 - ya.$1) / (2 * h),
+          (xb.$2 - xa.$2) / (2 * h),
+          (yb.$2 - ya.$2) / (2 * h))) {
+        return null;
+      }
+    }
+  }
   var sum = 0.0;
   for (final p in points) {
     final q = provisional.transform(p.x, p.y);

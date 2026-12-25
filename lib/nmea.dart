@@ -311,7 +311,6 @@ class NmeaParser {
         _current.usesProvisionalAccuracy = false;
         _current.hAcc = 99.9;
         _current.vAcc = 99.9;
-        _current.rmsResidual = null;
       }
       // Used = the larger of GGA field 7 and the GSA list, because either one
       // can be capped by the sentence format.
@@ -372,7 +371,6 @@ class NmeaParser {
       _current.usesProvisionalAccuracy = false;
       _current.hAcc = 99.9;
       _current.vAcc = 99.9;
-      _current.rmsResidual = null;
       if (parts.length < 9) return _snapshot();
       final rmsResid = double.tryParse(parts[2]);
       _current.rmsResidual =

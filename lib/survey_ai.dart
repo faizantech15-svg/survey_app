@@ -1092,12 +1092,10 @@ class SurveyRtk {
         now,
         titleHi: 'NTRIP रुका',
         titleEn: 'NTRIP Stalled',
-        hi: 'NTRIP रुका हुआ है'
-            '${age != null ? ' (age ${age.toStringAsFixed(0)}s)' : ''}'
-            '। विकल्प: 1) इंटरनेट/CORS जांचें 2) माउंटपॉइंट सही करें 3) Base Station फिर Connect करें।',
-        en: 'NTRIP stalled'
-            '${age != null ? ' (age ${age.toStringAsFixed(0)}s)' : ''}'
-            '. Options: 1) Check internet/CORS 2) Verify mountpoint 3) Reconnect Base Station manually.',
+        hi: 'NTRIP रुका हुआ है, ऑटो-रीकनेक्ट हो रहा है'
+            '${age != null ? ' (age ${age.toStringAsFixed(0)}s)' : ''}',
+        en: 'NTRIP stalled — auto-reconnecting'
+            '${age != null ? ' (age ${age.toStringAsFixed(0)}s)' : ''}',
         // Main app already speaks "Base disconnected" on a hard drop.
         voice: s.ntripConnected
             ? 'N T R I P ruka hua hai, auto reconnect ho raha hai.'
@@ -1159,8 +1157,8 @@ class SurveyRtk {
         now,
         titleHi: 'मल्टीपाथ सिग्नल',
         titleEn: 'Multipath',
-        hi: 'पेड़/दीवार के पास मल्टीपाथ सिग्नल, थोड़ा खुले में जाएँ। विकल्प: 1) खुले आसमान में जाएँ 2) 2-3s स्थिर रहें 3) एंटीना ऊँचा करें।',
-        en: 'Multipath near tree/wall. Options: 1) Move to open sky 2) Hold still 2-3s 3) Raise antenna.',
+        hi: 'पेड़/दीवार के पास मल्टीपाथ सिग्नल, थोड़ा खुले में जाएँ',
+        en: 'Multipath near tree/wall — move to open sky',
         voice:
             'Ped ya deewar ke paas multipath signal hai, thoda khule mein jaaiye.',
       );
@@ -1185,8 +1183,8 @@ class SurveyRtk {
         now,
         titleHi: 'कमज़ोर ज्योमेट्री',
         titleEn: 'Low Geometry',
-        hi: 'सैटेलाइट ज्योमेट्री कमज़ोर (PDOP $p, ${s.sats} sat)। विकल्प: 1) खुले आसमान में जाएँ 2) 10-15s रुकें 3) बाधा दूर रखें।',
-        en: 'Weak satellite geometry (PDOP $p, ${s.sats} sats). Options: 1) Move to open sky 2) Wait 10-15s 3) Keep clear of obstructions.',
+        hi: 'सैटेलाइट ज्योमेट्री कमज़ोर (PDOP $p, ${s.sats} sat) — खुले आसमान में जाएँ',
+        en: 'Weak satellite geometry (PDOP $p, ${s.sats} sats) — move to open sky',
         voice: 'Satellite geometry kamzor hai, khule aasman mein jaaiye.',
       );
       return;

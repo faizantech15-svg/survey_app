@@ -27,7 +27,7 @@ class AutoTopo {
   }) {
     stop();
     _byDistance = byDistance;
-    _step = step.isFinite && step > 0 ? step : (byDistance ? 2.0 : 1.0);
+    _step = step;
     _read = read;
     _save = save;
     _last = null;
@@ -41,26 +41,17 @@ class AutoTopo {
     final s = state.value;
     if (!s.on || s.paused) return;
     final f = _read();
-    if (f == null || f.fixQuality == 0 || f.lat == null || f.lon == null) {
+    if (f == null || f.fixQuality == 0 || f.lat == null || f.lon == null)
       return;
-    }
-    final lat = f.lat!;
-    final lon = f.lon!;
-    if (!lat.isFinite || !lon.isFinite || lat.abs() > 90 || lon.abs() > 180) {
-      return;
-    }
-    // Accuracy guard: skip noisy/unsafe fixes for auto-topo records.
-    if (f.hdop > GnssThresholds.maxHdop) return;
-    if (!f.hasMeasuredAccuracy || f.hAcc > GnssThresholds.maxGstM) return;
     // Never record the same receiver epoch twice.
-    final epoch = f.utcTime.isNotEmpty ? f.utcTime : '$lat,$lon';
+    final epoch = f.utcTime.isNotEmpty ? f.utcTime : '${f.lat},${f.lon}';
     if (epoch == _epoch) return;
-    final p = LatLng(lat, lon);
+    final p = LatLng(f.lat!, f.lon!);
     final now = DateTime.now();
     final last = _last;
     final due = _byDistance
         ? last == null || (En.of(p) - En.of(last)).len >= _step
-        : now.difference(_lastAt).inMilliseconds >= (_step * 1000 - 100);
+        : now.difference(_lastAt).inMilliseconds >= _step * 1000 - 100;
     if (!due) return;
     if (!_save(f)) {
       stop();

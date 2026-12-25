@@ -16,7 +16,6 @@ import 'package:latlong2/latlong.dart' hide Path;
 
 import 'dxf.dart';
 import 'dxf_expand.dart';
-import 'project_archive.dart';
 import 'survey_ai.dart';
 import 'survey_settings.dart';
 
@@ -174,7 +173,7 @@ class CompactVectorDataset {
     final bestDist = <double>[];
     final bestPts = <LatLng>[];
     final seen = <int>{};
-    final limitM = maxMeters ?? double.infinity;
+    final limitSq = maxMeters == null ? double.infinity : maxMeters * maxMeters;
 
     void consider(double lon, double lat) {
       if (!lon.isFinite || !lat.isFinite) return;
@@ -182,19 +181,20 @@ class CompactVectorDataset {
       final qy = (lat * 1e7).round();
       final hash = (qx * 73856093) ^ (qy * 19349663);
       if (!seen.add(hash)) return;
-      // Planar UTM meters (Bihar Zone 45N) for exact survey-distance parity.
-      final d = SurveySettings.utmDistanceMeters(from.latitude, from.longitude, lat, lon);
-      if (!d.isFinite || d > limitM) return;
-      if (bestDist.length == count && d >= bestDist.last) return;
+      final dy = (lat - from.latitude) * 111320.0;
+      final dx = (lon - from.longitude) * 111320.0 * cosLat;
+      final d2 = dx * dx + dy * dy;
+      if (d2 > limitSq) return;
+      if (bestDist.length == count && d2 >= bestDist.last) return;
       var pos = bestDist.length;
-      bestDist.add(d);
+      bestDist.add(d2);
       bestPts.add(LatLng(lat, lon));
-      while (pos > 0 && bestDist[pos - 1] > d) {
+      while (pos > 0 && bestDist[pos - 1] > d2) {
         bestDist[pos] = bestDist[pos - 1];
         bestPts[pos] = bestPts[pos - 1];
         pos--;
       }
-      bestDist[pos] = d;
+      bestDist[pos] = d2;
       bestPts[pos] = LatLng(lat, lon);
       if (bestDist.length > count) {
         bestDist.removeLast();
@@ -226,7 +226,7 @@ class CompactVectorDataset {
           consider(verts[v * 2], verts[v * 2 + 1]);
         }
       }
-      if (bestPts.length >= count && bestDist.last <= (r * 0.9)) {
+      if (bestPts.length >= count && bestDist.last <= (r * 0.9) * (r * 0.9)) {
         break;
       }
     }
@@ -992,14 +992,7 @@ Future<CompactVectorDataset> parseVectorPathIsolate({
   final transfer = await Isolate.run(() {
     _vecZone = zone;
     _vecNorth = north;
-    final file = File(path);
-    final len = file.lengthSync();
-    const maxBytes = 350 * 1024 * 1024; // guard against OOM on low-RAM devices
-    if (len > maxBytes) {
-      throw FormatException(
-          'File too large to import safely (${(len / (1024 * 1024)).toStringAsFixed(1)} MB > 350 MB).');
-    }
-    final bytes = file.readAsBytesSync();
+    final bytes = File(path).readAsBytesSync();
     if (ext == 'dxf' || ext == 'dwg') {
       return _parseDxfBytesToCompact(bytes).toTransfer();
     }
@@ -1013,11 +1006,6 @@ Future<CompactVectorDataset> parseVectorPathIsolate({
     return _parseGeoJsonBytesToCompact(bytes).toTransfer();
   });
   final ds = CompactVectorDataset.fromTransfer(transfer);
-  if (File(path).lengthSync() > ProjectArchive.maxSingleAttachmentBytes) {
-    SurveyAI.warn('Backup Warning',
-        'File is over 128 MB: this project backup will fail.',
-        source: 'Import');
-  }
   for (final w in ds.importWarnings) {
     SurveyAI.warn('Import Warning', w, source: 'Import');
   }
@@ -1582,9 +1570,6 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
     final src = latin1.decode(stream, allowInvalid: true);
     if (!src.contains(' m') &&
         !src.contains(' l') &&
-        !src.contains(' c') &&
-        !src.contains(' v') &&
-        !src.contains(' y') &&
         !src.contains(' re') &&
         !src.contains(' Tj') &&
         !src.contains(' TJ')) {

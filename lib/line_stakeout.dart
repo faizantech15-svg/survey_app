@@ -98,7 +98,7 @@ class _LineStakeoutState extends State<LineStakeoutPage> {
         widget.speak(text);
       }
     }
-    if (mounted) setState(() {});
+    setState(() {});
   }
 
   String _voice(({double s, double off, double len}) c) {

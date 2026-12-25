@@ -115,7 +115,6 @@ class _AveragingDialogState extends State<AveragingDialog> {
   }
 
   void _onFix() {
-    if (!mounted) return;
     final f = widget.fixes.value;
     if (_done ||
         f.lat == null ||

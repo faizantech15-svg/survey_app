@@ -629,7 +629,8 @@ _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
 
 /// New georeferences use the shared automatic Helmert/Affine/Polynomial/TPS
 /// engine. This is intentionally separate from the legacy restore path above.
-_SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs, {GeorefModel? model}) {
+_SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs,
+    {GeorefModel? model, bool enforceShapeGuard = true}) {
   if (pairs.length < 2) return null;
   final sx = _finiteMean(pairs.map((p) => p.source.dx));
   final sy = _finiteMean(pairs.map((p) => p.source.dy));
@@ -646,7 +647,8 @@ _SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs, {GeorefModel? 
         n: _latLngToLocalMeters(pair.target, targetOrigin).dy,
       ),
   ];
-  final modelFit = fitGeorefTransform(samples, model: model);
+  final modelFit = fitGeorefTransform(samples,
+      model: model, enforceShapeGuard: enforceShapeGuard);
   if (modelFit == null) return null;
   return _SimilarityFit(
     sourceOrigin: Offset(sx, sy),
@@ -2135,7 +2137,10 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   Future<void> _apply() async {
     final fit = _fitAdvancedTransform(_activePairs, model: _chosenModel);
     if (fit == null) {
-      const err = 'Need at least 2 distinct control pairs.';
+      final err = _activePairs.length < 2
+          ? 'Need at least 2 distinct control pairs.'
+          : 'Fit rejected: it would distort ground shape or cannot be solved. '
+              'Check the pins or choose Helmert.';
       SurveyAI.error('Georeference Error', err, source: 'Georef');
       setState(() => _error = err);
       return;
@@ -2405,7 +2410,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 value: _chosenModel,
                 style: const TextStyle(fontSize: 11, color: SurveyTheme.textPrimary),
                 items: const [
-                  DropdownMenuItem(value: null, child: Text('Automatic (2 Helmert / 3–5 Affine / 6+ Polynomial 2)')),
+                  DropdownMenuItem(value: null, child: Text('Automatic (Affine if shape-safe, else Helmert)')),
                   DropdownMenuItem(value: GeorefModel.helmert, child: Text('Helmert / Similarity (2+ GCP)')),
                   DropdownMenuItem(value: GeorefModel.affine, child: Text('Affine (3+ GCP)')),
                   DropdownMenuItem(value: GeorefModel.polynomial1, child: Text('Polynomial 1 (3+ GCP)')),
@@ -2416,6 +2421,15 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
               ))),
             ]),
           ),
+          if (fit == null && _activePairs.length >= 2)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: Text(
+                'This model would distort ground shape or cannot be solved. '
+                'Check the pins or choose Helmert.',
+                style: TextStyle(fontSize: 11, color: SurveyTheme.alertRed),
+              ),
+            ),
           // Collapsible GCP management table. Existing points remain in project format.
           if (_pairs.isNotEmpty)
             Container(
@@ -2606,7 +2620,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                           label: Text(
                             canApply
                                 ? 'Apply & View on Map'
-                                : 'Pick ${2 - _pairs.length} Point${2 - _pairs.length == 1 ? "" : "s"}',
+                                : _activePairs.length >= 2
+                                    ? 'Fit rejected'
+                                    : 'Pick ${2 - _activePairs.length} Point${2 - _activePairs.length == 1 ? "" : "s"}',
                           ),
                         ),
                       ),
@@ -2631,21 +2647,25 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
               _planViewport = constraints.biggest;
               return _LoupePicker(
                 enabled: true,
-                tapToPick: false,
+                tapToPick: true,
                 fixedCenterPick: true,
                 onPick: (p, size) {
-              _commitSourceAt(_sourceCtrl.toScene(p));
-            },
-            child: InteractiveViewer(
+                  final box = _sourceKey.currentContext?.findRenderObject();
+                  if (box is! RenderBox || !box.hasSize) return;
+                  // The plan is centred in the viewport; drop the empty margin.
+                  final margin = Offset((size.width - box.size.width) / 2,
+                      (size.height - box.size.height) / 2);
+                  _commitSourceAt(_sourceCtrl.toScene(p) - margin);
+                },
+                child: InteractiveViewer(
                   transformationController: _sourceCtrl,
                   minScale: 0.5,
                   // High zoom is required to pick cadastral corners precisely on
                   // large DXF plans. Detail rendering remains tile/region bounded.
                   maxScale: 500.0,
                   child: GestureDetector(
-                    child: Align(
-                alignment: Alignment.topLeft,
-                child: AspectRatio(
+                    child: Center(
+                      child: AspectRatio(
                         key: _sourceKey,
                         aspectRatio: _sourceAspect,
                         child: Stack(
@@ -2665,7 +2685,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                               Image(
                                 image: widget.layer.image!,
                                 fit: BoxFit.fill,
-                                filterQuality: FilterQuality.high,
+                                filterQuality: FilterQuality.medium,
                               ),
                             if (!_isLocalVector)
                               CustomPaint(
@@ -2690,53 +2710,11 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             },
           ),
         ),
-        // QGIS-style 1-pixel fine-tune nudge arrows (bottom-left)
-        Positioned(
-          left: 12,
-          bottom: 12,
-          child: Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: const Color(0xDD0A1019),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white24),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _miniRoundBtn(Icons.keyboard_arrow_up, () => _nudgeSource(const Offset(0, 1.0))),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _miniRoundBtn(Icons.keyboard_arrow_left, () => _nudgeSource(const Offset(1.0, 0))),
-                    const SizedBox(width: 24),
-                    _miniRoundBtn(Icons.keyboard_arrow_right, () => _nudgeSource(const Offset(-1.0, 0))),
-                  ],
-                ),
-                _miniRoundBtn(Icons.keyboard_arrow_down, () => _nudgeSource(const Offset(0, -1.0))),
-              ],
-            ),
-          ),
-        ),
-        // QGIS-style "Add GCP Point" action button + zoom controls (bottom-right)
         Positioned(
           right: 12,
           bottom: 12,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              FloatingActionButton.extended(
-                heroTag: 'qgis_add_gcp_btn',
-                onPressed: _pickCenterCrosshair,
-                backgroundColor: const Color(0xFF00E676),
-                foregroundColor: const Color(0xFF06110A),
-                icon: const Icon(Icons.add_location_alt, size: 18),
-                label: Text(
-                  'Add GCP #${_pairs.length + 1}',
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                ),
-              ),
-              const SizedBox(height: 10),
               _miniRoundBtn(Icons.add, () => _zoomSource(1.6)),
               const SizedBox(height: 6),
               _miniRoundBtn(Icons.remove, () => _zoomSource(1 / 1.6)),
@@ -2750,23 +2728,6 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
         ),
       ],
     );
-  }
-
-  void _pickCenterCrosshair() {
-    if (_planViewport == Size.zero) return;
-    final centerPt = _planViewport.center(Offset.zero);
-    final scenePt = _sourceCtrl.toScene(centerPt);
-    _commitSourceAt(scenePt);
-  }
-
-  void _nudgeSource(Offset screenDelta) {
-    final m = _sourceCtrl.value.clone();
-    m.setTranslationRaw(
-      m.storage[12] + screenDelta.dx,
-      m.storage[13] + screenDelta.dy,
-      m.storage[14],
-    );
-    _sourceCtrl.value = m;
   }
 
   void _zoomSource(double factor) {
@@ -2998,66 +2959,56 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 }
 
 class _ImageGeorefPinPainter extends CustomPainter {
-  final List<Offset> pins;
-  final Offset? pendingNorm;
   const _ImageGeorefPinPainter({required this.pins, this.pendingNorm});
 
-  void _drawQgisCross(Canvas canvas, Offset c, Color color, String label, double invScale) {
-    final arm = 10.0 * invScale;
-    final r = 4.0 * invScale;
-    final sw = (1.6 * invScale).clamp(0.02, 3.0);
-
-    final bgPaint = Paint()
-      ..color = const Color(0xD9000000)
-      ..strokeWidth = sw * 2.2
-      ..style = PaintingStyle.stroke;
-    final fgPaint = Paint()
-      ..color = color
-      ..strokeWidth = sw
-      ..style = PaintingStyle.stroke;
-
-    canvas.drawLine(Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), bgPaint);
-    canvas.drawLine(Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), bgPaint);
-    canvas.drawLine(Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), fgPaint);
-    canvas.drawLine(Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), fgPaint);
-
-    canvas.drawCircle(c, r, bgPaint);
-    canvas.drawCircle(c, r, fgPaint);
-
-    final tp = TextPainter(
-      text: TextSpan(
-        text: label,
-        style: TextStyle(
-          color: color,
-          fontSize: (11.0 * invScale).clamp(0.15, 16.0),
-          fontWeight: FontWeight.bold,
-          backgroundColor: const Color(0xCC0A1019),
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, Offset(c.dx + 6.0 * invScale, c.dy - 14.0 * invScale));
-  }
+  final List<Offset> pins;
+  final Offset? pendingNorm;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final m = canvas.getTransform();
-    final scaleX = m[0].abs();
-    final invScale = scaleX > 0.0001 ? (1.0 / scaleX) : 1.0;
-
-    for (int i = 0; i < pins.length; i++) {
-      final p = Offset(pins[i].dx * size.width, pins[i].dy * size.height);
-      _drawQgisCross(canvas, p, const Color(0xFF00E676), '#${i + 1}', invScale);
+    for (var i = 0; i < pins.length; i++) {
+      final pt = Offset(pins[i].dx * size.width, pins[i].dy * size.height);
+      canvas.drawCircle(pt, 10, Paint()..color = SurveyTheme.cyan);
+      canvas.drawCircle(
+        pt,
+        10,
+        Paint()
+          ..color = Colors.black
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${i + 1}',
+          style: const TextStyle(
+            color: Colors.black,
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(pt.dx - tp.width / 2, pt.dy - tp.height / 2));
     }
     if (pendingNorm != null) {
-      final p = Offset(pendingNorm!.dx * size.width, pendingNorm!.dy * size.height);
-      _drawQgisCross(canvas, p, const Color(0xFFFFD600), 'GCP', invScale);
+      final p = Offset(
+        pendingNorm!.dx * size.width,
+        pendingNorm!.dy * size.height,
+      );
+      canvas.drawCircle(
+        p,
+        12,
+        Paint()
+          ..color = SurveyTheme.floatAmber
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5,
+      );
     }
   }
 
   @override
   bool shouldRepaint(covariant _ImageGeorefPinPainter old) =>
-      old.pins != pins || old.pendingNorm != pendingNorm;
+      old.pins.length != pins.length || old.pendingNorm != pendingNorm;
 }
 
 class _ReticlePainter extends CustomPainter {
@@ -3123,7 +3074,8 @@ class MapPage extends StatefulWidget {
     required this.layers,
     required this.initialTool,
     required this.toolNonce,
-    required this.initialStakeoutIndex,
+    required this.savedIds,
+    required this.initialStakeoutId,
     required this.customStakeoutTarget,
     required this.customStakeoutLabel,
     required this.onRecordPoint,
@@ -3158,7 +3110,8 @@ class MapPage extends StatefulWidget {
   final LayerManager layers;
   final String initialTool;
   final int toolNonce;
-  final int? initialStakeoutIndex;
+  final List<String> savedIds;
+  final String? initialStakeoutId;
   final LatLng? customStakeoutTarget;
   final String? customStakeoutLabel;
   final VoidCallback onRecordPoint;
@@ -3177,9 +3130,6 @@ class MapPage extends StatefulWidget {
 }
 
 class MapPageState extends State<MapPage> {
-  // One HTTP client per source for the life of the map, not one per rebuild.
-  final NetworkTileProvider _baseTiles = NetworkTileProvider();
-  final _BingHybridTileProvider _bingTiles = _BingHybridTileProvider();
   static const double _maxMapZoom = 28.0;
   static const double _minMapZoom = 2.0;
   static const double _feetPerMeter = 3.280839895;
@@ -3291,7 +3241,25 @@ class MapPageState extends State<MapPage> {
 
   // Stakeout
   late String _tool; // '', 'rubber', 'dist', 'area', 'plot', 'stakeout'
-  int? _stakeIdx;
+  String? _stakeId; // permanent point ID, never a list position
+
+  int? get _stakeIdx {
+    final id = _stakeId;
+    if (id == null) return null;
+    final i = widget.savedIds.indexOf(id);
+    return i < 0 ? null : i;
+  }
+
+  bool _isStakePoint(int i) =>
+      i < widget.savedIds.length && widget.savedIds[i] == _stakeId;
+
+  bool isStakingOut(String id) => _tool == 'stakeout' && _stakeId == id;
+
+  void stopStakeout() => _safeSetState(() {
+        if (_tool == 'stakeout') _tool = '';
+        _stakeId = null;
+        _cogoTarget = null;
+      });
   LatLng? _cogoTarget;
   String? _cogoLabel;
 
@@ -3301,7 +3269,7 @@ class MapPageState extends State<MapPage> {
   void initState() {
     super.initState();
     _tool = widget.initialTool;
-    _stakeIdx = widget.initialStakeoutIndex;
+    _stakeId = widget.initialStakeoutId;
     _cogoTarget = widget.customStakeoutTarget;
     _cogoLabel = widget.customStakeoutLabel;
     _lastFocusNonce = widget.layers.focusNonce;
@@ -3339,7 +3307,7 @@ class MapPageState extends State<MapPage> {
       final wantRubber = widget.initialTool == 'rubber' &&
           widget.toolNonce != oldWidget.toolNonce;
       _tool = wantRubber ? '' : widget.initialTool;
-      _stakeIdx = widget.initialStakeoutIndex;
+      _stakeId = widget.initialStakeoutId;
       _cogoTarget = widget.customStakeoutTarget;
       _cogoLabel = widget.customStakeoutLabel;
       _movingPointIdx = null;
@@ -3353,11 +3321,13 @@ class MapPageState extends State<MapPage> {
           if (mounted) unawaited(_chooseRubberBandMode());
         });
       }
-    } else if (widget.initialStakeoutIndex != oldWidget.initialStakeoutIndex ||
-        widget.customStakeoutTarget != oldWidget.customStakeoutTarget) {
-      _stakeIdx = widget.initialStakeoutIndex;
+    } else if (widget.customStakeoutTarget != oldWidget.customStakeoutTarget) {
+      _stakeId = widget.initialStakeoutId;
       _cogoTarget = widget.customStakeoutTarget;
       _cogoLabel = widget.customStakeoutLabel;
+    } else if (widget.initialStakeoutId != null &&
+        widget.initialStakeoutId != oldWidget.initialStakeoutId) {
+      _stakeId = widget.initialStakeoutId;
     }
 
     if (widget.projectLocked) {
@@ -3670,8 +3640,7 @@ class MapPageState extends State<MapPage> {
   LatLng _snapTapPoint(LatLng raw, {int? excludeIdx}) {
     if (!_snapEnabled) return raw;
     LatLng? best;
-    final tolerance = _magnetMeters(raw, 12); // 12 px, capped at 15 ft
-    var bestD = tolerance;
+    var bestD = _snap15FtMeters;
     for (var i = 0; i < widget.savedPoints.length; i++) {
       if (i == excludeIdx) continue;
       final d = SurveyUnits.utmDistanceMeters(
@@ -3686,7 +3655,7 @@ class MapPageState extends State<MapPage> {
       }
     }
     if (best != null) return best;
-    final fileHit = _nearestFileVertices(raw, 1, maxMeters: tolerance);
+    final fileHit = _nearestFileVertices(raw, 1, maxMeters: _snap15FtMeters);
     return fileHit.isNotEmpty ? fileHit.first : raw;
   }
 
@@ -3696,7 +3665,9 @@ class MapPageState extends State<MapPage> {
     double? maxMeters,
   }) {
     if (count <= 0) return const [];
-    final limitM = maxMeters == null ? double.infinity : maxMeters;
+    final cosLat =
+        math.cos(from.latitude * math.pi / 180.0).abs().clamp(0.1, 1.0);
+    final limitSq = maxMeters == null ? double.infinity : maxMeters * maxMeters;
     final bestD = <double>[];
     final bestP = <LatLng>[];
     final seen = <int>{};
@@ -3705,24 +3676,20 @@ class MapPageState extends State<MapPage> {
       final qx = (pt.longitude * 1e7).round();
       final qy = (pt.latitude * 1e7).round();
       if (!seen.add((qx * 73856093) ^ (qy * 19349663))) return;
-      // Use the same planar Bihar UTM distance as all survey measurements/labels.
-      final d = SurveyUnits.utmDistanceMeters(
-        from.latitude,
-        from.longitude,
-        pt.latitude,
-        pt.longitude,
-      );
-      if (!d.isFinite || d > limitM) return;
-      if (bestD.length == count && d >= bestD.last) return;
+      final dy = (pt.latitude - from.latitude) * 111320.0;
+      final dx = (pt.longitude - from.longitude) * 111320.0 * cosLat;
+      final d2 = dx * dx + dy * dy;
+      if (d2 > limitSq) return;
+      if (bestD.length == count && d2 >= bestD.last) return;
       var i = bestD.length;
-      bestD.add(d);
+      bestD.add(d2);
       bestP.add(pt);
-      while (i > 0 && bestD[i - 1] > d) {
+      while (i > 0 && bestD[i - 1] > d2) {
         bestD[i] = bestD[i - 1];
         bestP[i] = bestP[i - 1];
         i--;
       }
-      bestD[i] = d;
+      bestD[i] = d2;
       bestP[i] = pt;
       if (bestD.length > count) {
         bestD.removeLast();
@@ -4591,7 +4558,7 @@ class MapPageState extends State<MapPage> {
                   Navigator.pop(ctx);
                   _safeSetState(() {
                     _tool = 'stakeout';
-                    _stakeIdx = idx;
+                    _stakeId = widget.savedIds[idx];
                     _cogoTarget = null;
                   });
                   widget.onSpeak('Stakeout $nm');
@@ -5056,8 +5023,8 @@ class MapPageState extends State<MapPage> {
         maxNativeZoom: widget.layers.baseMapMode == 0 ? 18 : 19,
                 maxZoom: _maxMapZoom,
                 tileProvider: widget.layers.baseMapMode == 2
-                    ? _bingTiles
-                    : _baseTiles,
+                    ? _BingHybridTileProvider()
+                    : NetworkTileProvider(),
       ),
 
       // Offline MBTiles
@@ -5172,51 +5139,7 @@ class MapPageState extends State<MapPage> {
         ),
 
       // Plot Area highlight (Dismil / Katha mode only — never in Rubber-Band!)
-      if (_selVertex != null)
-            Builder(builder: (context) {
-              final isPlot = _tool == 'plot' && _plotRing.length >= 3;
-              final ring = isPlot ? _plotRing : _areaEditPts;
-              final closed = isPlot || (_tool == 'area' && _areaEditPts.length >= 3);
-              final tc = _computeTrueCorner(ring, _selVertex!, closed: closed);
-              if (tc == null) return const SizedBox.shrink();
-              final leftStart = ring[tc.leftIdx];
-              final rightStart = ring[tc.rightIdx];
-              final lFt = _utmDistPts(leftStart, tc.corner) * 3.280839895;
-              final rFt = _utmDistPts(rightStart, tc.corner) * 3.280839895;
-              return Stack(
-                children: [
-                  PolylineLayer(
-                    polylines: [
-                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 4.5, color: Colors.black.withOpacity(0.85)),
-                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 2.6, color: SurveyTheme.floatAmber, pattern: StrokePattern.dashed(segments: const [10, 6])),
-                    ],
-                  ),
-                  CircleLayer(
-                    circles: [
-                      CircleMarker(point: tc.corner, radius: 8, color: SurveyTheme.floatAmber, borderColor: Colors.black, borderStrokeWidth: 2.2),
-                    ],
-                  ),
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: tc.corner,
-                        width: 152,
-                        height: 36,
-                        alignment: Alignment.topCenter,
-                        child: IgnorePointer(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(color: Colors.black.withOpacity(0.88), borderRadius: BorderRadius.circular(6), border: Border.all(color: SurveyTheme.floatAmber, width: 1.2)),
-                            child: Text('CORNER +${tc.offsetFt.toStringAsFixed(2)} ft\nL:${lFt.toStringAsFixed(1)} | R:${rFt.toStringAsFixed(1)} ft', textAlign: TextAlign.center, style: const TextStyle(color: SurveyTheme.floatAmber, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.15)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            }),
-          if (_tool == 'plot' && _plotRing.length >= 3) ...[
+      if (_tool == 'plot' && _plotRing.length >= 3) ...[
         PolygonLayer(
           polygons: [
             Polygon(
@@ -5433,12 +5356,12 @@ class MapPageState extends State<MapPage> {
                             vertical: 1,
                           ),
                           decoration: BoxDecoration(
-                            color: _stakeIdx == i
+                            color: _isStakePoint(i)
                                 ? SurveyTheme.warnOrange
                                 : const Color(0xCC090E16),
                             borderRadius: BorderRadius.circular(4),
                             border: Border.all(
-                              color: _stakeIdx == i
+                              color: _isStakePoint(i)
                                   ? Colors.white
                                   : Colors.white30,
                               width: 0.8,
@@ -5453,7 +5376,7 @@ class MapPageState extends State<MapPage> {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              color: _stakeIdx == i
+                              color: _isStakePoint(i)
                                   ? Colors.black
                                   : SurveyTheme.textPrimary,
                             ),
@@ -5484,7 +5407,7 @@ class MapPageState extends State<MapPage> {
                           final iKey = i < widget.savedMarkerIcons.length
                               ? widget.savedMarkerIcons[i]
                               : 'flag';
-                          final mColor = _stakeIdx == i
+                          final mColor = _isStakePoint(i)
                     ? const Color(0xFF00E5FF)
                     : (cIdx == 0 ? const Color(0xFFFF1744) : palette[cIdx]);
                 return Container(
@@ -5494,7 +5417,7 @@ class MapPageState extends State<MapPage> {
                     shape: BoxShape.circle,
                     color: const Color(0xFF10141A).withOpacity(0.92),
                     border: Border.all(
-                      color: _stakeIdx == i ? const Color(0xFF00E5FF) : Colors.white,
+                      color: _isStakePoint(i) ? const Color(0xFF00E5FF) : Colors.white,
                       width: 1.6,
                     ),
                     boxShadow: [
@@ -5685,155 +5608,6 @@ class MapPageState extends State<MapPage> {
 
   // ---- HUD Overlays ----
 
-
-  double _utmDistPts(LatLng a, LatLng b) =>
-      SurveyUnits.utmDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude);
-
-  ({LatLng corner, int leftIdx, int rightIdx, double offsetFt})? _computeTrueCorner(
-      List<LatLng> ring, int selIdx, {required bool closed}) {
-    final n = ring.length;
-    if (n < 3 || selIdx < 0 || selIdx >= n) return null;
-    if (!closed && (selIdx == 0 || selIdx == n - 1)) return null;
-    int prevIdx(int idx) => (idx - 1 + n) % n;
-    int nextIdx(int idx) => (idx + 1) % n;
-
-    int l2 = selIdx;
-    int l1 = prevIdx(l2);
-    int stepsL = 0;
-    while (stepsL < 4 && (closed || l1 > 0)) {
-      if (_utmDistPts(ring[l1], ring[l2]) >= 2.2) break;
-      final cand = prevIdx(l1);
-      if (cand == selIdx || (!closed && cand >= l1)) break;
-      l2 = l1;
-      l1 = cand;
-      stepsL++;
-    }
-
-    int r1 = selIdx;
-    int r2 = nextIdx(r1);
-    int stepsR = 0;
-    while (stepsR < 4 && (closed || r2 < n - 1)) {
-      if (_utmDistPts(ring[r1], ring[r2]) >= 2.2) break;
-      final cand = nextIdx(r2);
-      if (cand == selIdx || (!closed && cand <= r2)) break;
-      r1 = r2;
-      r2 = cand;
-      stepsR++;
-    }
-
-    if (stepsR == 0 && (closed || nextIdx(r2) > r2)) {
-      final afterR2 = nextIdx(r2);
-      if (afterR2 != l1 && _utmDistPts(ring[r1], ring[r2]) < 2.2 && _utmDistPts(ring[r2], ring[afterR2]) >= 2.2) {
-        r1 = r2;
-        r2 = afterR2;
-      }
-    }
-    if (stepsL == 0 && (closed || prevIdx(l1) < l1)) {
-      final beforeL1 = prevIdx(l1);
-      if (beforeL1 != r2 && _utmDistPts(ring[l1], ring[l2]) < 2.2 && _utmDistPts(ring[beforeL1], ring[l1]) >= 2.2) {
-        l2 = l1;
-        l1 = beforeL1;
-      }
-    }
-
-    if (l1 == r2 || (l2 == r2 && l1 == r1)) return null;
-
-    final uL1 = SurveyUnits.latLonToUtm(ring[l1].latitude, ring[l1].longitude);
-    final uL2 = SurveyUnits.latLonToUtm(ring[l2].latitude, ring[l2].longitude);
-    final uR2 = SurveyUnits.latLonToUtm(ring[r2].latitude, ring[r2].longitude);
-    final uR1 = SurveyUnits.latLonToUtm(ring[r1].latitude, ring[r1].longitude);
-
-    final dx1 = uL2[0] - uL1[0], dy1 = uL2[1] - uL1[1];
-    final dx2 = uR1[0] - uR2[0], dy2 = uR1[1] - uR2[1];
-    final denom = dx1 * dy2 - dy1 * dx2;
-    if (denom.abs() < 1e-6) return null;
-
-    final t = ((uR2[0] - uL1[0]) * dy2 - (uR2[1] - uL1[1]) * dx2) / denom;
-    final ll = SurveyUnits.utmToLatLon(uL1[0] + t * dx1, uL1[1] + t * dy1);
-    final corner = LatLng(ll[0], ll[1]);
-    final offM = _utmDistPts(ring[selIdx], corner);
-    if (offM < 0.03 || offM > 5.0) return null;
-
-    return (
-      corner: corner,
-      leftIdx: l2,
-      rightIdx: r1,
-      offsetFt: offM * 3.280839895,
-    );
-  }
-
-  Future<void> _applyTrueCornerSnap() async {
-    final i = _selVertex;
-    if (i == null || i < 0 || i >= _areaEditPts.length) return;
-    final closed = _tool == 'area' && _areaEditPts.length >= 3;
-    final tc = _computeTrueCorner(_areaEditPts, i, closed: closed);
-    if (tc == null) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('Fix corner?'),
-        content: Text('The corner moves ${tc.offsetFt.toStringAsFixed(2)} ft. '
-            'Area and side lengths will change.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(d, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(d, true),
-              child: const Text('Fix')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted || i >= _areaEditPts.length) return;
-    final before = List<LatLng>.of(_areaEditPts);
-    final tool = _tool;
-    _safeSetState(() {
-      final pts = List<LatLng>.from(_areaEditPts);
-      final toRemove = <int>{};
-      int cur = (tc.leftIdx + 1) % pts.length;
-      int guard = 0;
-      while (cur != tc.rightIdx && guard < pts.length) {
-        toRemove.add(cur);
-        cur = (cur + 1) % pts.length;
-        guard++;
-      }
-      if (toRemove.isEmpty) {
-        pts[i] = tc.corner;
-        _selVertex = i;
-      } else {
-        final next = <LatLng>[];
-        bool inserted = false;
-        for (int idx = 0; idx < pts.length; idx++) {
-          if (toRemove.contains(idx)) {
-            if (!inserted) {
-              next.add(tc.corner);
-              _selVertex = next.length - 1;
-              inserted = true;
-            }
-          } else {
-            next.add(pts[idx]);
-          }
-        }
-        pts..clear()..addAll(next);
-      }
-      if (pts.length < 3) pts..clear()..addAll(before);
-      _areaEditPts..clear()..addAll(pts);
-    });
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: const Text('Corner updated'),
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () {
-          if (!mounted || _tool != tool) return;
-          _safeSetState(() {
-            _areaEditPts..clear()..addAll(before);
-            _selVertex = null;
-          });
-        },
-      ),
-    ));
-  }
-
   Widget _buildVertexMover() {
     // FIX66: green teardrop mover handle + red x delete for the selected corner
     final i = _selVertex;
@@ -5867,54 +5641,6 @@ class MapPageState extends State<MapPage> {
                       ),
                     ),
                   if (!_vertexDragging)
-            Builder(builder: (context) {
-              final isPlot = _tool == 'plot' && _plotRing.length >= 3;
-              final ring = isPlot ? _plotRing : _areaEditPts;
-              final closed = isPlot || (_tool == 'area' && _areaEditPts.length >= 3);
-              final tc = _computeTrueCorner(ring, i, closed: closed);
-              if (tc == null) return const SizedBox.shrink();
-              final csp = _map.camera.latLngToScreenPoint(tc.corner);
-              final cv = Offset(csp.x.toDouble(), csp.y.toDouble());
-              return Positioned(
-                left: cv.dx - 78,
-                top: cv.dy + 14,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!isPlot)
-                      GestureDetector(
-                        onTap: _applyTrueCornerSnap,
-                        child: Container(
-                          height: 48,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(color: SurveyTheme.fixedGreen, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
-                          child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.crop_square, size: 15, color: Colors.white), SizedBox(width: 4), Text('Fix Corner', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800))]),
-                        ),
-                      ),
-                    if (!isPlot) const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: () {
-                        _safeSetState(() {
-                          _cogoTarget = tc.corner;
-                          _cogoLabel = 'TRUE CORNER';
-                          _stakeIdx = null;
-                          _selVertex = null;
-                          _tool = 'stakeout';
-                        });
-                        _showMsg('Stakeout set to True Corner (+${tc.offsetFt.toStringAsFixed(2)} ft).');
-                      },
-                      child: Container(
-                        height: 48,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(color: SurveyTheme.cyan, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
-                        child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.flag, size: 15, color: Colors.black), SizedBox(width: 4), Text('Stake', style: TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800))]),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-          if (!_vertexDragging)
                     Positioned(
                       left: v.dx - 24,
                       top: v.dy - 24 - 38,
@@ -6499,7 +6225,7 @@ class MapPageState extends State<MapPage> {
                   : null,
               onClose: () => _safeSetState(() {
                 _tool = '';
-                _stakeIdx = null;
+                _stakeId = null;
                 _cogoTarget = null;
               }),
             ),
@@ -7165,7 +6891,8 @@ Future<MapLayer?> mapLayerFromProjectJson(
       final fit = used.length >= 2
           ? (savedModel == null
               ? _fitSimilarityTransform(used)
-              : _fitAdvancedTransform(used, model: savedModel))
+              : _fitAdvancedTransform(used,
+                  model: savedModel, enforceShapeGuard: false))
           : null;
       if (fit == null) return null;
       final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
@@ -7222,7 +6949,8 @@ Future<MapLayer?> mapLayerFromProjectJson(
       final fit = used.length >= 2
           ? (savedModel == null
               ? _fitSimilarityTransform(used)
-              : _fitAdvancedTransform(used, model: savedModel))
+              : _fitAdvancedTransform(used,
+                  model: savedModel, enforceShapeGuard: false))
           : null;
       if (fit != null) {
         final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;

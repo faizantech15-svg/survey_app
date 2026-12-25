@@ -292,9 +292,6 @@ class _CogoPageState extends State<CogoPage> {
         title: Text(_p(k)?.text ?? label),
         trailing: k == 'P' && CogoSession.pts.containsKey('P')
             ? IconButton(
-                constraints:
-                    const BoxConstraints(minWidth: 48, minHeight: 48),
-                padding: const EdgeInsets.all(12),
                 icon: const Icon(Icons.clear),
                 onPressed: () => setState(() => CogoSession.pts.remove('P')))
             : null,
@@ -322,8 +319,6 @@ class _CogoPageState extends State<CogoPage> {
       appBar: AppBar(title: const Text('COGO Tools'), actions: [
         IconButton(
             tooltip: 'Clear',
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            padding: const EdgeInsets.all(12),
             icon: const Icon(Icons.delete_sweep),
             onPressed: () => setState(() {
                   CogoSession.pts.clear();

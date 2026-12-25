@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -46,9 +45,6 @@ class ProjectArchive {
         'state': state,
         'attachments': attachments.keys.toList()..sort(),
       };
-
-  /// [encode] on a background isolate so large backups do not freeze the UI.
-  Future<Uint8List> encodeOffThread() => Isolate.run(encode);
 
   /// Refuses to write anything [decode] would later reject.
   Uint8List encode() {
