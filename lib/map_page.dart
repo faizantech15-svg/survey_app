@@ -5103,7 +5103,51 @@ class MapPageState extends State<MapPage> {
         ),
 
       // Plot Area highlight (Dismil / Katha mode only — never in Rubber-Band!)
-      if (_tool == 'plot' && _plotRing.length >= 3) ...[
+      if (_selVertex != null)
+            Builder(builder: (context) {
+              final isPlot = _tool == 'plot' && _plotRing.length >= 3;
+              final ring = isPlot ? _plotRing : _areaEditPts;
+              final closed = isPlot || (_tool == 'area' && _areaEditPts.length >= 3);
+              final tc = _computeTrueCorner(ring, _selVertex!, closed: closed);
+              if (tc == null) return const SizedBox.shrink();
+              final leftStart = ring[tc.leftIdx];
+              final rightStart = ring[tc.rightIdx];
+              final lFt = _utmDistPts(leftStart, tc.corner) * 3.280839895;
+              final rFt = _utmDistPts(rightStart, tc.corner) * 3.280839895;
+              return Stack(
+                children: [
+                  PolylineLayer(
+                    polylines: [
+                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 4.5, color: Colors.black.withOpacity(0.85)),
+                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 2.6, color: SurveyTheme.floatAmber, pattern: StrokePattern.dashed(segments: const [10, 6])),
+                    ],
+                  ),
+                  CircleLayer(
+                    circles: [
+                      CircleMarker(point: tc.corner, radius: 8, color: SurveyTheme.floatAmber, borderColor: Colors.black, borderStrokeWidth: 2.2),
+                    ],
+                  ),
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: tc.corner,
+                        width: 152,
+                        height: 36,
+                        alignment: Alignment.topCenter,
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(color: Colors.black.withOpacity(0.88), borderRadius: BorderRadius.circular(6), border: Border.all(color: SurveyTheme.floatAmber, width: 1.2)),
+                            child: Text('CORNER +${tc.offsetFt.toStringAsFixed(2)} ft\nL:${lFt.toStringAsFixed(1)} | R:${rFt.toStringAsFixed(1)} ft', textAlign: TextAlign.center, style: const TextStyle(color: SurveyTheme.floatAmber, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.15)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            }),
+          if (_tool == 'plot' && _plotRing.length >= 3) ...[
         PolygonLayer(
           polygons: [
             Polygon(
@@ -5572,6 +5616,88 @@ class MapPageState extends State<MapPage> {
 
   // ---- HUD Overlays ----
 
+
+  double _utmDistPts(LatLng a, LatLng b) =>
+      SurveyUnits.utmDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude);
+
+  ({LatLng corner, int leftIdx, int rightIdx, double offsetFt})? _computeTrueCorner(
+      List<LatLng> ring, int selIdx, {required bool closed}) {
+    final n = ring.length;
+    if (n < 3 || selIdx < 0 || selIdx >= n) return null;
+    if (!closed && (selIdx == 0 || selIdx == n - 1)) return null;
+    int prevIdx(int idx) => (idx - 1 + n) % n;
+    int nextIdx(int idx) => (idx + 1) % n;
+    int l2 = selIdx, l1 = prevIdx(l2), stepsL = 0;
+    while (stepsL < 3 && (closed || l1 > 0)) {
+      if (_utmDistPts(ring[l1], ring[l2]) >= 4.5) break;
+      final cand = prevIdx(l1);
+      if (cand == selIdx || (!closed && cand >= l1)) break;
+      l2 = l1; l1 = cand; stepsL++;
+    }
+    int r1 = selIdx, r2 = nextIdx(r1), stepsR = 0;
+    while (stepsR < 3 && (closed || r2 < n - 1)) {
+      if (_utmDistPts(ring[r1], ring[r2]) >= 4.5) break;
+      final cand = nextIdx(r2);
+      if (cand == selIdx || (!closed && cand <= r2)) break;
+      r1 = r2; r2 = cand; stepsR++;
+    }
+    if (l1 == r2 || (l2 == r2 && l1 == r1)) return null;
+    final uL1 = SurveyUnits.latLonToUtm(ring[l1].latitude, ring[l1].longitude);
+    final uL2 = SurveyUnits.latLonToUtm(ring[l2].latitude, ring[l2].longitude);
+    final uR2 = SurveyUnits.latLonToUtm(ring[r2].latitude, ring[r2].longitude);
+    final uR1 = SurveyUnits.latLonToUtm(ring[r1].latitude, ring[r1].longitude);
+    final dx1 = uL2[0] - uL1[0], dy1 = uL2[1] - uL1[1];
+    final dx2 = uR1[0] - uR2[0], dy2 = uR1[1] - uR2[1];
+    final denom = dx1 * dy2 - dy1 * dx2;
+    if (denom.abs() < 1e-6) return null;
+    final t = ((uR2[0] - uL1[0]) * dy2 - (uR2[1] - uL1[1]) * dx2) / denom;
+    final ll = SurveyUnits.utmToLatLon(uL1[0] + t * dx1, uL1[1] + t * dy1);
+    final corner = LatLng(ll[0], ll[1]);
+    final offM = _utmDistPts(ring[selIdx], corner);
+    if (offM < 0.03 || offM > 80.0) return null;
+    return (corner: corner, leftIdx: l2, rightIdx: r1, offsetFt: offM * 3.280839895);
+  }
+
+  void _applyTrueCornerSnap() {
+    final i = _selVertex;
+    if (i == null || i < 0 || i >= _areaEditPts.length) return;
+    final closed = _tool == 'area' && _areaEditPts.length >= 3;
+    final tc = _computeTrueCorner(_areaEditPts, i, closed: closed);
+    if (tc == null) return;
+    _safeSetState(() {
+      final pts = List<LatLng>.from(_areaEditPts);
+      final toRemove = <int>{};
+      int cur = (tc.leftIdx + 1) % pts.length;
+      int guard = 0;
+      while (cur != tc.rightIdx && guard < pts.length) {
+        toRemove.add(cur);
+        cur = (cur + 1) % pts.length;
+        guard++;
+      }
+      if (toRemove.isEmpty) {
+        pts[i] = tc.corner;
+        _selVertex = i;
+      } else {
+        final next = <LatLng>[];
+        bool inserted = false;
+        for (int idx = 0; idx < pts.length; idx++) {
+          if (toRemove.contains(idx)) {
+            if (!inserted) {
+              next.add(tc.corner);
+              _selVertex = next.length - 1;
+              inserted = true;
+            }
+          } else {
+            next.add(pts[idx]);
+          }
+        }
+        pts..clear()..addAll(next);
+      }
+      _areaEditPts..clear()..addAll(pts);
+    });
+    _showMsg('Corner straightened (${tc.offsetFt.toStringAsFixed(2)} ft shift applied).');
+  }
+
   Widget _buildVertexMover() {
     // FIX66: green teardrop mover handle + red x delete for the selected corner
     final i = _selVertex;
@@ -5605,6 +5731,51 @@ class MapPageState extends State<MapPage> {
                       ),
                     ),
                   if (!_vertexDragging)
+            Builder(builder: (context) {
+              final isPlot = _tool == 'plot' && _plotRing.length >= 3;
+              final ring = isPlot ? _plotRing : _areaEditPts;
+              final closed = isPlot || (_tool == 'area' && _areaEditPts.length >= 3);
+              final tc = _computeTrueCorner(ring, i, closed: closed);
+              if (tc == null) return const SizedBox.shrink();
+              final csp = _map.camera.latLngToScreenPoint(tc.corner);
+              final cv = Offset(csp.x.toDouble(), csp.y.toDouble());
+              return Positioned(
+                left: cv.dx - 78,
+                top: cv.dy + 14,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!isPlot)
+                      GestureDetector(
+                        onTap: _applyTrueCornerSnap,
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(color: SurveyTheme.fixedGreen, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
+                          child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.crop_square, size: 15, color: Colors.white), SizedBox(width: 4), Text('Fix Corner', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800))]),
+                        ),
+                      ),
+                    if (!isPlot) const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: () {
+                        _safeSetState(() {
+                          _cogoTarget = tc.corner;
+                          _cogoLabel = 'TRUE CORNER';
+                        });
+                        _showMsg('Stakeout set to True Corner (+${tc.offsetFt.toStringAsFixed(2)} ft).');
+                      },
+                      child: Container(
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(color: SurveyTheme.cyan, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
+                        child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.flag, size: 15, color: Colors.black), SizedBox(width: 4), Text('Stake', style: TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800))]),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          if (!_vertexDragging)
                     Positioned(
                       left: v.dx - 24,
                       top: v.dy - 24 - 38,
