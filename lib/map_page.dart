@@ -5627,35 +5627,70 @@ class MapPageState extends State<MapPage> {
     if (!closed && (selIdx == 0 || selIdx == n - 1)) return null;
     int prevIdx(int idx) => (idx - 1 + n) % n;
     int nextIdx(int idx) => (idx + 1) % n;
-    int l2 = selIdx, l1 = prevIdx(l2), stepsL = 0;
-    while (stepsL < 3 && (closed || l1 > 0)) {
-      if (_utmDistPts(ring[l1], ring[l2]) >= 4.5) break;
+
+    int l2 = selIdx;
+    int l1 = prevIdx(l2);
+    int stepsL = 0;
+    while (stepsL < 4 && (closed || l1 > 0)) {
+      if (_utmDistPts(ring[l1], ring[l2]) >= 2.2) break;
       final cand = prevIdx(l1);
       if (cand == selIdx || (!closed && cand >= l1)) break;
-      l2 = l1; l1 = cand; stepsL++;
+      l2 = l1;
+      l1 = cand;
+      stepsL++;
     }
-    int r1 = selIdx, r2 = nextIdx(r1), stepsR = 0;
-    while (stepsR < 3 && (closed || r2 < n - 1)) {
-      if (_utmDistPts(ring[r1], ring[r2]) >= 4.5) break;
+
+    int r1 = selIdx;
+    int r2 = nextIdx(r1);
+    int stepsR = 0;
+    while (stepsR < 4 && (closed || r2 < n - 1)) {
+      if (_utmDistPts(ring[r1], ring[r2]) >= 2.2) break;
       final cand = nextIdx(r2);
       if (cand == selIdx || (!closed && cand <= r2)) break;
-      r1 = r2; r2 = cand; stepsR++;
+      r1 = r2;
+      r2 = cand;
+      stepsR++;
     }
+
+    if (stepsR == 0 && (closed || nextIdx(r2) > r2)) {
+      final afterR2 = nextIdx(r2);
+      if (afterR2 != l1 && _utmDistPts(ring[r1], ring[r2]) < 2.2 && _utmDistPts(ring[r2], ring[afterR2]) >= 2.2) {
+        r1 = r2;
+        r2 = afterR2;
+      }
+    }
+    if (stepsL == 0 && (closed || prevIdx(l1) < l1)) {
+      final beforeL1 = prevIdx(l1);
+      if (beforeL1 != r2 && _utmDistPts(ring[l1], ring[l2]) < 2.2 && _utmDistPts(ring[beforeL1], ring[l1]) >= 2.2) {
+        l2 = l1;
+        l1 = beforeL1;
+      }
+    }
+
     if (l1 == r2 || (l2 == r2 && l1 == r1)) return null;
+
     final uL1 = SurveyUnits.latLonToUtm(ring[l1].latitude, ring[l1].longitude);
     final uL2 = SurveyUnits.latLonToUtm(ring[l2].latitude, ring[l2].longitude);
     final uR2 = SurveyUnits.latLonToUtm(ring[r2].latitude, ring[r2].longitude);
     final uR1 = SurveyUnits.latLonToUtm(ring[r1].latitude, ring[r1].longitude);
+
     final dx1 = uL2[0] - uL1[0], dy1 = uL2[1] - uL1[1];
     final dx2 = uR1[0] - uR2[0], dy2 = uR1[1] - uR2[1];
     final denom = dx1 * dy2 - dy1 * dx2;
     if (denom.abs() < 1e-6) return null;
+
     final t = ((uR2[0] - uL1[0]) * dy2 - (uR2[1] - uL1[1]) * dx2) / denom;
     final ll = SurveyUnits.utmToLatLon(uL1[0] + t * dx1, uL1[1] + t * dy1);
     final corner = LatLng(ll[0], ll[1]);
     final offM = _utmDistPts(ring[selIdx], corner);
     if (offM < 0.03 || offM > 80.0) return null;
-    return (corner: corner, leftIdx: l2, rightIdx: r1, offsetFt: offM * 3.280839895);
+
+    return (
+      corner: corner,
+      leftIdx: l2,
+      rightIdx: r1,
+      offsetFt: offM * 3.280839895,
+    );
   }
 
   void _applyTrueCornerSnap() {
