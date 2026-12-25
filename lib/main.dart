@@ -3450,7 +3450,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                               child: Text(active ? 'Reload' : 'Open'),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.delete, color: Colors.red),
+                              icon: const Icon(Icons.delete_outlined, color: Colors.red),
                               tooltip: 'Delete survey',
                               onPressed: () async {
                                 if (await _projectIsLocked(sv.key)) {
@@ -5195,7 +5195,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               children: [
                 SwitchListTile(
                   secondary:
-                      const Icon(Icons.timeline, color: Colors.greenAccent),
+                      const Icon(Icons.timeline_outlined, color: Colors.greenAccent),
                   title: const Text('Track Recording',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text('${_track.length} track points'),
@@ -5213,7 +5213,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.tune, color: Colors.cyanAccent),
+                  leading: const Icon(Icons.tune_outlined, color: Colors.cyanAccent),
                   title: const Text('Track Settings'),
                   onTap: () {
                     Navigator.pop(ctx);
@@ -5423,7 +5423,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                                 if (!pickForStakeout && !_projectLocked)
                                   IconButton(
                                     icon: const Icon(
-                                      Icons.delete,
+                                      Icons.delete_outlined,
                                       color: Colors.red,
                                     ),
                                     tooltip: 'Delete point',
@@ -7046,7 +7046,7 @@ Future<Directory> _projectMapsDir(String project) async {
                           children: [
                             IconButton(
                               tooltip: 'Edit profile',
-                              icon: const Icon(Icons.edit, size: 18),
+                              icon: const Icon(Icons.edit_outlined, size: 18),
                               onPressed: _ntripWanted
                                   ? null
                                   : () async {
@@ -8244,8 +8244,8 @@ Future<Directory> _projectMapsDir(String project) async {
                 _dockButton(
                     Icons.add_location_alt, 'Record', _recordCurrentPoint,
                     primary: true),
-                _dockButton(Icons.file_open, 'Import', _openImportChooser),
-                _dockButton(Icons.apps, 'Menu', _openMenuSheet),
+                _dockButton(Icons.file_open_outlined, 'Import', _openImportChooser),
+                _dockButton(Icons.grid_view_outlined, 'Menu', _openMenuSheet),
               ],
             ),
           ),
@@ -8398,13 +8398,13 @@ Future<Directory> _projectMapsDir(String project) async {
         _menuTile(ctx, Icons.save_alt, 'Export Files', _showExportProjectDialog),
         _menuTile(ctx, Icons.share, 'Share project', _shareProject),
         _menuTile(ctx, Icons.architecture, 'Plot Partition', _openCogo),
-        _menuTile(ctx, Icons.timeline, 'Line stakeout', _openLineStakeout),
+        _menuTile(ctx, Icons.timeline_outlined, 'Line stakeout', _openLineStakeout),
         _menuTile(ctx, Icons.auto_mode, 'Auto-Topo recording', _openAutoTopo),
         ]),
         _sheetHeader('Record and edit'),
         _tileGrid([
-        _menuTile(ctx, Icons.polyline, 'Record feature', _showFeatureDialog),
-        _menuTile(ctx, Icons.timeline, 'Track recording', _showTrackDrawerSheet),
+        _menuTile(ctx, Icons.polyline_outlined, 'Record feature', _showFeatureDialog),
+        _menuTile(ctx, Icons.timeline_outlined, 'Track recording', _showTrackDrawerSheet),
         _menuTile(ctx, Icons.photo_camera, 'Geotagged photo', _captureGeotaggedPhoto),
         if (!_projectLocked) ...[
           _menuTile(ctx, Icons.add_circle_outline, 'Add point on map',

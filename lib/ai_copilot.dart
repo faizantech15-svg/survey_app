@@ -858,7 +858,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(
                   tooltip: 'Read aloud',
-                  icon: Icon(_tts ? Icons.volume_up : Icons.volume_off),
+                  icon: Icon(_tts ? Icons.volume_up_outlined : Icons.volume_off_outlined),
                   onPressed: () => setState(() => _tts = !_tts)),
             ]),
           ),

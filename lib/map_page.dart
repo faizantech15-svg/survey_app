@@ -1503,7 +1503,7 @@ class _ImportSheet extends StatelessWidget {
             const SizedBox(height: 10),
             _tile(
               context,
-              icon: Icons.file_open,
+              icon: Icons.file_open_outlined,
               color: SurveyTheme.cyan,
               title: 'Any Supported File (Auto-Detect)',
               subtitle:
@@ -2468,7 +2468,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                                 }())),
                                 DataCell(Checkbox(value: _pairs[i].active, onChanged: (v) => setState(() { final p = _pairs[i]; _pairs[i] = DxfControlPair(source: p.source, target: p.target, active: v ?? true); }))),
                                 DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
-                                  IconButton(tooltip: 'Edit GCP', visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit, size: 17), onPressed: () => _editPair(i)),
+                                  IconButton(tooltip: 'Edit GCP', visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _editPair(i)),
                                   IconButton(tooltip: 'Delete GCP', visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, size: 17), onPressed: () => setState(() { _pairs.removeAt(i); _error = null; })),
                                 ])),
                               ]),
@@ -2602,7 +2602,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                       Expanded(
                         child: FilledButton.icon(
                           onPressed: canApply ? _apply : null,
-                          icon: const Icon(Icons.check_circle, size: 18),
+                          icon: const Icon(Icons.check_circle_outlined, size: 18),
                           label: Text(
                             canApply
                                 ? 'Apply & View on Map'
@@ -4409,7 +4409,7 @@ class MapPageState extends State<MapPage> {
             _rubberOption(
               ctx,
               2,
-              Icons.polyline,
+              Icons.polyline_outlined,
               SurveyTheme.fixedGreen,
               'Plot Corners',
               '15 ft snap to file corners',
@@ -4879,7 +4879,7 @@ class MapPageState extends State<MapPage> {
                                             IconButton(
                                               tooltip: 'Zoom to layer',
                                               icon: const Icon(
-                                                Icons.center_focus_strong,
+                                                Icons.center_focus_strong_outlined,
                                                 color: SurveyTheme.cyan,
                                                 size: 21,
                                               ),
@@ -4895,7 +4895,7 @@ class MapPageState extends State<MapPage> {
                                             IconButton(
                                               tooltip: 'Georeference',
                                               icon: const Icon(
-                                                Icons.tune,
+                                                Icons.tune_outlined,
                                                 color: SurveyTheme.cyan,
                                                 size: 21,
                                               ),

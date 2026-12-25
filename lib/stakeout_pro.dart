@@ -212,7 +212,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
                       const BoxConstraints(minWidth: 48, minHeight: 48),
                   padding: const EdgeInsets.all(12),
                   onPressed: () => setState(() => _muted = !_muted),
-                  icon: Icon(_muted ? Icons.volume_off : Icons.volume_up)),
+                  icon: Icon(_muted ? Icons.volume_off_outlined : Icons.volume_up_outlined)),
               IconButton(
                   tooltip: 'Stop stakeout',
                   constraints:
