@@ -50,13 +50,14 @@ class RtcmBaseStationParser {
       if (_buffer.length < frameLength) break;
 
       final frame = _buffer.sublist(0, frameLength);
-      _buffer.removeRange(0, frameLength);
       if (_crc24q(frame, frameLength - 3) !=
           ((frame[frameLength - 3] << 16) |
               (frame[frameLength - 2] << 8) |
               frame[frameLength - 1])) {
+        _buffer.removeAt(0); // false sync: a real frame may start inside
         continue;
       }
+      _buffer.removeRange(0, frameLength);
 
       final payload = Uint8List.fromList(frame.sublist(3, frameLength - 3));
       if (payload.length * 8 < 152) continue;
