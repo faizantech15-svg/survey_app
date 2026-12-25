@@ -2826,6 +2826,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
               ),
+
               onPositionChanged: (cam, _) {
                 _center = cam.center;
                 _zoom = cam.zoom;
@@ -3293,6 +3294,7 @@ class MapPageState extends State<MapPage> {
   late String _tool; // '', 'rubber', 'dist', 'area', 'plot', 'stakeout'
   int? _stakeIdx;
   LatLng? _cogoTarget;
+  LatLng? _droppedCornerPin;
   String? _cogoLabel;
 
   int _lastFocusNonce = 0;
@@ -6463,11 +6465,39 @@ class MapPageState extends State<MapPage> {
                 }
                 _notifyCameraHud();
               },
-              onTap: (_, pt) => _handleMapTap(pt),
+              onTap: (_, pt) {
+                if (!_addingPoint &&
+                    _movingPointIdx == null &&
+                    (_tool == '' || _tool == 'inspect')) {
+                  final snapped = _snapTapPoint(pt);
+                  _safeSetState(() {
+                    _droppedCornerPin = snapped;
+                  });
+                  return;
+                }
+                _handleMapTap(pt);
+              },
             ),
             children: _buildMapLayers(),
           ),
         ),
+        if (_droppedCornerPin != null)
+          MarkerLayer(
+            markers: [
+              Marker(
+                point: _droppedCornerPin!,
+                width: 44,
+                height: 44,
+                alignment: Alignment.topCenter,
+                child: const Icon(
+                  Icons.location_on,
+                  color: Color(0xFFEA4335),
+                  size: 40,
+                  shadows: [Shadow(blurRadius: 8, color: Colors.black87)],
+                ),
+              ),
+            ],
+          ),
         _buildVertexMover(), // FIX66
         Positioned(
           top: 10,
@@ -6475,6 +6505,90 @@ class MapPageState extends State<MapPage> {
           right: 10,
           child: _buildTopHud(),
         ),
+        if (_droppedCornerPin != null && _tool != 'stakeout')
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 92,
+            child: Material(
+              color: const Color(0xF20D1520),
+              borderRadius: BorderRadius.circular(16),
+              elevation: 10,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFF4285F4), width: 1.3),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0x33EA4335),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.location_on, color: Color(0xFFEA4335), size: 22),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Plot Corner Pin',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _roverLatLng != null
+                                ? 'Distance: ${const Distance().as(LengthUnit.Meter, _roverLatLng!, _droppedCornerPin!).toStringAsFixed(2)} m (${(const Distance().as(LengthUnit.Meter, _roverLatLng!, _droppedCornerPin!) * 3.280839895).toStringAsFixed(1)} ft)'
+                                : '${_droppedCornerPin!.latitude.toStringAsFixed(6)}, ${_droppedCornerPin!.longitude.toStringAsFixed(6)}',
+                            style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF1A73E8),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                      ),
+                      onPressed: () {
+                        final target = _droppedCornerPin!;
+                        _safeSetState(() {
+                          _tool = 'stakeout';
+                          _stakeIdx = null;
+                          _cogoTarget = target;
+                          _cogoLabel = 'Plot Corner';
+                          _droppedCornerPin = null;
+                        });
+                      },
+                      icon: const Icon(Icons.navigation, size: 17),
+                      label: const Text(
+                        'Navigate',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _safeSetState(() => _droppedCornerPin = null),
+                      icon: const Icon(Icons.close, color: Colors.white60, size: 19),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         if (_tool == 'stakeout' && _stakeTarget != null)
           Positioned(
             top: widget.projectLocked ? 44 : 8,
