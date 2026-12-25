@@ -5244,24 +5244,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-  Future<void> _showAboutDialog() async {
-    showAboutDialog(
-      context: context,
-      applicationName: 'M.F PLUS',
-      applicationVersion: '2.4.0',
-      applicationIcon: const Icon(
-        Icons.satellite_alt,
-        color: Colors.cyanAccent,
-        size: 36,
-      ),
-      children: const [
-        Text(
-          'Professional GNSS RTK Land Survey & Digital Mapping Solution. '
-          'Built for high-accuracy field measurement, boundary stakeout, and cadastral mapping.',
-        ),
-      ],
-    );
-  }
 
   void _startStakeout(int i) {
     setState(() {
@@ -5580,7 +5562,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 Navigator.pop(ctx);
                 _speak('COGO target set.');
               },
-              child: const Text('Stakeout'),
+              child: const Text('Navigate'),
             ),
           ],
         ),
@@ -8385,6 +8367,71 @@ Future<Directory> _projectMapsDir(String project) async {
         ]);
   }
 
+  void _showUserManualDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: SurveyTheme.bgElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: Color(0x4438BDF8)),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.menu_book_outlined, color: SurveyTheme.cyan, size: 22),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'M.F PLUS — User Manual',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: const SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _ManualStep(
+                step: '1. Live Location & Satellite',
+                desc: 'ऊपर दिए गए स्टेटस बार पर टैप करके अपना डिवाइस कनेक्ट करें। जब FIXED दिखे, तब सबसे सटीक रीडिंग मिलती है।',
+              ),
+              SizedBox(height: 12),
+              _ManualStep(
+                step: '2. Map Import & Align (नक्शा बैठाना)',
+                desc: 'नीचे Files बटन से अपना नक्शा खोलें और Align Map विकल्प से नक्शे के कम से कम 2 कोनों को सैटेलाइट मैप से मिलाएं।',
+              ),
+              SizedBox(height: 12),
+              _ManualStep(
+                step: '3. Corner Navigation (कोने पर जाना)',
+                desc: 'नक्शे को ज़ूम करके किसी भी प्लॉट के कोने पर टैप करें और नीला Navigate बटन दबाएं। तीर और दूरी देखकर खूंटी गाड़ें।',
+              ),
+              SizedBox(height: 12),
+              _ManualStep(
+                step: '4. Area & Jarib-Kadi (रकबा और पैमाना)',
+                desc: 'बिहार मानक: 1 जरीब = 66 फीट = 100 कड़ी | 1 कट्ठा = 4.366 डिसमिल (1901.83 वर्ग फीट)।',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Close',
+              style: TextStyle(color: SurveyTheme.cyan, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _openMenuSheet() => _openSheet((ctx) => [
         _sheetHeader('Project: $_projectName'),
         _tileGrid([
@@ -8438,7 +8485,7 @@ Future<Directory> _projectMapsDir(String project) async {
         ]),
         _sheetHeader('System'),
         _tileGrid([
-        _menuTile(ctx, Icons.info_outline, 'About', _showAboutDialog),
+        _menuTile(ctx, Icons.info_outline, 'About', _showUserManualDialog),
         ]),
       ]);
 
@@ -8828,6 +8875,46 @@ class _TowerSignalBars extends StatelessWidget {
             ),
           );
         }),
+      ),
+    );
+  }
+}
+
+class _ManualStep extends StatelessWidget {
+  final String step;
+  final String desc;
+  const _ManualStep({required this.step, required this.desc});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: SurveyTheme.surfaceCard,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            step,
+            style: const TextStyle(
+              color: SurveyTheme.cyan,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            desc,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+        ],
       ),
     );
   }
