@@ -6445,10 +6445,13 @@ Future<Directory> _projectMapsDir(String project) async {
                   targetEasting = startUtm[1] + dx * input;
                   targetNorthing = startUtm[0] + dy * input;
                 }
-                final latLon = SurveyUnits.utmToLatLon(
-                  targetNorthing,
-                  targetEasting,
-                );
+                final latLon = (() {
+                  try {
+                    return SurveyUnits.utmToLatLon(targetNorthing, targetEasting);
+                  } catch (_) {
+                    return [double.nan, double.nan];
+                  }
+                })();
                 if (!latLon[0].isFinite || !latLon[1].isFinite) {
                   _toast('COGO produced an invalid coordinate');
                   return;
@@ -6558,13 +6561,19 @@ Future<Directory> _projectMapsDir(String project) async {
                     _toast('Latitude/longitude is out of range');
                     return;
                   }
-                  final utm = SurveyUnits.latLonToUtm(a, b);
+                  final utm = (() {
+                    try { return SurveyUnits.latLonToUtm(a, b); }
+                    catch (_) { return [double.nan, double.nan]; }
+                  })();
                   update(() {
                     output = 'Northing: ${utm[0].toStringAsFixed(3)} m\n'
                         'Easting: ${utm[1].toStringAsFixed(3)} m';
                   });
                 } else {
-                  final latLon = SurveyUnits.utmToLatLon(a, b);
+                  final latLon = (() {
+                    try { return SurveyUnits.utmToLatLon(a, b); }
+                    catch (_) { return [double.nan, double.nan]; }
+                  })();
                   if (!latLon[0].isFinite ||
                       !latLon[1].isFinite ||
                       latLon[0].abs() > 90 ||
