@@ -6859,7 +6859,13 @@ Future<Directory> _projectMapsDir(String project) async {
                 await _toggleRoverConnection();
                 if (ctx.mounted) updateDialog(() {});
               },
-              child: Text(_roverConnected ? 'Disconnect' : 'Connect'),
+              child: Text(
+                _roverConnected
+                    ? 'Disconnect'
+                    : (_btConnecting || (_btReconnectTimer?.isActive ?? false))
+                        ? 'Cancel'
+                        : 'Connect',
+              ),
             ),
           ],
         ),
