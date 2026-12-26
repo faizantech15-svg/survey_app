@@ -5227,7 +5227,6 @@ class _CompactVectorPainter extends CustomPainter {
                 ? (lowPowerMode ? 1.2 : 0.75)
                 : 0.0;
     final double minPxSq = minPx * minPx;
-    final double minDiagSkip = zoom < 14.0 ? 0.5 : 0.0; // FIX66
 
     final candidateIds = dataset.lineIndex.query(qWest, qSouth, qEast, qNorth);
     final verts = tier.vertices;
