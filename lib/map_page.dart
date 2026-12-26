@@ -5650,10 +5650,13 @@ class MapPageState extends State<MapPage> {
     Color color,
     int index,
   ) {
-    final latRad = (start.latitude + end.latitude) * 0.5 * math.pi / 180.0;
-    final dx = (end.longitude - start.longitude) * math.cos(latRad);
-    final dy = -(end.latitude - start.latitude);
-    var angle = math.atan2(dy, dx) - _currentRotation * math.pi / 180.0;
+    // Use planar UTM 45N (E, N) for both angle and distance so the label
+    // and polyline agree exactly, with no cos(lat) degree approximation.
+    final utmStart = SurveyUnits.latLonToUtm(start.latitude, start.longitude);
+    final utmEnd = SurveyUnits.latLonToUtm(end.latitude, end.longitude);
+    final dE = utmEnd[1] - utmStart[1];
+    final dN = utmEnd[0] - utmStart[0];
+    var angle = math.atan2(-dN, dE) - _currentRotation * math.pi / 180.0;
     while (angle > math.pi) angle -= 2 * math.pi;
     while (angle < -math.pi) angle += 2 * math.pi;
     if (angle > math.pi / 2) angle -= math.pi;
