@@ -4587,7 +4587,7 @@ class MapPageState extends State<MapPage> {
               const SizedBox(height: 10),
               ListTile(
                 dense: true,
-                leading: const Icon(Icons.flag, color: SurveyTheme.warnOrange),
+                leading: const Icon(Icons.flag, color: SurveyTheme.cyan),
                 title: const Text('Stakeout to this Point'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -5363,7 +5363,7 @@ class MapPageState extends State<MapPage> {
           polylines: [
             Polyline(
               points: [rover, stakeTarget],
-              color: SurveyTheme.warnOrange,
+              color: SurveyTheme.cyan,
               strokeWidth: 3.0,
               pattern: StrokePattern.dashed(segments: const [12, 8]),
             ),
@@ -5384,7 +5384,7 @@ class MapPageState extends State<MapPage> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
-                      color: SurveyTheme.warnOrange,
+                      color: SurveyTheme.cyan,
                       borderRadius: BorderRadius.circular(5),
                     ),
                     child: Text(
@@ -5399,7 +5399,7 @@ class MapPageState extends State<MapPage> {
                     ),
                   ),
                   const Icon(Icons.flag,
-                      color: SurveyTheme.warnOrange, size: 24),
+                      color: SurveyTheme.cyan, size: 24),
                 ],
               ),
             ),
@@ -5436,7 +5436,7 @@ class MapPageState extends State<MapPage> {
                           ),
                           decoration: BoxDecoration(
                             color: _stakeIdx == i
-                                ? SurveyTheme.warnOrange
+                                ? SurveyTheme.cyan
                                 : const Color(0xCC090E16),
                             borderRadius: BorderRadius.circular(4),
                             border: Border.all(
@@ -5531,8 +5531,8 @@ class MapPageState extends State<MapPage> {
             CircleMarker(
               point: _searchHighlight!,
               radius: 18,
-              color: SurveyTheme.warnOrange.withOpacity(0.22),
-              borderColor: SurveyTheme.warnOrange,
+              color: SurveyTheme.cyan.withOpacity(0.22),
+              borderColor: SurveyTheme.cyan,
               borderStrokeWidth: 2.5,
             ),
           ],

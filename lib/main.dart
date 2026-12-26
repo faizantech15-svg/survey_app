@@ -8151,7 +8151,7 @@ Future<Directory> _projectMapsDir(String project) async {
                           if (SiteCalibration.active)
                             const Text('CAL  ',
                                 style: TextStyle(
-                                    color: SurveyTheme.warnOrange,
+                                    color: SurveyTheme.cyan,
                                     fontWeight: FontWeight.w900)),
                           const Icon(Icons.expand_more,
                               color: SurveyTheme.textMuted),

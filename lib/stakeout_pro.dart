@@ -188,7 +188,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
       decoration: SurveyTheme.glassPanel(
           color: const Color(0xF2090E16),
           borderColor:
-              _locked ? SurveyTheme.fixedGreen : SurveyTheme.warnOrange,
+              _locked ? SurveyTheme.fixedGreen : SurveyTheme.cyan,
           borderWidth: 2),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -196,7 +196,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
           Row(
             children: [
               Expanded(
-                child: Text('Stakeout: ${widget.label}',
+                child: Text('Navigate: ${widget.label}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
