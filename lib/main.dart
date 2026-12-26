@@ -8254,6 +8254,15 @@ Future<Directory> _projectMapsDir(String project) async {
                     children: [
                       Row(
                         children: [
+                      Builder(
+                        builder: (ctx) => IconButton(
+                          icon: const Icon(Icons.menu, size: 22, color: Colors.white),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          tooltip: 'Menu',
+                          onPressed: () => Scaffold.of(ctx).openDrawer(),
+                        ),
+                      ),
                       Icon(
                           _usbDisconnected
                               ? Icons.usb_off
