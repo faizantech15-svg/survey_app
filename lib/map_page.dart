@@ -3293,6 +3293,7 @@ class MapPageState extends State<MapPage> {
   // Stakeout
   late String _tool; // '', 'rubber', 'dist', 'area', 'plot', 'stakeout'
   int? _stakeIdx;
+  int _savedCount = 0;
   LatLng? _cogoTarget;
   String? _cogoLabel;
 
@@ -3302,6 +3303,7 @@ class MapPageState extends State<MapPage> {
   void initState() {
     super.initState();
     _tool = widget.initialTool;
+    _savedCount = widget.savedPoints.length;
     _stakeIdx = widget.initialStakeoutIndex;
     _cogoTarget = widget.customStakeoutTarget;
     _cogoLabel = widget.customStakeoutLabel;
@@ -3325,6 +3327,14 @@ class MapPageState extends State<MapPage> {
   @override
   void didUpdateWidget(covariant MapPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // The list is mutated in place, so compare with the remembered length.
+    if (widget.savedPoints.length < _savedCount &&
+        _tool == 'stakeout' &&
+        _stakeIdx != null) {
+      _stakeIdx = null;
+      _tool = '';
+    }
+    _savedCount = widget.savedPoints.length;
     if (!identical(oldWidget.fixListenable, widget.fixListenable)) {
       oldWidget.fixListenable?.removeListener(_onFixTick);
       widget.fixListenable?.addListener(_onFixTick);
@@ -3668,10 +3678,10 @@ class MapPageState extends State<MapPage> {
     return best;
   }
 
-  LatLng _snapTapPoint(LatLng raw, {int? excludeIdx}) {
+  LatLng _snapTapPoint(LatLng raw, {int? excludeIdx, double px = 12}) {
     if (!_snapEnabled) return raw;
     LatLng? best;
-    final tolerance = _magnetMeters(raw, 12); // 12 px, capped at 15 ft
+    final tolerance = _magnetMeters(raw, px); // capped at 15 ft
     var bestD = tolerance;
     for (var i = 0; i < widget.savedPoints.length; i++) {
       if (i == excludeIdx) continue;
@@ -4586,8 +4596,8 @@ class MapPageState extends State<MapPage> {
               const SizedBox(height: 10),
               ListTile(
                 dense: true,
-                leading: const Icon(Icons.flag, color: SurveyTheme.cyan),
-                title: const Text('Stakeout to this Point'),
+                leading: const Icon(Icons.near_me, color: SurveyTheme.cyan),
+                title: const Text('Navigate to this Point'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _safeSetState(() {
@@ -5401,7 +5411,7 @@ class MapPageState extends State<MapPage> {
                       ),
                     ),
                   ),
-                  const Icon(Icons.flag,
+                  const Icon(Icons.location_on,
                       color: SurveyTheme.cyan, size: 24),
                 ],
               ),
@@ -5937,7 +5947,7 @@ class MapPageState extends State<MapPage> {
                         height: 48,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(color: SurveyTheme.cyan, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
-                        child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.flag, size: 15, color: Colors.black), SizedBox(width: 4), Text('Stake', style: TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800))]),
+                        child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.near_me, size: 15, color: Colors.black), SizedBox(width: 4), Text('Navigate', style: TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800))]),
                       ),
                     ),
                   ],
@@ -6504,7 +6514,7 @@ class MapPageState extends State<MapPage> {
                     !_pickingMovePoint &&
                     !_pickingDeletePoint &&
                     _movingPointIdx == null) {
-                  final corner = _snapTapPoint(pt);
+                  final corner = _snapTapPoint(pt, px: 24);
                   if (corner != pt) {
                     _safeSetState(() {
                       _tool = 'stakeout';

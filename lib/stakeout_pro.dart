@@ -280,7 +280,21 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, box) {
+          // Short (landscape) screens: scroll the cards, no bullseye.
+          if (box.maxHeight < 340) {
+            return Align(
+              alignment: Alignment.topLeft,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [_banner(), const SizedBox(height: 6), _tripCard()],
+                ),
+              ),
+            );
+          }
+          return Column(
         children: [
           Align(alignment: Alignment.centerLeft, child: _banner()),
           Expanded(
@@ -309,6 +323,8 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
             ),
           ),
         ],
+      );
+        },
       );
 }
 

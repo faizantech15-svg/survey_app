@@ -8413,11 +8413,11 @@ Future<Directory> _projectMapsDir(String project) async {
         _tileGrid([
           _menuTile(ctx, Icons.create_new_folder, 'New Project', _createSurvey),
           _menuTile(ctx, Icons.folder_open, 'Projects', _openSurveyManager),
-          _menuTile(ctx, Icons.list_alt, 'Saved Pts', _openPointsDatabase),
+          _menuTile(ctx, Icons.location_on, 'Saved Pts', _openPointsDatabase),
           _menuTile(ctx, Icons.save_alt, 'Export', _showExportProjectDialog),
           _menuTile(ctx, Icons.share, 'Share', _shareProject),
           _menuTile(ctx, Icons.call_split, 'Plot Partition', _openCogo),
-          _menuTile(ctx, Icons.linear_scale, 'Line Guide', _openLineStakeout),
+          _menuTile(ctx, Icons.signpost, 'Line Guide', _openLineStakeout),
           _menuTile(
               ctx, Icons.polyline, 'Record Area/Line', _showFeatureDialog),
           _menuTile(
@@ -8449,9 +8449,9 @@ Future<Directory> _projectMapsDir(String project) async {
         _sheetHeader('Advanced Setup'),
         _tileGrid([
           _menuTile(ctx, Icons.satellite_alt, 'GNSS Setup', _openGnssSheet),
-          _menuTile(ctx, Icons.tune, 'Calibration', _openCalibrationSheet),
+          _menuTile(ctx, Icons.explore, 'Calibration', _openCalibrationSheet),
           _menuTile(
-              ctx, Icons.swap_horiz, 'Coord Convert', _showCoordinateConverter),
+              ctx, Icons.public, 'Coord Convert', _showCoordinateConverter),
           _menuTile(ctx, Icons.auto_mode, 'Auto-Topo', _openAutoTopo),
           _menuTile(ctx, Icons.timeline, 'Track Log', _showTrackDrawerSheet),
           _menuTile(

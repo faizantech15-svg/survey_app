@@ -359,7 +359,7 @@ class _CogoPageState extends State<CogoPage> {
               dense: true,
               title: Text('${i + 1}) ${ok.points[i].text}'),
               trailing: IconButton(
-                icon: const Icon(Icons.flag),
+                icon: const Icon(Icons.near_me),
                 tooltip: 'Stakeout',
                 onPressed: () {
                   final e = _named([ok.points[i]]).first;
