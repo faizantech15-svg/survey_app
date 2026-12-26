@@ -1627,7 +1627,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   final GlobalKey _sourceKey = GlobalKey();
   final List<DxfControlPair> _pairs = [];
   GeorefModel? _chosenModel; // null = automatic model by active GCP count
-  bool _showGcpTable = true;
+  bool _showGcpTable = false;
+  bool _showAdjustPanel = false;
   bool _editingActive = true;
 
   List<DxfControlPair> get _activePairs => _pairs.where((p) => p.active).toList(growable: false);
@@ -2500,28 +2501,51 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.opacity,
-                          size: 16, color: SurveyTheme.cyan),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Opacity ${(_overlayOpacity * 100).round()}%',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
+                  InkWell(
+                    onTap: () => setState(() => _showAdjustPanel = !_showAdjustPanel),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.tune, size: 16, color: SurveyTheme.cyan),
+                          const SizedBox(width: 6),
+                          const Text('Adjust opacity / rotation',
+                              style: TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700)),
+                          const Spacer(),
+                          Icon(
+                              _showAdjustPanel
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                              size: 18),
+                        ],
                       ),
-                      Expanded(
-                        child: Slider(
-                          value: _overlayOpacity,
-                          min: 0.10,
-                          max: 1.0,
-                          onChanged: (v) => setState(() => _overlayOpacity = v),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
+                  if (_showAdjustPanel) ...[
+                    Row(
+                      children: [
+                        const Icon(Icons.opacity,
+                            size: 16, color: SurveyTheme.cyan),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Opacity ${(_overlayOpacity * 100).round()}%',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            value: _overlayOpacity,
+                            min: 0.10,
+                            max: 1.0,
+                            onChanged: (v) =>
+                                setState(() => _overlayOpacity = v),
+                          ),
+                        ),
+                      ],
+                    ),
                   if (fit != null)
                     Row(
                       children: [
@@ -2561,6 +2585,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                           ),
                       ],
                     ),
+                  ],
                   if (_pairs.isNotEmpty)
                     SizedBox(
                       height: 30,
