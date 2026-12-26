@@ -3609,7 +3609,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (ok != true || !mounted) return;
     }
     final guardOn = SiteCalibration.fixedGuard;
-    bool good(GnssFix f) => _isRtkFixed && f.fixQuality == 4;
+    bool good(GnssFix f) =>
+        _isRtkFixed &&
+        f.fixQuality == 4 &&
+        f.hasMeasuredAccuracy &&
+        f.hAcc <= SiteCalibration.maxHrms;
     // The dialog above already covers a missing fix; this covers high HRMS.
     final weak = guardOn && !good(fix);
     if (weak && !guard.needsConfirm) {
@@ -6225,6 +6229,10 @@ Future<Directory> _projectMapsDir(String project) async {
   }
 
   void _openCogoCalculator() {
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
     if (_savedPoints.length < 2) {
       _toast('At least two saved points are required for COGO');
       return;
