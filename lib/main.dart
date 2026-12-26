@@ -8666,15 +8666,8 @@ Future<Directory> _projectMapsDir(String project) async {
         _sheetHeader('Project: $_projectName'),
         _sheetHeader('Field Tools'),
         _tileGrid([
-          _menuTile(ctx, Icons.create_new_folder, 'New Project', _createSurvey),
-          _menuTile(ctx, Icons.folder_open, 'Projects', _openSurveyManager),
-          _menuTile(ctx, Icons.location_on, 'Saved Pts', _openPointsDatabase),
-          _menuTile(ctx, Icons.save_alt, 'Export', _showExportProjectDialog),
-          _menuTile(ctx, Icons.share, 'Share', _shareProject),
           _menuTile(ctx, Icons.call_split, 'Plot Partition', _openCogo),
           _menuTile(ctx, Icons.signpost, 'Line Guide', _openLineStakeout),
-          _menuTile(
-              ctx, Icons.polyline, 'Record Area/Line', _showFeatureDialog),
           _menuTile(
               ctx, Icons.calculate, 'Area Calculator', _showAreaCalculator),
           _menuTile(
@@ -8689,11 +8682,6 @@ Future<Directory> _projectMapsDir(String project) async {
             map.toggleSnap();
             _toast(map.snapEnabled ? 'Snap ON' : 'Snap OFF');
           }),
-          _menuTile(ctx, Icons.zoom_out_map, 'Zoom All',
-              () => _mapKey.currentState?.zoomToExtents()),
-          _menuTile(ctx, Icons.search, 'Search', _showSearchDialog),
-          _menuTile(
-              ctx, Icons.assignment, 'Project Info', _showProjectAttributes),
           if (!_projectLocked) ...[
             _menuTile(ctx, Icons.add_location_alt, 'Add Point',
                 () => _mapKey.currentState?.startPointEdit('add')),
@@ -8703,20 +8691,10 @@ Future<Directory> _projectMapsDir(String project) async {
         ]),
         _sheetHeader('Advanced Setup'),
         _tileGrid([
-          _menuTile(ctx, Icons.satellite_alt, 'GNSS Setup', _openGnssSheet),
           _menuTile(ctx, Icons.explore, 'Calibration', _openCalibrationSheet),
           _menuTile(
               ctx, Icons.public, 'Coord Convert', _showCoordinateConverter),
           _menuTile(ctx, Icons.auto_mode, 'Auto-Topo', _openAutoTopo),
-          _menuTile(ctx, Icons.timeline, 'Track Log', _showTrackDrawerSheet),
-          _menuTile(
-              ctx, Icons.photo_camera, 'Field Photo', _captureGeotaggedPhoto),
-        ]),
-        _sheetHeader('Settings'),
-        _tileGrid([
-          _menuTile(ctx, Icons.straighten, 'Units', _showUnitsDialog),
-          _menuTile(ctx, Icons.business, 'Company', _showCompanyName),
-          _menuTile(ctx, Icons.info_outline, 'About', _showAbout),
         ]),
         _sheetHeader('Help'),
         _tileGrid([
