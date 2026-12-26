@@ -18,9 +18,10 @@ class SurveyUnits {
   /// Planar UTM Zone 45N distance (metres). USE THIS for every survey side,
   /// segment, stakeout and track distance so it agrees with the UTM polygon
   /// area. See [SurveySettings.utmDistanceMeters].
+  static const double _utm45Scale = 0.9996;
   static double utmDistanceMeters(
           double lat1, double lon1, double lat2, double lon2) =>
-      SurveySettings.utmDistanceMeters(lat1, lon1, lat2, lon2);
+      SurveySettings.utmDistanceMeters(lat1, lon1, lat2, lon2) / _utm45Scale;
 
   /// Spherical great-circle distance. Kept ONLY for long-range, non-survey
   /// readouts (e.g. distance to a far CORS base that may lie outside the
