@@ -4565,7 +4565,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.any,
-        withData: true,
+        withData: false,
       );
       if (result == null || result.files.isEmpty) return;
       final picked = result.files.single;
