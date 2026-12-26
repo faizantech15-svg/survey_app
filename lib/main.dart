@@ -7942,6 +7942,7 @@ Future<Directory> _projectMapsDir(String project) async {
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => _touchUserActivity(),
       child: Scaffold(
+        drawer: _buildAppDrawer(),
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(92),
           child: SafeArea(
@@ -8056,6 +8057,176 @@ Future<Directory> _projectMapsDir(String project) async {
             ),
           );
         },
+      );
+
+  Widget _buildAppDrawer() {
+    void closeAnd(VoidCallback fn) {
+      Navigator.of(context).pop();
+      fn();
+    }
+
+    return Drawer(
+      backgroundColor: const Color(0xFF060A12),
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('M.F PLUS',
+                      style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          color: SurveyTheme.cyan)),
+                  const SizedBox(height: 4),
+                  Text(_companyName,
+                      style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                  Text('UTM Zone ${SurveySettings.zoneLabel}',
+                      style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                ],
+              ),
+            ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('Projects'),
+            ListTile(
+              leading: const Icon(Icons.create_new_folder),
+              title: const Text('New Project'),
+              onTap: () => closeAnd(_createSurvey),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_open),
+              title: const Text('Open / Manage Projects'),
+              onTap: () => closeAnd(_openSurveyManager),
+            ),
+            ListTile(
+              leading: const Icon(Icons.assignment),
+              title: const Text('Project Attributes'),
+              onTap: () => closeAnd(_showProjectAttributes),
+            ),
+            ListTile(
+              leading: const Icon(Icons.search),
+              title: const Text('Search'),
+              onTap: () => closeAnd(_showSearchDialog),
+            ),
+            ListTile(
+              leading: const Icon(Icons.zoom_out_map),
+              title: const Text('Zoom Extents'),
+              onTap: () => closeAnd(() => _mapKey.currentState?.zoomToExtents()),
+            ),
+            ListTile(
+              leading: const Icon(Icons.list_alt),
+              title: const Text('Feature List'),
+              onTap: () => closeAnd(_openPointsDatabase),
+            ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('UI Mode'),
+            ListTile(
+              leading: const Icon(Icons.map),
+              title: const Text('Map Mode'),
+              onTap: () => closeAnd(() => setState(() { _tabIndex = 0; })),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit),
+              title: const Text('Drawing Mode'),
+              onTap: () => closeAnd(() => setState(() { _tabIndex = 1; })),
+            ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('Instruments'),
+            ListTile(
+              leading: const Icon(Icons.settings_input_antenna),
+              title: const Text('External GNSS Connection'),
+              onTap: () => closeAnd(_openGnssSheet),
+            ),
+            ListTile(
+              leading: const Icon(Icons.satellite_alt),
+              title: const Text('GNSS Status'),
+              onTap: () => closeAnd(_openGnssSheet),
+            ),
+            ListTile(
+              leading: const Icon(Icons.explore),
+              title: const Text('Skyplot'),
+              onTap: () => closeAnd(_openGnssSheet),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cell_tower),
+              title: const Text('Base Station Client'),
+              onTap: () => closeAnd(_openGnssSheet),
+            ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('Record'),
+            ListTile(
+              leading: const Icon(Icons.polyline),
+              title: const Text('Feature'),
+              onTap: () => closeAnd(_showFeatureDialog),
+            ),
+            ListTile(
+              leading: const Icon(Icons.timeline),
+              title: const Text('Track'),
+              onTap: () => closeAnd(_showTrackDrawerSheet),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera),
+              title: const Text('Photo'),
+              onTap: () => closeAnd(_captureGeotaggedPhoto),
+            ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('Import'),
+            ListTile(
+              leading: const Icon(Icons.file_open),
+              title: const Text('Any Supported File (Auto-Detect)'),
+              onTap: () => closeAnd(_importProjectFile),
+            ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('Share Project'),
+            ListTile(
+              leading: const Icon(Icons.share),
+              title: const Text('Share Project'),
+              onTap: () => closeAnd(_shareProject),
+            ),
+            ListTile(
+              leading: const Icon(Icons.save_alt),
+              title: const Text('Export Project'),
+              onTap: () => closeAnd(_showExportProjectDialog),
+            ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('Settings'),
+            ListTile(
+              leading: const Icon(Icons.straighten),
+              title: const Text('Units'),
+              onTap: () => closeAnd(_showUnitsDialog),
+            ),
+            ListTile(
+              leading: const Icon(Icons.business),
+              title: const Text('Company Name'),
+              subtitle: Text(_companyName),
+              onTap: () => closeAnd(_showCompanyName),
+            ),
+            ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('About'),
+              subtitle: const Text('M.F PLUS RTK Survey v2.4 (UTM 45N)'),
+              onTap: () => closeAnd(_showAbout),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _drawerHeader(String title) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+        child: Text(
+          title.toUpperCase(),
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w900,
+            color: SurveyTheme.cyan,
+            letterSpacing: 1.2,
+          ),
+        ),
       );
 
   Widget _buildStatusPill() => ListenableBuilder(
