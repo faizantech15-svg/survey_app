@@ -165,11 +165,12 @@ class _CogoPageState extends State<CogoPage> {
     if (v == null || !mounted) return;
     if (v == -2) {
       final nav = Navigator.of(context);
-      final navContext = nav.context;
       nav.pop();
       h.pickOnMap((p) {
         CogoSession.pts[key] = p;
-        CogoPage.open(navContext, h);
+        if (nav.mounted) {
+          nav.push(MaterialPageRoute<void>(builder: (_) => CogoPage(host: h)));
+        }
       });
       return;
     }

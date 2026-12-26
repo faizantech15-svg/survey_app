@@ -134,13 +134,27 @@ class _LineStakeoutState extends State<LineStakeoutPage> {
       return;
     }
     final nav = Navigator.of(context);
-    final navContext = nav.context;
-    final page = widget;
+    final fixes = widget.fixes;
+    final names = widget.names;
+    final points = widget.points;
+    final isRtkFixed = widget.isRtkFixed;
+    final speak = widget.speak;
+    final pickOnMap = widget.pickOnMap;
     nav.pop();
-    page.pickOnMap((p) {
+    pickOnMap((p) {
       assign(p);
-      Navigator.of(navContext)
-          .push(MaterialPageRoute<void>(builder: (_) => page));
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => LineStakeoutPage(
+            fixes: fixes,
+            names: names,
+            points: points,
+            isRtkFixed: isRtkFixed,
+            speak: speak,
+            pickOnMap: pickOnMap,
+          ),
+        ),
+      );
     });
   }
 
