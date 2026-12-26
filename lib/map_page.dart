@@ -1712,19 +1712,12 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   void _commitSourceAt(Offset local) {
     final rb = _sourceKey.currentContext?.findRenderObject();
     if (rb is! RenderBox || !rb.hasSize) return;
-    final boxW = rb.size.width;
-    final boxH = rb.size.height;
-    var drawW = boxW;
-    var drawH = drawW / _sourceAspect;
-    if (drawH > boxH) {
-      drawH = boxH;
-      drawW = drawH * _sourceAspect;
-    }
-    final ox = (boxW - drawW) * 0.5;
-    final oy = (boxH - drawH) * 0.5;
-    // local = offset given by caller (_commitSourceAt)
-    final nx = ((local.dx - ox) / drawW).clamp(0.0, 1.0);
-    final ny = ((local.dy - oy) / drawH).clamp(0.0, 1.0);
+    // AspectRatio (key = _sourceKey) IS the draw box: its size already equals
+    // drawW x drawH, so no letterbox offset (ox/oy = 0) applies.
+    final drawW = rb.size.width;
+    final drawH = rb.size.height;
+    final nx = (local.dx / drawW).clamp(0.0, 1.0);
+    final ny = (local.dy / drawH).clamp(0.0, 1.0);
     var srcPt = _normToSource(Offset(nx, ny));
     Offset? snapNorm;
 
