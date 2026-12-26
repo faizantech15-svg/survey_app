@@ -1271,7 +1271,7 @@ class _PdfMatrix {
       pos++;
     }
   }
-  return (streams: out, hitStreamLimit: streamsFound >= 160);
+  return (streams: out, hitStreamLimit: streamsFound >= 400);
 }
 
 Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
@@ -1396,11 +1396,11 @@ Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
   var nMaxY = double.negativeInfinity;
   var removed = 0;
 
-  final marginBandX = pageW * 0.065;
-  final marginBandY = pageH * 0.065;
+  final marginBandX = pageW * 0.02;
+  final marginBandY = pageH * 0.02;
   final dustBandX = pageW * 0.025;
   final dustBandY = pageH * 0.025;
-  final headerBandY = pageH * 0.11;
+  final headerBandY = pageH * 0.06;
 
   for (var li = 0; li < lineCount; li++) {
     final s = rawStarts._d[li];
@@ -1530,7 +1530,7 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
   final warnings = <String>[];
   if (extracted.hitStreamLimit) {
     warnings.add(
-        'PDF stream limit reached (160 streams); some vector detail may be omitted.');
+        'PDF stream limit reached (400 streams); some vector detail may be omitted.');
   }
   var hitSegLimit = false;
 
@@ -1665,7 +1665,7 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
     }
 
     for (final m in tokRe.allMatches(src)) {
-      if (segCount > 180000) {
+      if (segCount > 800000) {
         hitSegLimit = true;
         break;
       }
