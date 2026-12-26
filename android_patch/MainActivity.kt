@@ -140,7 +140,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var fileIntentChannel: MethodChannel? = null
     private val pendingFiles = ArrayList<Map<String, String>>() // UI thread only
     private val incomingExecutor = ThreadPoolExecutor(1, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8), ThreadPoolExecutor.AbortPolicy())
-    private val maxIncomingBytes = 64L * 1024L * 1024L
+    private val maxIncomingBytes = 512L * 1024L * 1024L
 
     @Suppress("DEPRECATION")
     private fun receiveFile(source: Intent) {
@@ -225,7 +225,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
-                        if (total > maxIncomingBytes) throw IOException("Incoming file exceeds 64 MiB limit")
+                        if (total > maxIncomingBytes) throw IOException("Incoming file exceeds 512 MiB limit")
                         output.write(buffer, 0, count)
                     }
                 }
