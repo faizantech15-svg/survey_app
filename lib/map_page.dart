@@ -2331,30 +2331,39 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                     ),
                   ),
                 ),
-                if (_pendingSource != null && _pendingTarget == null) ...[
-                  TextButton.icon(
-                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
-                    onPressed: () => setState(() { _tab = 1; _error = null; }),
-                    icon: const Icon(Icons.satellite_alt, size: 16),
-                    label: const Text('Map', style: TextStyle(fontSize: 10)),
-                  ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
-                    onPressed: _captureLiveRtkTarget,
-                    icon: const Icon(Icons.gps_fixed, size: 17),
-                    label: const Text('Live RTK', style: TextStyle(fontSize: 10)),
-                  ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
-                    onPressed: _selectSavedRtkTarget,
-                    icon: const Icon(Icons.bookmark, size: 16),
-                    label: const Text('Saved', style: TextStyle(fontSize: 10)),
-                  ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
-                    onPressed: _enterTargetManually,
-                    icon: const Icon(Icons.edit_location_alt, size: 16),
-                    label: const Text('Manual', style: TextStyle(fontSize: 10)),
+                if ((_tab == 0 && _pendingSource == null) ||
+                    (_tab == 1 && _pendingTarget == null)) ...[
+                  SizedBox(
+                    height: 44,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: [
+                        TextButton.icon(
+                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                          onPressed: () => setState(() { _tab = 1; _error = null; }),
+                          icon: const Icon(Icons.satellite_alt, size: 16),
+                          label: const Text('Map', style: TextStyle(fontSize: 10)),
+                        ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                          onPressed: _captureLiveRtkTarget,
+                          icon: const Icon(Icons.gps_fixed, size: 17),
+                          label: const Text('Live RTK', style: TextStyle(fontSize: 10)),
+                        ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                          onPressed: _selectSavedRtkTarget,
+                          icon: const Icon(Icons.bookmark, size: 16),
+                          label: const Text('Saved', style: TextStyle(fontSize: 10)),
+                        ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                          onPressed: _enterTargetManually,
+                          icon: const Icon(Icons.edit_location_alt, size: 16),
+                          label: const Text('Manual', style: TextStyle(fontSize: 10)),
+                        ),
+                      ]),
+                    ),
                   ),
                 ],
                 if ((_tab == 0 && _pendingSource != null) ||
