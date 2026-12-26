@@ -7681,28 +7681,26 @@ Future<Directory> _projectMapsDir(String project) async {
                       isDense: true,
                     ),
                   ),
-                  DropdownButtonFormField<Color>(
-                    value: _trackColor,
+                  DropdownButtonFormField<int>(
+                    value: const [0xFF69F0AE, 0xFF18FFFF, 0xFFFFFFFF, 0xFFFF4081]
+                            .contains(_trackColor.value)
+                        ? _trackColor.value
+                        : 0xFF69F0AE,
                     decoration: const InputDecoration(
                       labelText: 'Color',
                       isDense: true,
                     ),
                     items: const [
-                      (Colors.greenAccent, 'Green'),
-                      (Colors.cyanAccent, 'Cyan'),
-                      (Colors.white, 'White'),
-                      (Colors.pinkAccent, 'Pink'),
-                    ].map((entry) {
-                      return DropdownMenuItem(
-                        value: entry.$1,
-                        child: Text(entry.$2),
-                      );
-                    }).toList(),
+                      DropdownMenuItem(value: 0xFF69F0AE, child: Text('Green')),
+                      DropdownMenuItem(value: 0xFF18FFFF, child: Text('Cyan')),
+                      DropdownMenuItem(value: 0xFFFFFFFF, child: Text('White')),
+                      DropdownMenuItem(value: 0xFFFF4081, child: Text('Pink')),
+                    ],
                     onChanged: (value) {
                       if (value == null) return;
                       setState(() {
-                        _trackColor = value;
-                        _layers.trackColor = value;
+                        _trackColor = Color(value);
+                        _layers.trackColor = _trackColor;
                         _layers.changed();
                       });
                       _saveSettings();
