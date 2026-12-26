@@ -3621,8 +3621,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     if (rtkFixed &&
         !_usingInternalGps &&
-        !fix.hasMeasuredAccuracy &&
-        !guard.needsConfirm) {
+        !fix.hasMeasuredAccuracy) {
       if (!mounted) return;
       if (!await _confirm(
           'Accuracy N/A', 'No fresh GST from the rover. Save anyway?')) return;
