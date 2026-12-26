@@ -5063,6 +5063,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _lg290pGstAck = true;
     } else if (line.startsWith('\$PQTMCFGELETHD,ERROR') ||
         line.startsWith('\$PQTMCFGMSGRATE,ERROR')) {
+      _lg290pAckTimer?.cancel();
+      _lg290pAckTimer = null;
       SurveyAI.warn('LG290P Config Error', line, source: 'GNSS');
     }
     if (_lg290pEleAck && _lg290pGstAck && _lg290pAckTimer != null) {
