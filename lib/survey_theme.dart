@@ -16,10 +16,7 @@ class SurveyTheme {
   // Survey accents
   static const Color cyan = Color(0xFF4CC9F0);
   static const Color cyanSoft = Color(0x244CC9F0);
-  static const Color record = Color(0xFFFF7A1A);
   static const Color fixedGreen = Color(0xFF00E676);
-  static const Color floatAmber = Color(0xFFFFD600);
-  static const Color warnOrange = Color(0xFFFF9100);
   static const Color alertRed = Color(0xFFFF5252);
   static const Color blueAccent = Color(0xFF38BDF8);
   static const Color purpleAccent = Color(0xFFA78BFA);
@@ -32,10 +29,10 @@ class SurveyTheme {
   // Rubber-band line palette (up to 5 simultaneous high-contrast lines)
   static const List<Color> rubberPalette = <Color>[
     Color(0xFF00E5FF), // L1: Cyan
-    Color(0xFFFFD600), // L2: Yellow
+    Color(0xFFFFFFFF), // L2: White
     Color(0xFF00E676), // L3: Lime-Green
     Color(0xFFFF4081), // L4: Magenta
-    Color(0xFFFF9100), // L5: Orange
+    Color(0xFF0D9488), // L5: Teal
   ];
 
   static BoxDecoration glassPanel({

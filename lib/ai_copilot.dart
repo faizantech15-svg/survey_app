@@ -892,7 +892,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
           for (final a in found.take(2))
             ListTile(
               dense: true,
-              leading: const Icon(Icons.warning_amber),
+              leading: const Icon(Icons.error_outline),
               title: Text(a.text),
               trailing: a.action == null
                   ? null

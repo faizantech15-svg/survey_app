@@ -9,6 +9,12 @@ class SurveyUnits {
     return '${meters.toStringAsFixed(3)} m | ${feet.toStringAsFixed(2)} ft | ${inches.toStringAsFixed(1)} in';
   }
 
+  /// 1 Jarib = 66 ft = 100 Kadi. Rounded in tenths of a Kadi so it carries.
+  static String jaribKadi(double meters) {
+    final t = (meters.abs() * 3.280839895 / 66 * 1000).round();
+    return '${t ~/ 1000} Jarib ${((t % 1000) / 10).toStringAsFixed(1)} Kadi';
+  }
+
   /// Planar UTM Zone 45N distance (metres). USE THIS for every survey side,
   /// segment, stakeout and track distance so it agrees with the UTM polygon
   /// area. See [SurveySettings.utmDistanceMeters].

@@ -3294,7 +3294,6 @@ class MapPageState extends State<MapPage> {
   late String _tool; // '', 'rubber', 'dist', 'area', 'plot', 'stakeout'
   int? _stakeIdx;
   LatLng? _cogoTarget;
-  LatLng? _droppedCornerPin;
   String? _cogoLabel;
 
   int _lastFocusNonce = 0;
@@ -5363,9 +5362,13 @@ class MapPageState extends State<MapPage> {
           polylines: [
             Polyline(
               points: [rover, stakeTarget],
-              color: SurveyTheme.cyan,
-              strokeWidth: 3.0,
-              pattern: StrokePattern.dashed(segments: const [12, 8]),
+              color: SurveyTheme.blueAccent.withOpacity(0.30),
+              strokeWidth: 12,
+            ),
+            Polyline(
+              points: [rover, stakeTarget],
+              color: SurveyTheme.blueAccent,
+              strokeWidth: 4.5,
             ),
           ],
         ),
@@ -5374,8 +5377,8 @@ class MapPageState extends State<MapPage> {
           markers: [
             Marker(
               point: stakeTarget,
-              width: 86,
-              height: 44,
+              width: 160,
+              height: 48,
               alignment: Alignment.topCenter,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -5388,7 +5391,7 @@ class MapPageState extends State<MapPage> {
                       borderRadius: BorderRadius.circular(5),
                     ),
                     child: Text(
-                      _stakeLabel,
+                      'Navigate: $_stakeLabel',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -5543,6 +5546,31 @@ class MapPageState extends State<MapPage> {
         key: const ValueKey<String>('rover'),
         pose: widget.roverPose,
       ),
+      if (stakeTarget != null && rover != null)
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: rover,
+              width: 40,
+              height: 40,
+              child: IgnorePointer(
+                child: Transform.rotate(
+                  angle: SurveyUnits.bearingDeg(
+                          rover.latitude,
+                          rover.longitude,
+                          stakeTarget.latitude,
+                          stakeTarget.longitude) *
+                      math.pi /
+                      180,
+                  child: const Icon(Icons.navigation,
+                      size: 36,
+                      color: SurveyTheme.blueAccent,
+                      shadows: [Shadow(blurRadius: 8, color: Colors.black87)]),
+                ),
+              ),
+            ),
+          ],
+        ),
     ];
   }
 
@@ -6231,11 +6259,8 @@ class MapPageState extends State<MapPage> {
       text = SurveySettings.formatSmartDistance(0);
     } else {
       final dM = _polylineLengthMeters(_measurePts);
-      final totalFt = dM * 3.280839895;
-      final totalKadi = totalFt / 0.66;
-      final jarib = totalKadi ~/ 100;
-      final kadi = totalKadi - (jarib * 100);
-      text = '${totalFt.toStringAsFixed(2)} ft | $jarib Jarib ${kadi.toStringAsFixed(1)} Kadi';
+      text = '${(dM * 3.280839895).toStringAsFixed(2)} ft | '
+          '${SurveyUnits.jaribKadi(dM)}';
     }
     return Container(
       padding: const EdgeInsets.fromLTRB(9, 2, 3, 2),
@@ -6244,12 +6269,14 @@ class MapPageState extends State<MapPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                text,
+                maxLines: 1,
+                style: const TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w800),
+              ),
             ),
           ),
           if (_snapNote.isNotEmpty) ...[
@@ -6470,14 +6497,24 @@ class MapPageState extends State<MapPage> {
                 _notifyCameraHud();
               },
               onTap: (_, pt) {
-                if (!_addingPoint &&
-                    _movingPointIdx == null &&
-                    (_tool == '' || _tool == 'inspect')) {
-                  final snapped = _snapTapPoint(pt);
-                  _safeSetState(() {
-                    _droppedCornerPin = snapped;
-                  });
-                  return;
+                // Normal view: one tap on a saved point or plot corner navigates.
+                if (_tool == '' &&
+                    _coordPick == null &&
+                    !_addingPoint &&
+                    !_pickingMovePoint &&
+                    !_pickingDeletePoint &&
+                    _movingPointIdx == null) {
+                  final corner = _snapTapPoint(pt);
+                  if (corner != pt) {
+                    _safeSetState(() {
+                      _tool = 'stakeout';
+                      _stakeIdx = null;
+                      _cogoTarget = corner;
+                      _cogoLabel = 'Plot Corner';
+                    });
+                    widget.onSpeak('Navigation started');
+                    return;
+                  }
                 }
                 _handleMapTap(pt);
               },
@@ -6485,23 +6522,6 @@ class MapPageState extends State<MapPage> {
             children: _buildMapLayers(),
           ),
         ),
-        if (_droppedCornerPin != null)
-          MarkerLayer(
-            markers: [
-              Marker(
-                point: _droppedCornerPin!,
-                width: 44,
-                height: 44,
-                alignment: Alignment.topCenter,
-                child: const Icon(
-                  Icons.location_on,
-                  color: Color(0xFFEA4335),
-                  size: 40,
-                  shadows: [Shadow(blurRadius: 8, color: Colors.black87)],
-                ),
-              ),
-            ],
-          ),
         _buildVertexMover(), // FIX66
         Positioned(
           top: 10,
@@ -6509,90 +6529,6 @@ class MapPageState extends State<MapPage> {
           right: 10,
           child: _buildTopHud(),
         ),
-        if (_droppedCornerPin != null && _tool != 'stakeout')
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 92,
-            child: Material(
-              color: const Color(0xF20D1520),
-              borderRadius: BorderRadius.circular(16),
-              elevation: 10,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFF4285F4), width: 1.3),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0x33EA4335),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.location_on, color: Color(0xFFEA4335), size: 22),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'Plot Corner Pin',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _roverLatLng != null
-                                ? 'Distance: ${const Distance().as(LengthUnit.Meter, _roverLatLng!, _droppedCornerPin!).toStringAsFixed(2)} m (${(const Distance().as(LengthUnit.Meter, _roverLatLng!, _droppedCornerPin!) * 3.280839895).toStringAsFixed(1)} ft)'
-                                : '${_droppedCornerPin!.latitude.toStringAsFixed(6)}, ${_droppedCornerPin!.longitude.toStringAsFixed(6)}',
-                            style: const TextStyle(color: Colors.white70, fontSize: 11.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1A73E8),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-                      ),
-                      onPressed: () {
-                        final target = _droppedCornerPin!;
-                        _safeSetState(() {
-                          _tool = 'stakeout';
-                          _stakeIdx = null;
-                          _cogoTarget = target;
-                          _cogoLabel = 'Plot Corner';
-                          _droppedCornerPin = null;
-                        });
-                      },
-                      icon: const Icon(Icons.navigation, size: 17),
-                      label: const Text(
-                        'Navigate',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => _safeSetState(() => _droppedCornerPin = null),
-                      icon: const Icon(Icons.close, color: Colors.white60, size: 19),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
         if (_tool == 'stakeout' && _stakeTarget != null)
           Positioned(
             top: widget.projectLocked ? 44 : 8,
@@ -6679,7 +6615,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
             ),
           DiagnosticSeverity.warning => (
               SurveyTheme.cyan,
-              Icons.warning_amber_rounded
+              Icons.error_outline
             ),
           DiagnosticSeverity.info => (
               SurveyTheme.fixedGreen,
@@ -6755,7 +6691,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
                 diag.severity == DiagnosticSeverity.error
                     ? Icons.error_outline
                     : diag.severity == DiagnosticSeverity.warning
-                        ? Icons.warning_amber_rounded
+                        ? Icons.error_outline
                         : Icons.auto_awesome,
                 color: accent,
                 size: 20,

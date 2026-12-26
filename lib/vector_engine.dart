@@ -2969,9 +2969,9 @@ int _aciToArgb(int aci) {
     case 9:
       return 0xFFCFD8DC; // Light slate grey
     case 30:
-      return 0xFFFF9100; // Orange
+      return 0xFFF472B6; // ACI 30: pink
     case 40:
-      return 0xFFFFC400; // Amber
+      return 0xFF0D9488; // ACI 40: teal
     case 50:
       return 0xFFEEFF41; // Lime
     case 140:
@@ -2981,7 +2981,8 @@ int _aciToArgb(int aci) {
     default:
       if (c == 0 || c == 256) return 0xFF00E5FF;
       // Pure-Dart HSL->ARGB (safe inside Isolate.run without UI imports).
-      final h = ((c * 37) % 360) / 60.0;
+      var h = ((c * 37) % 360) / 60.0;
+      if (h >= 0.25 && h < 1.1) h += 2; // keep fallback hues off orange
       const l = 0.65;
       const chroma = 0.595; // (1 - |2 * 0.65 - 1|) * 0.85
       final x = chroma * (1.0 - (((h % 2.0) - 1.0).abs()));

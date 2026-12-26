@@ -1,4 +1,3 @@
-import 'user_manual_page.dart';
 import 'dart:math';
 import 'dart:math' as math;
 
@@ -7691,7 +7690,7 @@ Future<Directory> _projectMapsDir(String project) async {
                     items: const [
                       (Colors.greenAccent, 'Green'),
                       (Colors.cyanAccent, 'Cyan'),
-                      (Colors.cyanAccent, 'Orange'),
+                      (Colors.white, 'White'),
                       (Colors.pinkAccent, 'Pink'),
                     ].map((entry) {
                       return DropdownMenuItem(
@@ -8216,8 +8215,8 @@ Future<Directory> _projectMapsDir(String project) async {
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
             child: Row(
               children: [
-              _dockButton(Icons.straighten_outlined, 'Measure', _openMeasureSheet),
-              _dockButton(Icons.navigation_outlined, 'Navigate', () {
+              _dockButton(Icons.route, 'Measure', _openMeasureSheet),
+              _dockButton(Icons.near_me, 'Navigate', () {
                 if (_savedPoints.isEmpty) {
                   _toast('Tap any plot corner on map or save a point first');
                 } else {
@@ -8225,10 +8224,10 @@ Future<Directory> _projectMapsDir(String project) async {
                 }
               }),
               _dockButton(
-                  Icons.gps_fixed_outlined, 'Mark Pt', _recordCurrentPoint,
+                  Icons.pin_drop, 'Mark Pt', _recordCurrentPoint,
                   primary: true),
-              _dockButton(Icons.folder_open_outlined, 'Files', _openImportChooser),
-              _dockButton(Icons.grid_view_outlined, 'Tools', _openMenuSheet),
+              _dockButton(Icons.map, 'Files', _openImportChooser),
+              _dockButton(Icons.grid_view, 'Tools', _openMenuSheet),
             ],
             ),
           ),
@@ -8368,72 +8367,100 @@ Future<Directory> _projectMapsDir(String project) async {
         ]);
   }
 
-  void _showUserManualDialog() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: SurveyTheme.bgElevated,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (_) => const UserManualSheet(),
-    );
-  }
+  void _showUserManualDialog() => _openSheet((ctx) => [
+        _sheetHeader('User Manual'),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
+          child: Text(
+            'नीचे के बटन (Bottom buttons)\n'
+            '• Measure: Distance, Area या Plot चुनें, फिर नक्शे पर टैप करें। दूरी ft, Jarib और Kadi में दिखती है।\n'
+            '• Navigate: सेव किया हुआ Point चुनें। या नक्शे पर किसी प्लॉट के कोने पर सीधे टैप करें (Snap ON रखें)। × से बंद करें।\n'
+            '• Mark Pt: जहाँ खड़े हैं वह Point सेव करें। FIXED होने पर ही लें।\n'
+            '• Files: नक्शा (PDF, CAD, फोटो) या Points CSV खोलें।\n'
+            '• Tools: बाकी सभी टूल।\n\n'
+            'Field Tools\n'
+            '• New Project / Projects: नया काम बनाएँ या पुराना खोलें।\n'
+            '• Saved Pts / Search: Point देखें और खोजें।\n'
+            '• Export / Share: फाइल सेव करें या भेजें।\n'
+            '• Project Info: काम का विवरण भरें।\n'
+            '• Plot Partition: प्लॉट का बंटवारा।\n'
+            '• Line Guide: सीधी रेखा (मेड़) पर चलें।\n'
+            '• Record Area/Line: खेत की सीमा या रेखा रिकॉर्ड करें।\n'
+            '• Area Calculator: रकबा बदलें।\n'
+            '• 90° Corner: समकोण से नया कोना निकालें।\n'
+            '• 2-Dist Point: दो दूरियों से नया कोना निकालें।\n'
+            '• Add Point / Undo Move: नक्शे पर Point जोड़ें या खिसकाना वापस लें।\n'
+            '• Snap: कोने पर अपने आप चिपकना ON/OFF।\n'
+            '• Zoom All: पूरा नक्शा देखें।\n\n'
+            'Advanced Setup\n'
+            '• GNSS Setup: Rover और Base Station जोड़ें।\n'
+            '• Calibration: ज्ञात Point से मिलान करें।\n'
+            '• Coord Convert: Lat/Lon और Easting/Northing बदलें।\n'
+            '• Auto-Topo / Track Log: चलते हुए Point या रास्ता रिकॉर्ड करें।\n'
+            '• Field Photo: लोकेशन वाली फोटो लें।\n\n'
+            'बिहार माप (Units)\n'
+            '• 1 Jarib = 66 ft = 100 Kadi\n'
+            '• 1 Katha = 4.366 Decimal = 1901.83 sq.ft\n'
+            '• 1 m = 3.280839895 ft',
+            style: TextStyle(fontSize: 13.5, height: 1.5),
+          ),
+        ),
+      ]);
 
   void _openMenuSheet() => _openSheet((ctx) => [
         _sheetHeader('Project: $_projectName'),
+        _sheetHeader('Field Tools'),
         _tileGrid([
-        _menuTile(ctx, Icons.create_new_folder, 'New project', _createSurvey),
-        _menuTile(ctx, Icons.folder_open, 'Open or lock projects',
-            _openSurveyManager),
-        _menuTile(ctx, Icons.list_alt, 'Point list', _openPointsDatabase),
-        _menuTile(ctx, Icons.assignment, 'Project attributes',
-            _showProjectAttributes),
-        _menuTile(ctx, Icons.search, 'Search', _showSearchDialog),
-        _menuTile(ctx, Icons.save_alt, 'Export Files', _showExportProjectDialog),
-        _menuTile(ctx, Icons.share, 'Share project', _shareProject),
-        _menuTile(ctx, Icons.architecture, 'Plot Partition', _openCogo),
-        _menuTile(ctx, Icons.timeline_outlined, 'Line stakeout', _openLineStakeout),
-        _menuTile(ctx, Icons.auto_mode, 'Auto-Topo recording', _openAutoTopo),
+          _menuTile(ctx, Icons.create_new_folder, 'New Project', _createSurvey),
+          _menuTile(ctx, Icons.folder_open, 'Projects', _openSurveyManager),
+          _menuTile(ctx, Icons.list_alt, 'Saved Pts', _openPointsDatabase),
+          _menuTile(ctx, Icons.save_alt, 'Export', _showExportProjectDialog),
+          _menuTile(ctx, Icons.share, 'Share', _shareProject),
+          _menuTile(ctx, Icons.call_split, 'Plot Partition', _openCogo),
+          _menuTile(ctx, Icons.linear_scale, 'Line Guide', _openLineStakeout),
+          _menuTile(
+              ctx, Icons.polyline, 'Record Area/Line', _showFeatureDialog),
+          _menuTile(
+              ctx, Icons.calculate, 'Area Calculator', _showAreaCalculator),
+          _menuTile(
+              ctx, Icons.crop_square, '90° Corner', _openCogo4thCornerDialog),
+          _menuTile(
+              ctx, Icons.join_inner, '2-Dist Point', _openCogoCalculator),
+          _menuTile(ctx, Icons.center_focus_strong,
+              'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}',
+              () {
+            final map = _mapKey.currentState;
+            if (map == null) return;
+            map.toggleSnap();
+            _toast(map.snapEnabled ? 'Snap ON' : 'Snap OFF');
+          }),
+          _menuTile(ctx, Icons.zoom_out_map, 'Zoom All',
+              () => _mapKey.currentState?.zoomToExtents()),
+          _menuTile(ctx, Icons.search, 'Search', _showSearchDialog),
+          _menuTile(
+              ctx, Icons.assignment, 'Project Info', _showProjectAttributes),
+          if (!_projectLocked) ...[
+            _menuTile(ctx, Icons.add_location_alt, 'Add Point',
+                () => _mapKey.currentState?.startPointEdit('add')),
+            if (_moveUndoStack.isNotEmpty)
+              _menuTile(ctx, Icons.undo, 'Undo Move', _undoLastMove),
+          ],
         ]),
-        _sheetHeader('Record and edit'),
+        _sheetHeader('Advanced Setup'),
         _tileGrid([
-        _menuTile(ctx, Icons.polyline_outlined, 'Record feature', _showFeatureDialog),
-        _menuTile(ctx, Icons.timeline_outlined, 'Track recording', _showTrackDrawerSheet),
-        _menuTile(ctx, Icons.photo_camera, 'Geotagged photo', _captureGeotaggedPhoto),
-        if (!_projectLocked) ...[
-          _menuTile(ctx, Icons.add_circle_outline, 'Add point on map',
-              () => _mapKey.currentState?.startPointEdit('add')),
-          if (_moveUndoStack.isNotEmpty)
-            _menuTile(ctx, Icons.undo, 'Undo last point move', _undoLastMove),
-        ],
-        _menuTile(ctx,
-            Icons.attractions,
-            'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}',
-            () {
-              final map = _mapKey.currentState;
-              if (map == null) return;
-              map.toggleSnap();
-              _toast(map.snapEnabled
-                  ? 'Snap चालू है (Snap ON)'
-                  : 'Snap बंद है (Snap OFF)');
-            }),
-        _menuTile(ctx, Icons.zoom_out_map, 'Zoom to all data',
-            () => _mapKey.currentState?.zoomToExtents()),
+          _menuTile(ctx, Icons.satellite_alt, 'GNSS Setup', _openGnssSheet),
+          _menuTile(ctx, Icons.tune, 'Calibration', _openCalibrationSheet),
+          _menuTile(
+              ctx, Icons.swap_horiz, 'Coord Convert', _showCoordinateConverter),
+          _menuTile(ctx, Icons.auto_mode, 'Auto-Topo', _openAutoTopo),
+          _menuTile(ctx, Icons.timeline, 'Track Log', _showTrackDrawerSheet),
+          _menuTile(
+              ctx, Icons.photo_camera, 'Field Photo', _captureGeotaggedPhoto),
         ]),
-        _sheetHeader('Land calculators'),
+        _sheetHeader('Help'),
         _tileGrid([
-        _menuTile(ctx, Icons.calculate, 'Area calculator', _showAreaCalculator),
-        _menuTile(ctx, Icons.architecture, 'COGO calculation', _openCogoCalculator),
-        _menuTile(ctx, Icons.gps_fixed, 'Control Point Avg', _openCalibrationSheet),
-        _menuTile(ctx, Icons.crop_square, 'COGO 4th corner',
-            _openCogo4thCornerDialog),
-        _menuTile(ctx, Icons.swap_horiz, 'Coordinate converter',
-            _showCoordinateConverter),
-        ]),
-        _sheetHeader('System'),
-        _tileGrid([
-        _menuTile(ctx, Icons.info_outline, 'About', _showUserManualDialog),
+          _menuTile(
+              ctx, Icons.menu_book, 'User Manual', _showUserManualDialog),
         ]),
       ]);
 

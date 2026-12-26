@@ -146,102 +146,134 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
   }
 
   String _len(double m) {
-    if (m.abs() < 1.0) return '${(m.abs() * 100).toStringAsFixed(1)} cm';
-    final ft = m.abs() * 3.280839895;
-    final kadiTot = ft / 0.66;
-    final j = kadiTot ~/ 100;
-    final k = kadiTot - (j * 100);
-    return '${ft.toStringAsFixed(1)} ft ($j J ${k.toStringAsFixed(0)} K)';
+    final a = m.abs();
+    if (a < 1.0) return '${(a * 100).toStringAsFixed(1)} cm';
+    return '${(a * 3.280839895).toStringAsFixed(1)} ft';
   }
 
-  Widget _offset(IconData icon, String dir, double value) => Expanded(
-        child: Row(
-          children: [
-            Icon(icon, size: 36, color: SurveyTheme.cyan),
-            const SizedBox(width: 4),
-            Expanded(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text('$dir ${_len(value)}',
-                    style: const TextStyle(
-                        fontSize: 24, fontWeight: FontWeight.w900)),
-              ),
-            ),
-          ],
-        ),
-      );
-
+  /// Top-left card: direction arrow (map is north-up), distance, N/S and E/W.
   Widget _banner() {
     final d = _dist;
-    final String status;
-    if (d == null) {
-      status = 'Waiting for rover position';
-    } else if (_stale) {
-      status = 'Signal lost: position is old';
-    } else {
-      status = 'Distance ${_len(d)}'
-          '${widget.isRtkFixed() ? '' : '  •  No RTK FIX'}';
-    }
+    final bad = _stale || !widget.isRtkFixed();
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 4, 4, 8),
+      width: 230,
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
       decoration: SurveyTheme.glassPanel(
           color: const Color(0xF2090E16),
           borderColor:
-              _locked ? SurveyTheme.fixedGreen : SurveyTheme.cyan,
-          borderWidth: 2),
+              _locked ? SurveyTheme.fixedGreen : SurveyTheme.blueAccent),
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (d != null) ...[
+            Row(
+              children: [
+                Transform.rotate(
+                  angle: math.atan2(_dE!, _dN!),
+                  child: const Icon(Icons.arrow_upward,
+                      size: 52, color: Colors.white),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_len(d),
+                            style: const TextStyle(
+                                fontSize: 26, fontWeight: FontWeight.w900)),
+                        Text(SurveyUnits.jaribKadi(d),
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Text(
+                '${_dN! >= 0 ? 'N' : 'S'} ${_len(_dN!)}  •  '
+                '${_dE! >= 0 ? 'E' : 'W'} ${_len(_dE!)}',
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w800)),
+          ],
+          if (d == null || bad)
+            Text(
+                d == null
+                    ? 'Waiting for rover position'
+                    : (_stale ? 'Signal lost: position is old' : 'No RTK FIX'),
+                style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: SurveyTheme.alertRed)),
           Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              Expanded(
-                child: Text('Navigate: ${widget.label}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w800)),
-              ),
               if (widget.onSave != null)
                 IconButton(
                     tooltip: 'Save target',
-                    constraints:
-                        const BoxConstraints(minWidth: 48, minHeight: 48),
-                    padding: const EdgeInsets.all(12),
                     onPressed: widget.onSave,
                     icon: const Icon(Icons.save_outlined)),
               IconButton(
                   tooltip: _muted ? 'Unmute beep' : 'Mute beep',
-                  constraints:
-                      const BoxConstraints(minWidth: 48, minHeight: 48),
-                  padding: const EdgeInsets.all(12),
                   onPressed: () => setState(() => _muted = !_muted),
-                  icon: Icon(_muted ? Icons.volume_off_outlined : Icons.volume_up_outlined)),
-              IconButton(
-                  tooltip: 'Stop stakeout',
-                  constraints:
-                      const BoxConstraints(minWidth: 48, minHeight: 48),
-                  padding: const EdgeInsets.all(12),
-                  onPressed: widget.onClose,
-                  icon: const Icon(Icons.close)),
+                  icon: Icon(_muted ? Icons.volume_off : Icons.volume_up)),
             ],
           ),
-          if (d != null)
-            Row(
+        ],
+      ),
+    );
+  }
+
+  /// Bottom-left trip card: exit, target, walking time, remaining distance.
+  Widget _tripCard() {
+    final d = _dist;
+    // About 1.2 m/s on foot.
+    final eta = d == null || _stale
+        ? '--'
+        : (d < 72 ? '< 1 min' : '${(d / 72).ceil()} min');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 6, 14, 6),
+      decoration: SurveyTheme.glassPanel(
+          color: const Color(0xF2090E16), radius: 32),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+              tooltip: 'Exit navigation',
+              style: IconButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                  minimumSize: const Size(52, 52)),
+              onPressed: widget.onClose,
+              icon: const Icon(Icons.close)),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _offset(_dN! >= 0 ? Icons.arrow_upward : Icons.arrow_downward,
-                    _dN! >= 0 ? 'N' : 'S', _dN!),
-                _offset(_dE! >= 0 ? Icons.arrow_forward : Icons.arrow_back,
-                    _dE! >= 0 ? 'E' : 'W', _dE!),
+                Text('${widget.label}  •  $eta walk',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w800)),
+                if (d != null)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                        '${(d * 3.280839895).toStringAsFixed(1)} ft  •  '
+                        '${SurveyUnits.jaribKadi(d)}',
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            color: SurveyTheme.textSecondary)),
+                  ),
               ],
             ),
-          Text(status,
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: _stale || !widget.isRtkFixed()
-                      ? SurveyTheme.alertRed
-                      : SurveyTheme.textPrimary)),
+          ),
         ],
       ),
     );
@@ -250,7 +282,7 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
   @override
   Widget build(BuildContext context) => Column(
         children: [
-          _banner(),
+          Align(alignment: Alignment.centerLeft, child: _banner()),
           Expanded(
             child: IgnorePointer(
               child: AnimatedSwitcher(
@@ -267,6 +299,13 @@ class _StakeoutGuideState extends State<StakeoutGuide> {
                         ),
                       ),
               ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 60),
+              child: _tripCard(),
             ),
           ),
         ],
