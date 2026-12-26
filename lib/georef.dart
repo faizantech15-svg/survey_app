@@ -144,6 +144,7 @@ GeorefTransform? fitGeorefTransform(
     if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) && ce != null && cn != null) {
       final det = ce[1] * cn[2] - ce[2] * cn[1];
       if (!det.isFinite || det <= 1e-12) return null;
+      if (chosen == GeorefModel.affine && !affineAcceptable(ce[1], ce[2], cn[1], cn[2])) return null;
     }
   }
   if (ce == null || cn == null || ce.any((v) => !v.isFinite) || cn.any((v) => !v.isFinite)) return null;
