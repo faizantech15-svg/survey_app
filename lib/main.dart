@@ -3851,68 +3851,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _toast('Auto-Topo started (rover positions only)');
   }
 
-  ({List<LatLng> points, List<String> names, String groupName})
-      _selectedBoundaryForCopilot() {
-    // Prefer recorded polygon feature layer if present; otherwise select the
-    // primary survey boundary prefix group (excluding Auto-Topo T* / COGO_*).
-    for (final l in _layers.layers) {
-      if (l.isRecordedFeature && l.polygons.isNotEmpty) {
-        final pts = l.polygons.first.points;
-        if (pts.length >= 3) {
-          return (
-            points: List<LatLng>.from(pts),
-            names: [for (var i = 0; i < pts.length; i++) '${l.name}_${i + 1}'],
-            groupName: l.name,
-          );
-        }
-      }
-    }
-    final grouped = <String, List<int>>{};
-    final prefixRe = RegExp(r'^([A-Za-z_\-]+?)\d+$');
-    for (var i = 0; i < _savedPoints.length; i++) {
-      final nm = i < _savedNames.length ? _savedNames[i].trim() : 'P${i + 1}';
-      final m = prefixRe.firstMatch(nm);
-      final key = m != null ? m.group(1)! : 'Other';
-      (grouped[key] ??= <int>[]).add(i);
-    }
-    String? chosenKey;
-    if (grouped.containsKey('P') && grouped['P']!.length >= 3) {
-      chosenKey = 'P';
-    } else {
-      for (final e in grouped.entries) {
-        if (e.value.length >= 3 && e.key != 'T' && !e.key.startsWith('COGO')) {
-          chosenKey = e.key;
-          break;
-        }
-      }
-    }
-    if (chosenKey != null) {
-      final idxs = grouped[chosenKey]!;
-      return (
-        points: [for (final i in idxs) _savedPoints[i]],
-        names: [
-          for (final i in idxs)
-            i < _savedNames.length ? _savedNames[i] : 'P${i + 1}'
-        ],
-        groupName: '$chosenKey (${idxs.length} pts)',
-      );
-    }
-    return (
-      points: _savedPoints,
-      names: _savedNames,
-      groupName: 'All (${_savedPoints.length} pts)',
-    );
-  }
-
   CopilotData _copilotData() {
     final f = _liveRover;
-    final boundary = _selectedBoundaryForCopilot();
     return CopilotData(
       points: _savedPoints,
       names: _savedNames,
-      boundaryPoints: boundary.points,
-      boundaryNames: boundary.names,
-      boundaryGroupName: boundary.groupName,
+      // boundaryPoints intentionally left null so CopilotSheet can
+      // build multi-boundary selector chips from points/names.
+      boundaryPoints: null,
+      boundaryNames: null,
+      boundaryGroupName: null,
       rover: f != null,
       status: f == null
           ? 'No rover fix'
