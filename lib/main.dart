@@ -3092,6 +3092,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               Navigator.pop(ctx);
               final prefs = await SharedPreferences.getInstance();
               final exists = prefs.containsKey('pts_$name');
+              ctrl.dispose();
               await _openSurvey(name);
               _toast(
                 exists
@@ -3757,6 +3758,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ],
       ),
     );
+    e.dispose();
+    n.dispose();
     final east = double.tryParse(e.text.trim()),
         north = double.tryParse(n.text.trim());
     if (ok != true || !mounted) return;
@@ -4057,6 +4060,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ],
       ),
     );
+    ctrl.dispose();
     if (value == null || !value.isFinite || !mounted) return;
     SiteCalibration.dH = value;
     _setCalibration(SiteCalibration.dE, SiteCalibration.dN,
@@ -5292,6 +5296,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ],
       ),
     );
+    ctrl.dispose();
     if (name == null || name.isEmpty || i >= _savedNames.length) return;
     final unique = _uniqueName(name, skip: i);
     if (unique != name) {
@@ -5559,6 +5564,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   _mapTool = 'stakeout';
                   _tabIndex = 2;
                 });
+                sideDistCtrl.dispose();
                 Navigator.pop(ctx);
                 _speak('COGO target set.');
               },
