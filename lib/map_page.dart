@@ -1711,19 +1711,25 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   }
 
   void _commitSourceAt(Offset local) {
+    // local is scene coordinates (from _sourceCtrl.toScene). Normalize
+    // directly against the drawing's own bounds so the result is
+    // zoom-independent (QGIS behaviour).
     final rb = _sourceKey.currentContext?.findRenderObject();
     if (rb is! RenderBox || !rb.hasSize) return;
-    // AspectRatio (key = _sourceKey) IS the draw box: its size already equals
-    // drawW x drawH, so no letterbox offset (ox/oy = 0) applies.
-    final drawW = rb.size.width;
-    final drawH = rb.size.height;
-    final nx = (local.dx / drawW).clamp(0.0, 1.0);
-    final ny = (local.dy / drawH).clamp(0.0, 1.0);
-    var srcPt = _normToSource(Offset(nx, ny));
+    final b = _isLocalVector
+        ? _vectorBounds
+        : Rect.fromLTRB(0, -1, _sourceAspect, 0);
+    final nx = ((local.dx - b.left) / math.max(1e-9, b.width)).clamp(0.0, 1.0);
+    final ny = ((b.top - local.dy) / math.max(1e-9, b.height)).clamp(0.0, 1.0);
+    var srcPt = _isLocalVector
+        ? local
+        : _normToSource(Offset(nx, 1.0 - ny));
     Offset? snapNorm;
 
     if (_snapEnabled && _isLocalVector) {
       final b = _vectorBounds;
+      final drawW = rb.size.width;
+      final drawH = rb.size.height;
       final scale = _sourceCtrl.value.getMaxScaleOnAxis().clamp(0.1, 10000.0);
       // Strict endpoint snap: a candidate must be within a 12px radius
       // of the actual crosshair in screen space (not a loose world-space box).
