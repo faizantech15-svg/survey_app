@@ -1162,11 +1162,13 @@ class _ImportSheet extends StatelessWidget {
           () => _extractPageAsync(
               bytes, pages.length > 1 ? info.streams : null),
         );
-      } catch (_) {
+      } catch (e) {
         nativeVec = null;
+        debugPrint('PDF vector extract failed: $e');
       }
     }
     if (!ctx.mounted) return null;
+    debugPrint('PDF nativeVec lineCount = ${nativeVec?.lineCount}');
     if (nativeVec != null && nativeVec.lineCount >= 18) {
       CompactVectorDataset finalDs = nativeVec;
       if (geoPdf != null) {

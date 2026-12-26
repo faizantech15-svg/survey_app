@@ -208,11 +208,8 @@ class SurveySettings {
   /// - `ft` mode: `< 1 km (3280.84 ft)` -> `319.18 ft`,
   ///              `>= 1 km` -> `228.92 km / 751,041.64 ft`.
   /// - `m` / `km` / `mi` modes follow active `Settings -> Units`.
-  static const double _utm45Scale = 0.9996;
-
   static String formatSmartDistance(double meters) {
-    final raw = meters.isFinite && meters >= 0 ? meters : 0.0;
-    final m = raw / _utm45Scale; // grid -> ground (tape) distance for display only
+    final m = meters.isFinite && meters >= 0 ? meters : 0.0;
     switch (lengthUnit) {
       case 'm':
         if (m >= 1000.0) {
