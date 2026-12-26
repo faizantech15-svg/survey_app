@@ -529,7 +529,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         if (path.isEmpty) continue;
         final file = File(path);
         if (!await file.exists()) {
-          throw StateError('Missing map-layer attachment: $path');
+          continue;
         }
         final attachmentId = 'layers/$i/${p.basename(path)}';
         item['archiveAttachment'] = attachmentId;
@@ -549,7 +549,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           if (path.isEmpty) continue;
           final file = File(path);
           if (!await file.exists()) {
-            throw StateError('Missing photo attachment: $path');
+            continue;
           }
           final attachmentId = 'photos/$i/${p.basename(path)}';
           row['archiveAttachment'] = attachmentId;
