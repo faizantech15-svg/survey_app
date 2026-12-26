@@ -77,7 +77,7 @@ Uint8List expandDxf(Uint8List bytes) {
       final (x1, y1, bulge) = v[k];
       final (x2, y2, _) = v[(k + 1) % v.length];
       final dx = x2 - x1, dy = y2 - y1;
-      if (bulge != 0 && (dx != 0 || dy != 0)) {
+      if (bulge.abs() >= 1e-5 && (dx != 0 || dy != 0)) {
         final theta = 4 * math.atan(bulge);
         final h = 0.5 / math.tan(theta / 2);
         final cx = (x1 + x2) / 2 - dy * h, cy = (y1 + y2) / 2 + dx * h;
@@ -94,7 +94,7 @@ Uint8List expandDxf(Uint8List bytes) {
     w(0, 'LWPOLYLINE');
     w(8, layer);
     w(90, pts.length);
-    w(70, 0);
+    w(70, closed ? 1 : 0);
     for (final (x, y) in pts) {
       w(10, m.x(x, y));
       w(20, m.y(x, y));
