@@ -1169,6 +1169,11 @@ class _ImportSheet extends StatelessWidget {
     }
     if (!ctx.mounted) return null;
     debugPrint('PDF nativeVec lineCount = ${nativeVec?.lineCount}');
+    if (ctx.mounted) {
+      ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+        SnackBar(content: Text('PDF vector lines: ${nativeVec?.lineCount ?? 0}')),
+      );
+    }
     if (nativeVec != null && nativeVec.lineCount >= 18) {
       CompactVectorDataset finalDs = nativeVec;
       if (geoPdf != null) {
