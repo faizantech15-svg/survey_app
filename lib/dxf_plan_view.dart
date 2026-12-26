@@ -243,7 +243,7 @@ class _DxfPlanViewState extends State<DxfPlanView> {
   void _schedule() {
     _generation++; // cancels a render that is now out of date
     _idle?.cancel();
-    _idle = Timer(const Duration(milliseconds: 140), _renderDetail);
+    _idle = Timer(const Duration(milliseconds: 50), _renderDetail);
   }
 
   Future<void> _renderOverview() async {
@@ -282,7 +282,7 @@ class _DxfPlanViewState extends State<DxfPlanView> {
         .inflate(visible.shortestSide * 0.12)
         .intersect(Offset.zero & _box);
     if (region.width <= 0 || region.height <= 0) return;
-    final k = math.min(scale * _dpr, 3000 / region.longestSide);
+    final k = math.min(scale * _dpr, 4096 / region.longestSide);
     final image = await _renderRegion(
       ds: widget.dataset,
       fit: _Fit(widget.dataset.localBounds, _box),
@@ -355,7 +355,7 @@ class _BitmapPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..filterQuality = FilterQuality.low;
+    final paint = Paint()..filterQuality = FilterQuality.high;
     void draw(ui.Image image, Rect dst) => canvas.drawImageRect(
         image,
         Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
