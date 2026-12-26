@@ -2706,53 +2706,13 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             },
           ),
         ),
-        // QGIS-style 1-pixel fine-tune nudge arrows (bottom-left)
+        // Compact QGIS-style zoom cluster (top-right, not covering map)
         Positioned(
-          left: 12,
-          bottom: 12,
-          child: Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: const Color(0xDD0A1019),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white24),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _miniRoundBtn(Icons.keyboard_arrow_up, () => _nudgeSource(const Offset(0, 1.0))),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _miniRoundBtn(Icons.keyboard_arrow_left, () => _nudgeSource(const Offset(1.0, 0))),
-                    const SizedBox(width: 24),
-                    _miniRoundBtn(Icons.keyboard_arrow_right, () => _nudgeSource(const Offset(-1.0, 0))),
-                  ],
-                ),
-                _miniRoundBtn(Icons.keyboard_arrow_down, () => _nudgeSource(const Offset(0, -1.0))),
-              ],
-            ),
-          ),
-        ),
-        // QGIS-style "Add GCP Point" action button + zoom controls (bottom-right)
-        Positioned(
-          right: 12,
-          bottom: 12,
+          right: 8,
+          top: 8,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              FloatingActionButton.extended(
-                heroTag: 'qgis_add_gcp_btn',
-                onPressed: _pickCenterCrosshair,
-                backgroundColor: const Color(0xFF00E676),
-                foregroundColor: const Color(0xFF06110A),
-                icon: const Icon(Icons.add_location_alt, size: 18),
-                label: Text(
-                  'Add GCP #${_pairs.length + 1}',
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                ),
-              ),
-              const SizedBox(height: 10),
               _miniRoundBtn(Icons.add, () => _zoomSource(1.6)),
               const SizedBox(height: 6),
               _miniRoundBtn(Icons.remove, () => _zoomSource(1 / 1.6)),
@@ -2764,6 +2724,22 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             ],
           ),
         ),
+        // Add GCP action button (bottom-right)
+        Positioned(
+          right: 12,
+          bottom: 12,
+          child: FloatingActionButton.extended(
+            heroTag: 'qgis_add_gcp_btn',
+            onPressed: _pickCenterCrosshair,
+            backgroundColor: const Color(0xFF00E676),
+            foregroundColor: const Color(0xFF06110A),
+            icon: const Icon(Icons.add_location_alt, size: 18),
+            label: Text(
+              'Add GCP #${_pairs.length + 1}',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -2773,16 +2749,6 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     final centerPt = _planViewport.center(Offset.zero);
     final scenePt = _sourceCtrl.toScene(centerPt);
     _commitSourceAt(scenePt);
-  }
-
-  void _nudgeSource(Offset screenDelta) {
-    final m = _sourceCtrl.value.clone();
-    m.setTranslationRaw(
-      m.storage[12] + screenDelta.dx,
-      m.storage[13] + screenDelta.dy,
-      m.storage[14],
-    );
-    _sourceCtrl.value = m;
   }
 
   void _zoomSource(double factor) {
