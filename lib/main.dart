@@ -8346,6 +8346,102 @@ Future<Directory> _projectMapsDir(String project) async {
         ]);
   }
 
+  Future<void> _showUnitsDialog() async {
+    var category = 'Area';
+    var areaUnit = _displaySettings['area'] ?? 'Katha / Decimal';
+    var lengthUnit = _displaySettings['distance'] ?? 'Meter';
+    const areaOptions = ['Katha / Decimal', 'Sq. Feet', 'Sq. Meter', 'Feet', 'Meter'];
+    const lengthOptions = ['Feet (ft)', 'Meter (m)', 'Kilometer (km)', 'Mile (mi)'];
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          final options = category == 'Area' ? areaOptions : lengthOptions;
+          var current = category == 'Area' ? areaUnit : lengthUnit;
+          if (!options.contains(current)) current = options.first;
+          return AlertDialog(
+            title: const Text('Units'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: category,
+                  decoration: const InputDecoration(labelText: 'Category', isDense: true),
+                  items: const [
+                    DropdownMenuItem(value: 'Area', child: Text('रकबा (Area)')),
+                    DropdownMenuItem(value: 'Length', child: Text('लंबाई (Length)')),
+                  ],
+                  onChanged: (v) { if (v != null) update(() => category = v); },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: current,
+                  decoration: const InputDecoration(labelText: 'Unit', isDense: true),
+                  items: [for (final o in options) DropdownMenuItem(value: o, child: Text(o))],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    update(() { if (category == 'Area') areaUnit = v; else lengthUnit = v; });
+                  },
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: SurveyTheme.surfaceCard,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    category == 'Area'
+                        ? '4.366 Decimal (1 Katha = 1901.83 sq.ft)'
+                        : '0',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () async {
+                  _displaySettings['area'] = areaUnit;
+                  _displaySettings['distance'] = lengthUnit;
+                  await _saveSettings();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _toast('Units updated');
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showCompanyName() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Company Name'),
+        content: Text(_companyName, style: const TextStyle(fontSize: 16)),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      ),
+    );
+  }
+
+  void _showAbout() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('About'),
+        content: const Text('M.F PLUS RTK Survey v2.4 (UTM 45N)\n\nBihar Land Survey & GNSS RTK App'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      ),
+    );
+  }
+
   void _showUserManualDialog() => _openSheet((ctx) => [
         _sheetHeader('User Manual'),
         const Padding(
@@ -8435,6 +8531,12 @@ Future<Directory> _projectMapsDir(String project) async {
           _menuTile(ctx, Icons.timeline, 'Track Log', _showTrackDrawerSheet),
           _menuTile(
               ctx, Icons.photo_camera, 'Field Photo', _captureGeotaggedPhoto),
+        ]),
+        _sheetHeader('Settings'),
+        _tileGrid([
+          _menuTile(ctx, Icons.straighten, 'Units', _showUnitsDialog),
+          _menuTile(ctx, Icons.business, 'Company', _showCompanyName),
+          _menuTile(ctx, Icons.info_outline, 'About', _showAbout),
         ]),
         _sheetHeader('Help'),
         _tileGrid([
