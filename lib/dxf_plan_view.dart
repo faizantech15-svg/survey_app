@@ -271,12 +271,10 @@ class _DxfPlanViewState extends State<DxfPlanView> {
     if (!mounted || _box.isEmpty) return;
     final generation = ++_generation;
     final scale = widget.controller.value.getMaxScaleOnAxis();
-    final margin = Offset((widget.viewport.width - _box.width) / 2,
-        (widget.viewport.height - _box.height) / 2);
     final visible = Rect.fromPoints(
-      widget.controller.toScene(Offset.zero) - margin,
-      widget.controller.toScene(widget.viewport.bottomRight(Offset.zero)) -
-          margin,
+      widget.controller.toScene(Offset.zero),
+      widget.controller.toScene(
+          Offset(widget.viewport.width, widget.viewport.height)),
     );
     final region = visible
         .inflate(visible.shortestSide * 0.12)
@@ -364,6 +362,7 @@ class _BitmapPainter extends CustomPainter {
 
     final base = overview;
     final sharp = detail;
+    if (sharp != null) draw(sharp, detailRect);
     if (base != null) {
       canvas.save();
       if (sharp != null) {
@@ -372,7 +371,6 @@ class _BitmapPainter extends CustomPainter {
       draw(base, Offset.zero & size);
       canvas.restore();
     }
-    if (sharp != null) draw(sharp, detailRect);
   }
 
   @override
