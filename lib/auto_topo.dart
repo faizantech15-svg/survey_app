@@ -51,6 +51,7 @@ class AutoTopo {
     }
     // Accuracy guard: skip noisy/unsafe fixes for auto-topo records.
     if (f.hdop > GnssThresholds.maxHdop) return;
+    if (f.pdop > GnssThresholds.maxPdop) return;
     if (!f.hasMeasuredAccuracy || f.hAcc > GnssThresholds.maxGstM) return;
     // Never record the same receiver epoch twice.
     final epoch = f.utcTime.isNotEmpty ? f.utcTime : '$lat,$lon';
