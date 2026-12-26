@@ -1746,6 +1746,15 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       _pendingSource = srcPt;
       _sourceSnapNorm = snapNorm;
       _error = null;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 5),
+        content: Text(
+          'local=${local.dx.toStringAsFixed(1)},${local.dy.toStringAsFixed(1)} '
+          'nx=${nx.toStringAsFixed(3)} ny=${ny.toStringAsFixed(3)} '
+          'box=${rb.size.width.toStringAsFixed(0)}x${rb.size.height.toStringAsFixed(0)} '
+          'scale=${_sourceCtrl.value.getMaxScaleOnAxis().toStringAsFixed(2)}',
+        ),
+      ));
       // FIX68: Stay on 1. Plan so user inspects/fine-tunes with loupe; advance only on OK.
     });
   }
