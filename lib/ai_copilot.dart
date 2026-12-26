@@ -150,7 +150,7 @@ CopilotData scopeToSelectedBoundary(CopilotData d, [String? query]) {
     for (final g in groups) {
       final tag = g.name.split(' ').first.toLowerCase();
       if (tag.isNotEmpty &&
-          RegExp('(^|[^a-z0-9])${RegExp.escape(tag)}([^a-z0-9]|\d|\$)')
+          RegExp(r'(^|[^a-z0-9])${RegExp.escape(tag)}([^a-z0-9]|\d|$)')
               .hasMatch(ql)) {
         return d.withBoundary(pts: g.points, nms: g.names, groupName: g.name);
       }
