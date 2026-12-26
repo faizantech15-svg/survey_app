@@ -5125,7 +5125,10 @@ class _CompactVectorPainter extends CustomPainter {
   }) : super(repaint: SurveyPerfGuardian.labelsDeferred); // FIX70
 
   static final _LruLabelCache _labelCache = _LruLabelCache(maxEntries: 512);
-  static final Paint _labelBgPaint = Paint()..color = const Color(0x9A060B12);
+  static final Paint _labelBgPaint = Paint()..color = const Color(0xE6060A12);
+  static final Paint _labelBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.2;
   static const double _minLabelZoom = 16.5; // FIX66
   static const int _maxLabelsPerFrame = 220; // FIX68
   static const double _degToRad = math.pi / 180.0;
@@ -5550,10 +5553,10 @@ class _CompactVectorPainter extends CustomPainter {
         }
         if (overlaps) continue;
         occupied.add(rect);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, const Radius.circular(3)),
-          _labelBgPaint,
-        );
+        final rr = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+        canvas.drawRRect(rr, _labelBgPaint);
+        _labelBorderPaint.color = Color(argb);
+        canvas.drawRRect(rr, _labelBorderPaint);
         tp.paint(canvas, Offset(rect.left + 2.5, rect.top + 1.5));
         if (++drawn >= labelBudget) break;
       }
