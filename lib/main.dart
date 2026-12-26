@@ -3536,6 +3536,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   Future<void> _recordCurrentPoint({
     String remarks = '',
     Map<String, String> attributes = const {},
+    int epochsOverride = 0,
   }) async {
     if (_projectLocked) {
       _showProjectLockedAlert();
@@ -3628,7 +3629,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     if (!mounted) return;
     var label2 = label;
-    if (SiteCalibration.epochs > 1) {
+    final epochs = epochsOverride > 0 ? epochsOverride : SiteCalibration.epochs;
+    if (epochs > 1) {
       if (_liveRover == null) {
         _toast('Connect the RTK rover first');
         return;
@@ -7627,6 +7629,7 @@ Future<Directory> _projectMapsDir(String project) async {
                       Navigator.pop(ctx);
                       _recordCurrentPoint(
                         remarks: remarks.text,
+                        epochsOverride: averageSeconds,
                         attributes: {
                           for (final entry in attributeControllers.entries)
                             entry.key: entry.value.text.trim(),
