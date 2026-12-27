@@ -3701,7 +3701,7 @@ void _parseKmlCoordsBytes(Uint8List b, int start, int end, _F64Buf out) {
 // ---------------------------------------------------------------------------
 
 CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
-  if (bytes.length <= 64 * 1024 * 1024) {
+  if (bytes.length <= 300 * 1024 * 1024) {
     bytes = expandDxf(bytes);
   } // blocks, MINSERT, bulges, INSUNITS
   if (bytes.length > 22 &&
