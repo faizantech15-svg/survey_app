@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:latlong2/latlong.dart';
 
 import 'map_page.dart';
+import 'vector_glyph_ocr.dart';
 
 /// Represents a Khesra / Plot label extracted from an imported CAD (DXF) layer,
 /// tagged with its auto-detected Mauza zone so repeated Khesra numbers across
@@ -138,7 +139,20 @@ class KhesraSearchEngine {
       if (!layer.visible) continue;
 
       final cds = layer.compactDataset;
-      if (cds != null && cds.labelTexts.isNotEmpty) {
+      if (cds != null && cds.labelTexts.isEmpty && cds.lod0.lineCount > 0) {
+        final glyphHits = VectorGlyphOcr.extractFromCompactDataset(
+          cds,
+          localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),
+        );
+        for (final gh in glyphHits) {
+          rawItems.add((
+            layer: layer,
+            text: gh.digits,
+            plotNum: gh.digits,
+            latLng: gh.latLng,
+          ));
+        }
+      } else if (cds != null && cds.labelTexts.isNotEmpty) {
         final count = cds.labelTexts.length;
         for (var idx = 0; idx < count; idx++) {
           final clean = cds.labelTexts[idx].trim();
