@@ -105,8 +105,8 @@ class VectorGlyphOcr {
       while (added) {
         added = false;
         final tail = row.last;
-        final maxGapX = (tail.hM * 1.15) / mPerDegLon;
-        final maxDiffY = (tail.hM * 0.45) / yScale;
+        final maxGapX = (tail.hM * 2.35) / mPerDegLon;
+        final maxDiffY = (tail.hM * 0.65) / yScale;
         for (var j = i + 1; j < glyphs.length; j++) {
           if (used[j] != 0) continue;
           final cand = glyphs[j];
@@ -175,18 +175,31 @@ class VectorGlyphOcr {
       if (nx > 0.65) rightHits++;
     }
 
+    // Count direction reversals (bends) along stroke path
+    var bends = 0;
+    for (var k = 2; k < n; k++) {
+      final dx1 = pts[k - 1].dx - pts[k - 2].dx;
+      final dy1 = pts[k - 1].dy - pts[k - 2].dy;
+      final dx2 = pts[k].dx - pts[k - 1].dx;
+      final dy2 = pts[k].dy - pts[k - 1].dy;
+      if ((dx1 * dx2 + dy1 * dy2) < 0) bends++;
+    }
+    // Devanagari ८ is a diagonal/curved single stroke with low bend count and narrow-medium width
+    if (!closed && bends <= 2 && aspect >= 0.32 && aspect <= 0.78 && midHits >= topHits) {
+      return '8';
+    }
     if (closed && midHits > n * 0.28) return '8';
     if (closed && topHits > botHits) return '9';
     if (closed && botHits >= topHits) return '6';
     if (topHits > n * 0.34 && rightHits > leftHits && botHits < n * 0.25) {
       return '7';
     }
-    if (leftHits > rightHits * 1.35 && midHits > n * 0.25) return '4';
-    if (rightHits >= leftHits && topHits > n * 0.24 && botHits > n * 0.22) {
-      return midHits > n * 0.26 ? '3' : '2';
+    if (leftHits > rightHits * 1.25 && midHits > n * 0.24) return '4';
+    if (rightHits >= leftHits && topHits > n * 0.22 && botHits > n * 0.20) {
+      return (bends >= 4 || midHits > n * 0.28) ? '3' : '2';
     }
-    if (leftHits >= rightHits && topHits > n * 0.22 && botHits > n * 0.22) {
-      return '5';
+    if (leftHits >= rightHits && topHits > n * 0.20 && botHits > n * 0.20) {
+      return bends >= 4 ? '6' : '5';
     }
     return '0';
   }
