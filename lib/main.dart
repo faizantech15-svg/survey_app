@@ -719,7 +719,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         'name': file.uri.pathSegments.last,
         'bytes': await file.readAsBytes(),
         'mime': 'application/octet-stream',
-        'folder': 'M.F_PLUS',
+        'folder': PublicStorage.folder,
       });
       _toast('Saved to Download/M.F_PLUS');
     } catch (e) {
@@ -2460,8 +2460,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       Permission.bluetoothScan,
     ].request();
     final s = r[Permission.bluetoothConnect];
-    if (s != null && s.isPermanentlyDenied) {
-      _toast('Bluetooth permission denied. Enable it in App Settings.');
+    if (s != null && !s.isGranted) {
+      _toast(s.isPermanentlyDenied
+          ? 'Bluetooth permission denied. Enable it in App Settings.'
+          : 'Bluetooth permission is required.');
       return false;
     }
     return true;
@@ -3616,9 +3618,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         f.hasMeasuredAccuracy &&
         f.hAcc <= SiteCalibration.maxHrms;
     // The dialog above already covers a missing fix; this covers high HRMS.
-    final weak = guardOn && !good(fix);
+    final weak = guardOn && rtkFixed && fix.hasMeasuredAccuracy && !good(fix);
     if (weak && !guard.needsConfirm) {
-      if (!await _confirm('Weak fix', 'RTK is not Fixed. Save anyway?')) return;
+      if (!await _confirm('High HRMS', 'Accuracy exceeds ${(SiteCalibration.maxHrms * 100).toStringAsFixed(1)} cm. Save anyway?')) return;
     }
     if (rtkFixed &&
         !_usingInternalGps &&
@@ -3763,10 +3765,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ],
       ),
     );
-    e.dispose();
-    n.dispose();
     final east = double.tryParse(e.text.trim()),
         north = double.tryParse(n.text.trim());
+    e.dispose();
+    n.dispose();
     if (ok != true || !mounted) return;
     if (east == null || north == null) {
       _toast('Invalid Easting / Northing');
@@ -4900,9 +4902,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final north = double.tryParse(values[northIndex]);
         final east = double.tryParse(values[eastIndex]);
         if (north != null && east != null) {
+          try {
           final converted = SurveyUnits.utmToLatLon(north, east);
           lat = converted[0];
           lon = converted[1];
+        } on ArgumentError {
+          lat = null;
+          lon = null;
+        }
         }
       }
       final name =
@@ -6393,7 +6400,7 @@ Future<Directory> _projectMapsDir(String project) async {
                   targetNorthing =
                       startUtm[0] + along * dy / length + offset * dx / length;
                 } else if (mode == 'Offset') {
-                  final side = turnRight ? -1.0 : 1.0;
+                  final side = turnRight ? 1.0 : -1.0;
                   targetEasting += side * input * dy / length;
                   targetNorthing -= side * input * dx / length;
                 } else {
@@ -8126,12 +8133,12 @@ Future<Directory> _projectMapsDir(String project) async {
             ListTile(
               leading: const Icon(Icons.map),
               title: const Text('Map Mode'),
-              onTap: () => closeAnd(() => setState(() { _tabIndex = 0; })),
+              onTap: () => closeAnd(() => _mapKey.currentState?.activateTool('')),
             ),
             ListTile(
               leading: const Icon(Icons.edit),
               title: const Text('Drawing Mode'),
-              onTap: () => closeAnd(() => setState(() { _tabIndex = 1; })),
+              onTap: () => closeAnd(() => _mapKey.currentState?.activateTool('area')),
             ),
             const Divider(color: Colors.white24),
             _drawerHeader('Instruments'),
@@ -8586,8 +8593,12 @@ Future<Directory> _projectMapsDir(String project) async {
               FilledButton(
                 onPressed: () async {
                   _displaySettings['area'] = areaUnit;
-                  _displaySettings['distance'] = lengthUnit;
-                  await _saveSettings();
+            _displaySettings['distance'] = lengthUnit;
+            SurveySettings.unitCategory = category == 'Area' ? 'area' : 'length';
+            SurveySettings.areaUnit = areaUnit;
+            SurveySettings.setLengthUnitFromLabel(lengthUnit);
+            await _saveSettings();
+            if (mounted) setState(() {});
                   if (ctx.mounted) Navigator.pop(ctx);
                   _toast('Units updated');
                 },

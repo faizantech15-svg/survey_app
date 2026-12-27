@@ -1169,11 +1169,7 @@ class _ImportSheet extends StatelessWidget {
     }
     if (!ctx.mounted) return null;
     debugPrint('PDF nativeVec lineCount = ${nativeVec?.lineCount}');
-    if (ctx.mounted) {
-      ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-        SnackBar(content: Text('PDF vector lines: ${nativeVec?.lineCount ?? 0}')),
-      );
-    }
+    // debug snackbar removed
     if (nativeVec != null && nativeVec.lineCount >= 18) {
       CompactVectorDataset finalDs = nativeVec;
       if (geoPdf != null) {
@@ -1721,13 +1717,13 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     final drawW = rb.size.width;
     final drawH = rb.size.height;
     final nx = (local.dx / math.max(1e-9, drawW)).clamp(0.0, 1.0);
-    final ny = (1.0 - local.dy / math.max(1e-9, drawH)).clamp(0.0, 1.0);
+    final nyTopDown = (local.dy / math.max(1e-9, drawH)).clamp(0.0, 1.0);
     var srcPt = _isLocalVector
         ? Offset(
             _vectorBounds.left + nx * _vectorBounds.width,
-            _vectorBounds.bottom - (1.0 - ny) * _vectorBounds.height,
+            _vectorBounds.bottom - nyTopDown * _vectorBounds.height,
           )
-        : _normToSource(Offset(nx, ny));
+        : _normToSource(Offset(nx, nyTopDown));
     Offset? snapNorm;
 
     if (_snapEnabled && _isLocalVector) {
@@ -1757,7 +1753,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
         duration: const Duration(seconds: 5),
         content: Text(
           'local=${local.dx.toStringAsFixed(1)},${local.dy.toStringAsFixed(1)} '
-          'nx=${nx.toStringAsFixed(3)} ny=${ny.toStringAsFixed(3)} '
+          'nx=${nx.toStringAsFixed(3)} nyTopDown=${nyTopDown.toStringAsFixed(3)} '
           'box=${rb.size.width.toStringAsFixed(0)}x${rb.size.height.toStringAsFixed(0)} '
           'scale=${_sourceCtrl.value.getMaxScaleOnAxis().toStringAsFixed(2)}',
         ),
@@ -5808,7 +5804,10 @@ class MapPageState extends State<MapPage> {
     if (denom.abs() < 1e-6) return null;
 
     final t = ((uR2[0] - uL1[0]) * dy2 - (uR2[1] - uL1[1]) * dx2) / denom;
-    final ll = SurveyUnits.utmToLatLon(uL1[0] + t * dx1, uL1[1] + t * dy1);
+    final intN = uL1[0] + t * dx1;
+    final intE = uL1[1] + t * dy1;
+    if (intE < 100000 || intE > 900000 || intN < 0 || intN > 10000000) return null;
+    final ll = SurveyUnits.utmToLatLon(intN, intE);
     final corner = LatLng(ll[0], ll[1]);
     final offM = _utmDistPts(ring[selIdx], corner);
     if (offM < 0.03 || offM > 5.0) return null;

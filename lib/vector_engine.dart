@@ -156,7 +156,9 @@ class CompactVectorDataset {
       );
 
   VectorLodTier tierForZoom(double zoom) {
-    return lod0; // full detail at every zoom (no LOD clipping)
+    if (zoom < 14.0) return lod2;
+    if (zoom < 16.5) return lod1;
+    return lod0;
   }
 
   /// Fast spatial nearest-vertex lookup for Rubber-Band & 15 ft snap.
@@ -3699,7 +3701,9 @@ void _parseKmlCoordsBytes(Uint8List b, int start, int end, _F64Buf out) {
 // ---------------------------------------------------------------------------
 
 CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
-  bytes = expandDxf(bytes); // blocks, MINSERT, bulges, INSUNITS
+  if (bytes.length <= 64 * 1024 * 1024) {
+    bytes = expandDxf(bytes);
+  } // blocks, MINSERT, bulges, INSUNITS
   if (bytes.length > 22 &&
       utf8.decode(bytes.sublist(0, 22), allowMalformed: true) ==
           'AutoCAD Binary DXF\r\n') {
