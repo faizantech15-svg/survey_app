@@ -37,6 +37,7 @@ import 'line_stakeout.dart';
 import 'auto_topo.dart';
 import 'dxf_export.dart';
 import 'khesra_search.dart';
+import 'survey_report.dart';
 import 'ai_copilot.dart';
 import 'file_intent.dart';
 import 'data_safety.dart';
@@ -8371,6 +8372,23 @@ Future<Directory> _projectMapsDir(String project) async {
               leading: const Icon(Icons.assignment),
               title: const Text('Project Attributes'),
               onTap: () => closeAnd(_showProjectAttributes),
+            ),
+            ListTile(
+              leading: const Icon(Icons.description_outlined, color: SurveyTheme.cyan),
+              title: const Text('1-Tap नापी रिपोर्ट (Survey Report)'),
+              subtitle: const Text('रकबा, भुजाएं, विकर्ण व पॉइंट्स शेयर करें'),
+              onTap: () => closeAnd(() {
+                SurveyReportGenerator.showReportSheet(
+                  context,
+                  projectName: _projectName,
+                  points: List<LatLng>.of(_savedPoints),
+                  names: List<String>.of(_savedNames),
+                  remarks: List<String>.of(_savedRemarks),
+                  statuses: List<String>.of(_savedQualities),
+                  areaUnitLabel: '4.366 डिसमिल/कट्ठा',
+                  katthaSqFt: 4.366 * 435.6,
+                );
+              }),
             ),
             ListTile(
               leading: const Icon(Icons.search),
