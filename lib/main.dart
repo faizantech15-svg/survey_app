@@ -342,6 +342,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   int _tabIndex = 2;
   bool _gridLayout = true;
   bool _ttsReady = false;
+  Map<String, String>? _enFemaleVoice;
+  Map<String, String>? _hiFemaleVoice;
+  String _activeTtsLang = '';
   int _ttsInitGeneration = 0;
   String _voiceGender = 'female';
   String _lastSpokenText = '';
@@ -1261,16 +1264,52 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       chosen ??= _pickBestVoice(parsed, _voiceGender);
 
       if (chosen != null) {
-        final voiceMap = <String, String>{
+        _enFemaleVoice = <String, String>{
           'name': chosen['name']!,
           'locale': chosen['locale']!,
         };
-        await _tts.setLanguage(chosen['locale']!);
+      }
+      // Also find natural Indian Hindi female voice (hi-IN) for Devanagari text
+      Map<String, String>? hiChosen;
+      if (_voiceGender != 'male') {
+        const preferredHindiIds = <String>[
+          'hi-in-x-hia',
+          'hi-in-x-hid',
+          'hi-in-x-hie',
+          'hi-in-x-cfn',
+        ];
+        for (final id in preferredHindiIds) {
+          for (final v in parsed) {
+            if ((v['name'] ?? '').toLowerCase().contains(id)) {
+              hiChosen = v;
+              break;
+            }
+          }
+          if (hiChosen != null) break;
+        }
+        hiChosen ??= parsed.cast<Map<String, String>?>().firstWhere(
+              (v) =>
+                  (v!['locale'] ?? '').toLowerCase().startsWith('hi') &&
+                  ((v['gender'] ?? '').toLowerCase() != 'male'),
+              orElse: () => null,
+            );
+      }
+      if (hiChosen != null) {
+        _hiFemaleVoice = <String, String>{
+          'name': hiChosen['name']!,
+          'locale': hiChosen['locale']!,
+        };
+      }
+
+      if (_enFemaleVoice != null) {
+        await _tts.setLanguage(_enFemaleVoice!['locale']!);
         if (generation != _ttsInitGeneration) return;
-        await _tts.setVoice(voiceMap);
+        await _tts.setVoice(_enFemaleVoice!);
+        _activeTtsLang = 'en';
         if (generation != _ttsInitGeneration) return;
       } else {
         await _tts.setLanguage('en-US');
+        _activeTtsLang = 'en';
         if (generation != _ttsInitGeneration) return;
       }
 
@@ -1312,8 +1351,32 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         await _initTts();
       }
       await _tts.stop();
-      await _tts.setSpeechRate(0.45);
-      await _tts.setPitch(1.06);
+      final hasHindi = RegExp(r'[\u0900-\u097F]').hasMatch(text);
+      if (hasHindi) {
+        if (_activeTtsLang != 'hi') {
+          if (_hiFemaleVoice != null) {
+            await _tts.setLanguage(_hiFemaleVoice!['locale']!);
+            await _tts.setVoice(_hiFemaleVoice!);
+          } else {
+            await _tts.setLanguage('hi-IN');
+          }
+          _activeTtsLang = 'hi';
+        }
+        await _tts.setSpeechRate(0.48);
+        await _tts.setPitch(1.04);
+      } else {
+        if (_activeTtsLang != 'en') {
+          if (_enFemaleVoice != null) {
+            await _tts.setLanguage(_enFemaleVoice!['locale']!);
+            await _tts.setVoice(_enFemaleVoice!);
+          } else {
+            await _tts.setLanguage('en-US');
+          }
+          _activeTtsLang = 'en';
+        }
+        await _tts.setSpeechRate(0.45);
+        await _tts.setPitch(1.06);
+      }
       final spoken = text
           .replaceAll('M.F Plus', 'M F Plus');
       await _tts.speak(spoken);
