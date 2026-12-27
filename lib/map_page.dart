@@ -1716,13 +1716,17 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     // zoom-independent (QGIS behaviour).
     final rb = _sourceKey.currentContext?.findRenderObject();
     if (rb is! RenderBox || !rb.hasSize) return;
-    final b = _isLocalVector
-        ? _vectorBounds
-        : Rect.fromLTRB(0, -1, _sourceAspect, 0);
-    final nx = ((local.dx - b.left) / math.max(1e-9, b.width)).clamp(0.0, 1.0);
-    final ny = ((local.dy - b.bottom) / math.max(1e-9, b.height)).clamp(0.0, 1.0);
+    // toScene gives coordinates in the zoomed AspectRatio child.
+    // drawW/drawH (rb.size) are also in the zoomed space, so they match.
+    final drawW = rb.size.width;
+    final drawH = rb.size.height;
+    final nx = (local.dx / math.max(1e-9, drawW)).clamp(0.0, 1.0);
+    final ny = (1.0 - local.dy / math.max(1e-9, drawH)).clamp(0.0, 1.0);
     var srcPt = _isLocalVector
-        ? local
+        ? Offset(
+            _vectorBounds.left + nx * _vectorBounds.width,
+            _vectorBounds.bottom - (1.0 - ny) * _vectorBounds.height,
+          )
         : _normToSource(Offset(nx, ny));
     Offset? snapNorm;
 
