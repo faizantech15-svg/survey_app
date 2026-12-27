@@ -1229,7 +1229,34 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         }
       }
 
-      final chosen = _pickBestVoice(parsed, _voiceGender);
+      Map<String, String>? chosen;
+      if (_voiceGender != 'male') {
+        const preferredFemaleIds = <String>[
+          'en-us-x-sfg',
+          'en-us-x-tpf',
+          'en-us-x-iob',
+          'en-us-x-iol',
+          'en-gb-x-gba',
+        ];
+        for (final id in preferredFemaleIds) {
+          for (final v in parsed) {
+            if ((v['name'] ?? '').toLowerCase().contains(id)) {
+              chosen = v;
+              break;
+            }
+          }
+          if (chosen != null) break;
+        }
+        chosen ??= parsed.cast<Map<String, String>?>().firstWhere(
+              (v) =>
+                  (v!['locale'] ?? '').toLowerCase().startsWith('en-us') &&
+                  ((v['gender'] ?? '').toLowerCase() == 'female' ||
+                      (v['name'] ?? '').toLowerCase().contains('female')),
+              orElse: () => null,
+            );
+      }
+      chosen ??= _pickBestVoice(parsed, _voiceGender);
+
       if (chosen != null) {
         final voiceMap = <String, String>{
           'name': chosen['name']!,
@@ -1240,13 +1267,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         await _tts.setVoice(voiceMap);
         if (generation != _ttsInitGeneration) return;
       } else {
-        await _tts.setLanguage('en-IN');
+        await _tts.setLanguage('en-US');
         if (generation != _ttsInitGeneration) return;
       }
 
-      // Re-apply speech rate & pitch after language/voice selection
-      await _tts.setSpeechRate(0.50);
-      await _tts.setPitch(1.02);
+      // Crisp, calm studio-female pacing & pitch matching reference voice
+      await _tts.setSpeechRate(0.45);
+      await _tts.setPitch(1.06);
       if (generation != _ttsInitGeneration) return;
       _ttsReady = true;
     } catch (_) {
@@ -1282,8 +1309,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         await _initTts();
       }
       await _tts.stop();
-      await _tts.setSpeechRate(0.50);
-      await _tts.setPitch(1.02);
+      await _tts.setSpeechRate(0.45);
+      await _tts.setPitch(1.06);
       final spoken = text
           .replaceAll('M.F Plus', 'M F Plus');
       await _tts.speak(spoken);
