@@ -76,11 +76,14 @@ class MfPlusSurveyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'M.F PLUS',
-      debugShowCheckedModeBanner: false,
-      theme: SurveyTheme.darkTheme(),
-      home: const SplashScreen(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: SurveyTheme.sunlightMode,
+      builder: (_, isSun, __) => MaterialApp(
+        title: 'M.F PLUS',
+        debugShowCheckedModeBanner: false,
+        theme: isSun ? SurveyTheme.sunlightTheme() : SurveyTheme.darkTheme(),
+        home: const SplashScreen(),
+      ),
     );
   }
 }
@@ -8232,6 +8235,31 @@ Future<Directory> _projectMapsDir(String project) async {
               title: const Text('Units'),
               onTap: () => closeAnd(_showUnitsDialog),
             ),
+            ValueListenableBuilder<bool>(
+              valueListenable: SurveyTheme.sunlightMode,
+              builder: (_, isSun, __) => ListTile(
+                leading: Icon(
+                  isSun ? Icons.dark_mode : Icons.wb_sunny,
+                  color: isSun ? Colors.indigo : Colors.amber,
+                ),
+                title: Text(isSun ? 'Tactical Dark Mode' : 'Sunlight Day Mode'),
+                subtitle: Text(isSun
+                    ? 'High-contrast white screen active'
+                    : 'Switch to glare-free outdoor screen'),
+                onTap: () => closeAnd(() {
+                  SurveyTheme.sunlightMode.value = !isSun;
+                }),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome, color: SurveyTheme.cyan),
+              title: const Text('AI Copilot & Cloud Key'),
+              subtitle: Text(SurveySettings.aiCloudEnabled &&
+                      SurveySettings.aiApiKey.isNotEmpty
+                  ? 'Cloud AI Active (${SurveySettings.aiCloudModel})'
+                  : 'Offline Copilot Active • Tap to set API Key'),
+              onTap: () => closeAnd(_showAiSettingsDialog),
+            ),
             ListTile(
               leading: const Icon(Icons.business),
               title: const Text('Company Name'),
@@ -8558,6 +8586,116 @@ Future<Directory> _projectMapsDir(String project) async {
           _sheetItem(ctx, Icons.table_chart, 'Points CSV or project JSON',
               _importProjectFile),
         ]);
+  }
+
+  Future<void> _showAiSettingsDialog() async {
+    var hindiAlerts = SurveySettings.aiHindiAlerts;
+    var voiceHints = SurveySettings.aiVoiceHints;
+    var cloudEnabled = SurveySettings.aiCloudEnabled;
+    var model = SurveySettings.aiCloudModel;
+    final keyCtrl = TextEditingController(text: SurveySettings.aiApiKey);
+    var obscure = true;
+    const models = <String>[
+      'claude-haiku-5-5',
+      'claude-sonnet-4-6',
+      'gemini-2.5-flash',
+    ];
+    if (!models.contains(model)) model = models.first;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.auto_awesome, color: SurveyTheme.cyan),
+              SizedBox(width: 8),
+              Expanded(child: Text('AI Field Copilot')),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Hindi Field Alerts'),
+                  subtitle: const Text('प्रोफ़ेशनल हिंदी में सर्वे अलर्ट दिखाएँ'),
+                  value: hindiAlerts,
+                  onChanged: (v) => update(() => hindiAlerts = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Voice Hints (TTS)'),
+                  subtitle: const Text('स्टूडियो महिला आवाज़ में अलर्ट सुनाएँ'),
+                  value: voiceHints,
+                  onChanged: (v) => update(() => voiceHints = v),
+                ),
+                const Divider(),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Cloud AI Analysis'),
+                  subtitle: const Text('गहरे सर्वे विश्लेषण के लिए इंटरनेट AI'),
+                  value: cloudEnabled,
+                  onChanged: (v) => update(() => cloudEnabled = v),
+                ),
+                if (cloudEnabled) ...[
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: model,
+                    decoration: const InputDecoration(labelText: 'AI Model'),
+                    items: models
+                        .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) update(() => model = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: keyCtrl,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: 'API Key (Android Keystore)',
+                      hintText: 'sk-ant-... or AIza...',
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                            obscure ? Icons.visibility : Icons.visibility_off),
+                        onPressed: () => update(() => obscure = !obscure),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                SurveySettings.aiHindiAlerts = hindiAlerts;
+                SurveySettings.aiVoiceHints = voiceHints;
+                SurveySettings.aiCloudEnabled = cloudEnabled;
+                SurveySettings.aiCloudModel = model;
+                SurveySettings.aiApiKey = keyCtrl.text.trim();
+                await _saveSettings();
+                if (mounted) setState(() {});
+                if (ctx.mounted) Navigator.pop(ctx);
+                _toast(cloudEnabled && SurveySettings.aiApiKey.isNotEmpty
+                    ? 'Cloud AI saved securely in Keystore'
+                    : 'Offline AI Copilot settings saved');
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    keyCtrl.dispose();
   }
 
   Future<void> _showUnitsDialog() async {

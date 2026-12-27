@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
-/// Shared outdoor-readable dark survey design tokens (Flutter 3.24.5 safe).
+/// Shared outdoor-readable dual-mode survey design tokens (Dark + Sunlight Day).
 class SurveyTheme {
   SurveyTheme._();
 
-  // Core palette (high contrast for direct sunlight readability)
+  /// 1-Tap global switcher: false = Tactical Dark, true = Direct Sunlight Day
+  static final ValueNotifier<bool> sunlightMode = ValueNotifier<bool>(false);
+
+  // Core dark palette
   static const Color bg = Color(0xFF0B0F14);
   static const Color bgElevated = Color(0xFF11161D);
   static const Color surface = Color(0xFF171D26);
@@ -13,15 +16,28 @@ class SurveyTheme {
   static const Color border = Color(0x4D94A3B8);
   static const Color borderStrong = Color(0x80CBD5E1);
 
+  // Sunlight Day palette (high contrast under direct noon sun)
+  static const Color dayBg = Color(0xFFF1F5F9);
+  static const Color daySurface = Color(0xFFFFFFFF);
+  static const Color dayCard = Color(0xFFFFFFFF);
+  static const Color dayGlass = Color(0xF5FFFFFF);
+  static const Color dayBorder = Color(0xFFCBD5E1);
+  static const Color dayBorderStrong = Color(0xFF475569);
+  static const Color dayTextPrimary = Color(0xFF0F172A);
+  static const Color dayTextSecondary = Color(0xFF334155);
+
   // Survey accents
   static const Color cyan = Color(0xFF4CC9F0);
+  static const Color cyanDay = Color(0xFF0077B6);
   static const Color cyanSoft = Color(0x244CC9F0);
   static const Color fixedGreen = Color(0xFF00E676);
+  static const Color fixedGreenDay = Color(0xFF00A844);
+  static const Color floatAmber = Color(0xFFFFB300);
   static const Color alertRed = Color(0xFFFF5252);
   static const Color blueAccent = Color(0xFF38BDF8);
   static const Color purpleAccent = Color(0xFFA78BFA);
 
-  // High-contrast sunlight-readable text
+  // High-contrast text
   static const Color textPrimary = Color(0xFFFFFFFF);
   static const Color textSecondary = Color(0xFFCBD5E1);
   static const Color textMuted = Color(0xFF94A3B8);
@@ -35,169 +51,147 @@ class SurveyTheme {
     Color(0xFF0D9488), // L5: Teal
   ];
 
+  static bool isDay(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.light;
+
+  static Color accentOf(BuildContext context) =>
+      isDay(context) ? cyanDay : cyan;
+
+  static Color textOf(BuildContext context) =>
+      isDay(context) ? dayTextPrimary : textPrimary;
+
+  static Color subTextOf(BuildContext context) =>
+      isDay(context) ? dayTextSecondary : textSecondary;
+
   static BoxDecoration glassPanel({
     Color? borderColor,
     double radius = 14,
-    Color color = surfaceGlass,
+    Color? color,
     double borderWidth = 1.0,
-  }) =>
-      BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: borderColor ?? border,
-          width: borderWidth,
+    bool? day,
+  }) {
+    final useDay = day ?? sunlightMode.value;
+    return BoxDecoration(
+      color: color ?? (useDay ? dayGlass : surfaceGlass),
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(
+        color: borderColor ?? (useDay ? dayBorderStrong : border),
+        width: borderWidth,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: useDay ? const Color(0x28000000) : const Color(0x55000000),
+          blurRadius: 10,
+          offset: const Offset(0, 3),
         ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x55000000),
-            blurRadius: 10,
-            offset: Offset(0, 3),
-          ),
-        ],
-      );
+      ],
+    );
+  }
 
-  static ThemeData darkTheme() {
-    const scheme = ColorScheme.dark(
-      primary: cyan,
-      onPrimary: Color(0xFF061019),
-      secondary: fixedGreen,
-      onSecondary: Color(0xFF05130B),
-      surface: surface,
-      onSurface: textPrimary,
+  static ThemeData darkTheme() => _buildTheme(Brightness.dark);
+  static ThemeData sunlightTheme() => _buildTheme(Brightness.light);
+
+  static ThemeData _buildTheme(Brightness brightness) {
+    final day = brightness == Brightness.light;
+    final primary = day ? cyanDay : cyan;
+    final secondary = day ? fixedGreenDay : fixedGreen;
+    final scheme = ColorScheme(
+      brightness: brightness,
+      primary: primary,
+      onPrimary: day ? Colors.white : const Color(0xFF061019),
+      secondary: secondary,
+      onSecondary: day ? Colors.white : const Color(0xFF05130B),
+      surface: day ? daySurface : surface,
+      onSurface: day ? dayTextPrimary : textPrimary,
       error: alertRed,
       onError: Colors.white,
     );
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: bg,
-      canvasColor: bgElevated,
-      dividerColor: border,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: bgElevated,
-        foregroundColor: textPrimary,
-        elevation: 0,
+      scaffoldBackgroundColor: day ? dayBg : bg,
+      canvasColor: day ? daySurface : bgElevated,
+      dividerColor: day ? dayBorder : border,
+      appBarTheme: AppBarTheme(
+        backgroundColor: day ? daySurface : bgElevated,
+        foregroundColor: day ? dayTextPrimary : textPrimary,
+        elevation: day ? 1 : 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        centerTitle: false,
       ),
       cardTheme: CardTheme(
-        color: surfaceCard,
-        elevation: 0,
+        color: day ? dayCard : surfaceCard,
+        elevation: day ? 2 : 0,
         margin: const EdgeInsets.symmetric(vertical: 4),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: border),
+          side: BorderSide(color: day ? dayBorder : border),
         ),
       ),
       dialogTheme: DialogTheme(
-        backgroundColor: surface,
+        backgroundColor: day ? daySurface : surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: borderStrong),
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: day ? dayBorderStrong : borderStrong),
         ),
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: surface,
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: day ? daySurface : surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: bgElevated,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        fillColor: day ? dayBg : bgElevated,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: day ? dayBorder : border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: day ? dayBorder : border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: cyan, width: 1.5),
-        ),
-        labelStyle: const TextStyle(color: textSecondary, fontSize: 13),
-        hintStyle: const TextStyle(color: textMuted, fontSize: 13),
-      ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: cyan,
-          foregroundColor: const Color(0xFF061019),
-          elevation: 0,
-          minimumSize: const Size(48, 48),
-          tapTargetSize: MaterialTapTargetSize.padded,
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: primary, width: 1.6),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: cyan,
-          foregroundColor: const Color(0xFF061019),
-          minimumSize: const Size(48, 48),
-          tapTargetSize: MaterialTapTargetSize.padded,
+          backgroundColor: primary,
+          foregroundColor: day ? Colors.white : const Color(0xFF061019),
+          minimumSize: const Size(48, 46),
           textStyle: const TextStyle(fontWeight: FontWeight.w700),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: primary,
+          foregroundColor: day ? Colors.white : const Color(0xFF061019),
+          minimumSize: const Size(48, 46),
+          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: textPrimary,
-          minimumSize: const Size(48, 48),
-          tapTargetSize: MaterialTapTargetSize.padded,
-          side: const BorderSide(color: borderStrong),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          tapTargetSize: MaterialTapTargetSize.padded,
-        ),
-      ),
-      iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          tapTargetSize: MaterialTapTargetSize.padded,
+          foregroundColor: day ? dayTextPrimary : textPrimary,
+          minimumSize: const Size(48, 46),
+          side: BorderSide(color: day ? dayBorderStrong : borderStrong),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: const Color(0xFF1A2638),
-        contentTextStyle: const TextStyle(color: textPrimary, fontSize: 13),
+        backgroundColor: day ? dayTextPrimary : const Color(0xFF1A2638),
+        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: borderStrong),
-        ),
-      ),
-      popupMenuTheme: PopupMenuThemeData(
-        color: surfaceCard,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: borderStrong),
-        ),
-      ),
-      sliderTheme: SliderThemeData(
-        activeTrackColor: cyan,
-        inactiveTrackColor: Colors.white24,
-        thumbColor: cyan,
-        overlayColor: cyan.withOpacity(0.18),
-        trackHeight: 3.0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }
