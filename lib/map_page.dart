@@ -6560,31 +6560,37 @@ class MapPageState extends State<MapPage> {
         ),
         if (_tool == 'stakeout' && _stakeTarget != null)
           Positioned(
-            top: widget.projectLocked ? 44 : 8,
             left: 8,
             right: 8,
             bottom: 112,
-            child: StakeoutGuide(
-              fixes: widget.fixListenable,
-              target: _stakeTarget!,
-              label: _stakeLabel,
-              isRtkFixed: widget.isRtkFixed,
-              onLocked: () => widget.onSpeak('Target reached'),
-              onSave: _stakeIdx == null &&
-                      _cogoTarget != null &&
-                      !widget.projectLocked
-                  ? () {
-                      final t = _stakeTarget!;
-                      widget.onAddManualPoint(
-                          _cogoLabel ?? 'COGO_PT', t.latitude, t.longitude);
-                      _showMsg('COGO target saved');
-                    }
-                  : null,
-              onClose: () => _safeSetState(() {
-                _tool = '';
-                _stakeIdx = null;
-                _cogoTarget = null;
-              }),
+            child: Builder(
+              builder: (context) {
+                final r = _roverLatLng;
+                final t = _stakeTarget!;
+                double? dist, dE, dN;
+                if (r != null) {
+                  final uR = SurveyUnits.latLonToUtm(r.latitude, r.longitude);
+                  final uT = SurveyUnits.latLonToUtm(t.latitude, t.longitude);
+                  dN = uT[0] - uR[0];
+                  dE = uT[1] - uR[1];
+                  dist = math.sqrt(dE * dE + dN * dN);
+                }
+                final locked = dist != null && dist <= 0.03 && widget.isRtkFixed();
+                return StakeoutPro(
+                  label: _stakeLabel,
+                  dist: dist,
+                  dE: dE,
+                  dN: dN,
+                  locked: locked,
+                  stale: r == null,
+                  isRtkFixed: widget.isRtkFixed,
+                  onClose: () => _safeSetState(() {
+                    _tool = '';
+                    _stakeIdx = null;
+                    _cogoTarget = null;
+                  }),
+                );
+              },
             ),
           ),
         Positioned(
