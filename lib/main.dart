@@ -36,6 +36,7 @@ import 'cogo_tools.dart';
 import 'line_stakeout.dart';
 import 'auto_topo.dart';
 import 'dxf_export.dart';
+import 'khesra_search.dart';
 import 'ai_copilot.dart';
 import 'file_intent.dart';
 import 'data_safety.dart';
@@ -7952,32 +7953,197 @@ Future<Directory> _projectMapsDir(String project) async {
 
   Future<void> _showSearchDialog() async {
     final query = TextEditingController();
+    final fix = _roverNotifier.value;
+    final fixLat = fix.lat;
+    final fixLon = fix.lon;
+    final gps = (fixLat != null &&
+            fixLon != null &&
+            fixLat.isFinite &&
+            fixLon.isFinite &&
+            (fixLat != 0 || fixLon != 0))
+        ? LatLng(fixLat, fixLon)
+        :
+        (_savedPoints.isNotEmpty ? _savedPoints.last : null);
+    final allKhesras =
+        KhesraSearchEngine.indexAllKhesras(_layers.layers, currentGps: gps);
+    final mauzaMap = <int, String>{};
+    for (final k in allKhesras) {
+      mauzaMap[k.mauzaIndex] = k.mauzaLabel;
+    }
+    int? selectedMauza;
+    var matches = <KhesraMatch>[];
+
+    void refreshMatches(String text) {
+      matches = KhesraSearchEngine.searchKhesra(
+        allKhesras,
+        text,
+        mauzaFilter: selectedMauza,
+      );
+    }
+
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Search / Go To'),
-        content: SizedBox(
-          width: double.infinity,
-          child: TextField(
-            controller: query,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Point name, remark or lat, lon',
-              hintText: 'P12, boundary, 25.99,86.46, UTM: 446000,2875000',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.search, color: SurveyTheme.cyan),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(allKhesras.isNotEmpty
+                    ? 'खेसरा / Point Search (${mauzaMap.length} मौज़ा)'
+                    : 'Search / Go To'),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: query,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: allKhesras.isNotEmpty
+                        ? 'खेसरा नंबर (१२५ या 125), Point या Lat,Lon'
+                        : 'Point name, remark or lat, lon',
+                    hintText: allKhesras.isNotEmpty
+                        ? 'जैसे: 125, १२५, 456/2, P12'
+                        : 'P12, boundary, 25.99,86.46',
+                    suffixIcon: query.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => update(() {
+                              query.clear();
+                              matches = const <KhesraMatch>[];
+                            }),
+                          )
+                        : null,
+                  ),
+                  onChanged: (v) => update(() => refreshMatches(v)),
+                  onSubmitted: (_) {
+                    if (matches.length == 1) {
+                      final hit = matches.first;
+                      Navigator.pop(ctx);
+                      setState(() => _tabIndex = 2);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _mapKey.currentState?.focusCoordinate(hit.latLng);
+                      });
+                    } else if (matches.isEmpty) {
+                      _searchMap(query.text, ctx);
+                    }
+                  },
+                ),
+                if (mauzaMap.length > 1) ...[
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ChoiceChip(
+                          label: Text('सभी (${mauzaMap.length})'),
+                          selected: selectedMauza == null,
+                          onSelected: (_) => update(() {
+                            selectedMauza = null;
+                            refreshMatches(query.text);
+                          }),
+                        ),
+                        const SizedBox(width: 6),
+                        for (final entry in mauzaMap.entries) ...[
+                          ChoiceChip(
+                            label: Text(entry.value),
+                            selected: selectedMauza == entry.key,
+                            onSelected: (_) => update(() {
+                              selectedMauza = entry.key;
+                              refreshMatches(query.text);
+                            }),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+                if (matches.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 230),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: matches.length > 30 ? 30 : matches.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (_, idx) {
+                        final m = matches[idx];
+                        final distTxt = m.distanceMeters == null
+                            ? ''
+                            : (m.distanceMeters! >= 1000
+                                ? ' • ${(m.distanceMeters! / 1000).toStringAsFixed(2)} km'
+                                : ' • ${m.distanceMeters!.toStringAsFixed(0)} m');
+                        return ListTile(
+                          dense: true,
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 4),
+                          leading: CircleAvatar(
+                            radius: 16,
+                            backgroundColor: SurveyTheme.cyanSoft,
+                            child: Text(
+                              'M${m.mauzaIndex + 1}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: SurveyTheme.cyan,
+                              ),
+                            ),
+                          ),
+                          title: Text(
+                            'खेसरा ${m.rawText} (${m.normalizedDigits})',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text('${m.mauzaLabel}$distTxt'),
+                          trailing: const Icon(Icons.my_location, size: 18),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            setState(() => _tabIndex = 2);
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              _mapKey.currentState?.focusCoordinate(m.latLng);
+                            });
+                            _toast(
+                                'खेसरा ${m.rawText} (${m.mauzaLabel}) पर ज़ूम किया गया');
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ],
             ),
-            onSubmitted: (_) => _searchMap(query.text, ctx),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (matches.isNotEmpty) {
+                  final hit = matches.first;
+                  Navigator.pop(ctx);
+                  setState(() => _tabIndex = 2);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _mapKey.currentState?.focusCoordinate(hit.latLng);
+                  });
+                  _toast(
+                      'खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
+                } else {
+                  _searchMap(query.text, ctx);
+                }
+              },
+              child: const Text('Find'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => _searchMap(query.text, ctx),
-            child: const Text('Find'),
-          ),
-        ],
       ),
     );
     query.dispose();
