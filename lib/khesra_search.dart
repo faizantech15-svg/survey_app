@@ -137,7 +137,34 @@ class KhesraSearchEngine {
     for (final layer in layers) {
       if (!layer.visible) continue;
 
-      if (layer.textLabels.isNotEmpty) {
+      final cds = layer.compactDataset;
+      if (cds != null && cds.labelTexts.isNotEmpty) {
+        final count = cds.labelTexts.length;
+        for (var idx = 0; idx < count; idx++) {
+          final clean = cds.labelTexts[idx].trim();
+          if (clean.isEmpty) continue;
+          final cIdx = idx * 2;
+          if (cIdx + 1 >= cds.labelCoords.length) break;
+          final x = cds.labelCoords[cIdx];
+          final y = cds.labelCoords[cIdx + 1];
+          final LatLng? ll = !cds.isLocal
+              ? ((y.abs() <= 90 && x.abs() <= 180) ? LatLng(y, x) : null)
+              : _previewDxfToLatLng(layer, Offset(x, y));
+          if (ll == null) continue;
+          if (mauzaHeaderRe.hasMatch(clean)) {
+            mauzaHeaders.add((layer: layer, latLng: ll, title: clean));
+            continue;
+          }
+          final plotNum = extractPlotNumber(clean);
+          if (plotNum.isEmpty) continue;
+          rawItems.add((
+            layer: layer,
+            text: clean,
+            plotNum: plotNum,
+            latLng: ll,
+          ));
+        }
+      } else if (layer.textLabels.isNotEmpty) {
         for (final lbl in layer.textLabels) {
           final clean = lbl.text.trim();
           if (clean.isEmpty) continue;
