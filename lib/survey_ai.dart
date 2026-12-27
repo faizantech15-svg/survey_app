@@ -1090,11 +1090,11 @@ class SurveyRtk {
       _raise(
         _RtkIssue.ntripStall,
         now,
-        titleHi: 'NTRIP रुका',
+        titleHi: 'CORS रुका हुआ है',
         titleEn: 'NTRIP Stalled',
-        hi: 'NTRIP रुका हुआ है'
+        hi: 'CORS करेक्शन रुक गया है।'
             '${age != null ? ' (age ${age.toStringAsFixed(0)}s)' : ''}'
-            '। विकल्प: 1) इंटरनेट/CORS जांचें 2) माउंटपॉइंट सही करें 3) Base Station फिर Connect करें।',
+            ' कृपया इंटरनेट, माउंटपॉइंट जाँचें और Base Station दोबारा Connect करें।',
         en: 'NTRIP stalled'
             '${age != null ? ' (age ${age.toStringAsFixed(0)}s)' : ''}'
             '. Options: 1) Check internet/CORS 2) Verify mountpoint 3) Reconnect Base Station manually.',
@@ -1157,9 +1157,9 @@ class SurveyRtk {
       _raise(
         _RtkIssue.multipath,
         now,
-        titleHi: 'मल्टीपाथ सिग्नल',
+        titleHi: 'सिग्नल भटकाव (Multipath)',
         titleEn: 'Multipath',
-        hi: 'पेड़/दीवार के पास मल्टीपाथ सिग्नल, थोड़ा खुले में जाएँ। विकल्प: 1) खुले आसमान में जाएँ 2) 2-3s स्थिर रहें 3) एंटीना ऊँचा करें।',
+        hi: 'पेड़ या दीवार के पास सिग्नल भटक रहा है। कृपया थोड़ा खुले आसमान में आ जाएँ और 2-3 सेकंड स्थिर रुकें।',
         en: 'Multipath near tree/wall. Options: 1) Move to open sky 2) Hold still 2-3s 3) Raise antenna.',
         voice:
             'Ped ya deewar ke paas multipath signal hai, thoda khule mein jaaiye.',
@@ -1183,9 +1183,9 @@ class SurveyRtk {
       _raise(
         _RtkIssue.lowGeometry,
         now,
-        titleHi: 'कमज़ोर ज्योमेट्री',
+        titleHi: 'कमज़ोर सैटेलाइट सिग्नल',
         titleEn: 'Low Geometry',
-        hi: 'सैटेलाइट ज्योमेट्री कमज़ोर (PDOP $p, ${s.sats} sat)। विकल्प: 1) खुले आसमान में जाएँ 2) 10-15s रुकें 3) बाधा दूर रखें।',
+        hi: 'सैटेलाइट स्थिति अभी कमज़ोर है (PDOP $p, ${s.sats} सैटेलाइट)। कृपया खुले में 10 से 15 सेकंड प्रतीक्षा करें।',
         en: 'Weak satellite geometry (PDOP $p, ${s.sats} sats). Options: 1) Move to open sky 2) Wait 10-15s 3) Keep clear of obstructions.',
         voice: 'Satellite geometry kamzor hai, khule aasman mein jaaiye.',
       );
@@ -1500,7 +1500,7 @@ class SurveyAudit {
       SurveyAI.error(
         SurveyCoPilot.t('जियोरेफ़ पॉइंट एक सीध में', 'Georef Points Collinear'),
         SurveyCoPilot.t(
-          '$layerName: कंट्रोल पॉइंट लगभग एक लाइन में हैं — कोने अलग-अलग दिशा में चुनें',
+          '$layerName: कंट्रोल पॉइंट एक ही सीध में आ गए हैं — कृपया नक्शे के अलग-अलग कोनों पर पॉइंट चुनें',
           '$layerName: control points nearly in a line — pick well-spread corners',
         ),
         source: 'Georef',
@@ -1523,7 +1523,7 @@ class SurveyCloudAi {
 
   static Future<String> explain(SurveyDiagnostic d) async {
     if (!enabled) {
-      return SurveyCoPilot.t('Cloud AI बंद है (Settings → AI Co-Pilot)',
+      return SurveyCoPilot.t('Cloud AI अभी बंद है (Settings में जाकर चालू करें)',
           'Cloud AI is off (Settings → AI Co-Pilot)');
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
@@ -1576,7 +1576,7 @@ class SurveyCloudAi {
       }
       return SurveyCoPilot.t('कोई जवाब नहीं मिला', 'No answer received');
     } catch (_) {
-      return SurveyCoPilot.t('Cloud AI उपलब्ध नहीं (इंटरनेट जाँचें)',
+      return SurveyCoPilot.t('Cloud AI से संपर्क नहीं हो पा रहा, कृपया इंटरनेट जाँचें',
           'Cloud AI unavailable (check internet)');
     } finally {
       client.close(force: true);

@@ -445,7 +445,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
 
   String gnss() => !d.rover
       ? (hi
-          ? 'लाइव रोवर फिक्स नहीं है। USB केबल या Bluetooth, पावर और खुला आसमान जांचें।'
+          ? 'अभी रोवर से लाइव सिग्नल नहीं मिल रहा है। कृपया केबल या Bluetooth और खुला आसमान जाँच लें।'
           : 'No live rover fix. Check the cable or Bluetooth, power and sky view.')
       : hi
           ? '${d.status}: ${d.sats} सैटेलाइट, HDOP ${d.hdop.toStringAsFixed(1)}, '
@@ -459,7 +459,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
       r'divid|division|batwara|split|partition|share|brother|bhai|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|टुकड़')) {
     if (g.areaM2 == 0) {
       return Reply(hi
-          ? '$groupTag में कम से कम 3 बॉर्डर पॉइंट रिकॉर्ड करें।'
+          ? 'कृपया $groupTag में कम से कम 3 कोने के पॉइंट रिकॉर्ड करें।'
           : 'Record at least 3 boundary points in $groupTag first.');
     }
     final n = _parsePartitionShares(s);
@@ -474,7 +474,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
     }
     if (g.crosses) {
       return Reply(hi
-          ? 'पहले पॉइंट का क्रम सुधारें: $groupTag की सीमा आपस में कट रही है।'
+          ? 'कृपया पॉइंट का क्रम सुधारें: $groupTag की सीमा रेखा आपस में कट रही है।'
           : 'Fix the point order first: $groupTag boundary crosses itself.');
     }
     final cuts = equalCuts(d, n);
@@ -482,9 +482,9 @@ Reply offlineAnswer(String q, CopilotData rawData) {
       hi
           ? '[$groupTag] $n बराबर हिस्से — प्रत्येक ${(g.kattha / n).toStringAsFixed(3)} कट्ठा '
               '(${(g.dismil / n).toStringAsFixed(2)} डिसमिल)।\n'
-              'भुजा ${nms[0]}→${nms[1]} के लंबवत कट लाइन (${nms[0]} से दूरी): '
+              'भुजा ${nms[0]} से ${nms[1]} पर सीधी बाँट रेखा (${nms[0]} से दूरी): '
               '${cuts.map((c) => '${c.toStringAsFixed(3)} m').join(', ')}\n'
-              'निशान लगाने से पहले रास्ता व हिस्सा सत्यापित करें।'
+              'पॉइंट लगाने से पहले रास्ता और रकबा ज़रूर जाँच लें।'
           : '[$groupTag] $n equal shares, each ${(g.kattha / n).toStringAsFixed(3)} Kattha '
               '(${(g.dismil / n).toStringAsFixed(2)} Dismil).\n'
               'Cut lines square to side ${nms[0]}→${nms[1]}, measured from ${nms[0]} along it: '
@@ -500,7 +500,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
               ? 'कैलिब्रेशन चालू: dE ${d.dE.toStringAsFixed(3)} m, dN ${d.dN.toStringAsFixed(3)} m। दूसरे ज्ञात पॉइंट पर जांचें।'
               : 'Calibration ON: dE ${d.dE.toStringAsFixed(3)} m, dN ${d.dN.toStringAsFixed(3)} m. Verify on a second known point.')
           : (hi
-              ? 'कैलिब्रेशन बंद है। पुराने नक्शे से मिलाने के लिए ज्ञात पॉइंट से शिफ्ट सेट करें।'
+              ? 'कैलिब्रेशन अभी बंद है। पुराने नक्शे से मिलान करने के लिए किसी ज्ञात पॉइंट से शिफ्ट सेट करें।'
               : 'Calibration is OFF. Use a known point if you need to match an old survey or map.'),
       'cal',
     );
@@ -518,7 +518,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
     return Reply(
       hi
           ? '[$groupTag: ${pts.length} पॉइंट] '
-              '${g.closure == null ? 'प्रारंभिक पॉइंट दोबारा नहीं मापा गया, क्लोज़र त्रुटि उपलब्ध नहीं।' : 'क्लोज़र त्रुटि ${(g.closure! * 100).toStringAsFixed(1)} cm।'}\n'
+              '${g.closure == null ? 'पहला पॉइंट दोबारा नहीं लिया गया है, इसलिए क्लोज़र जाँच उपलब्ध नहीं है।' : 'क्लोज़र अंतर ${(g.closure! * 100).toStringAsFixed(1)} cm है।'}\n'
               '${w.isEmpty ? 'कोई समस्या नहीं मिली।' : w.join('\n')}'
           : '[$groupTag: ${pts.length} points] '
               '${g.closure == null ? 'No repeated start point, so closure error cannot be measured. Re-shoot the first point last.' : 'Closure error ${(g.closure! * 100).toStringAsFixed(1)} cm.'}\n'
@@ -529,7 +529,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
       r'area|kattha|katha|dismil|bigha|dhur|side|rakba|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा')) {
     if (g.areaM2 == 0) {
       return Reply(hi
-          ? '$groupTag में कम से कम 3 बॉर्डर पॉइंट रिकॉर्ड करें।'
+          ? 'कृपया $groupTag में कम से कम 3 कोने के पॉइंट रिकॉर्ड करें।'
           : 'Record at least 3 boundary points in $groupTag first.');
     }
     final sidesTxt = [
@@ -551,7 +551,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
     final why = d.fixQuality == 4
         ? ''
         : (hi
-            ? '\nFixed पाने के लिए: खुला आसमान (पेड़/दीवार से दूर), NTRIP चालू, करेक्शन एज 10s से कम रखें।'
+            ? '\nRTK Fixed पाने के लिए: खुले आसमान में रहें, NTRIP चालू रखें और करेक्शन एज 10 सेकंड से कम रखें।'
             : '\nTo get Fixed: open sky, away from walls and trees, NTRIP connected, correction age under 10 s.');
     return Reply('${gnss()}$why', d.ntrip ? null : 'ntrip');
   }
@@ -578,7 +578,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
   if (key.isEmpty) {
     return CloudAnswerResult(
       errorReason: hi
-          ? 'Cloud AI कुंजी सेट नहीं है — ऑफलाइन लोकल उत्तर दिखाया गया है।'
+          ? 'Cloud AI की API Key सेट नहीं है — इसलिए ऑफ़लाइन जवाब दिखाया गया है।'
           : 'Cloud AI API key is not configured — showing offline answer.',
     );
   }
@@ -674,7 +674,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     if (res.statusCode != 200) {
       return CloudAnswerResult(
         errorReason: hi
-            ? 'Cloud AI त्रुटि (HTTP ${res.statusCode}) — API key या नेटवर्क जांचें। ऊपर ऑफलाइन उत्तर दिखाया गया है।'
+            ? 'Cloud AI में समस्या आई (HTTP ${res.statusCode}) — कृपया API Key या इंटरनेट जाँचें। ऊपर ऑफ़लाइन जवाब दिया गया है।'
             : 'Cloud AI error (HTTP ${res.statusCode}) — check API key or quota. Offline result shown above.',
       );
     }
