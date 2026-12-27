@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:latlong2/latlong.dart';
@@ -27,14 +26,14 @@ class VectorGlyphOcr {
     final lineCount = lod.lineCount;
     if (lineCount == 0) return const [];
 
-    // 1. Collect small stroke polylines that look like digit strokes (0.5m..7m)
-    final strokes = <_StrokeBox>[];
     final mPerDegLat = 111320.0;
     final midLat = ((ds.minY + ds.maxY) * 0.5).clamp(-85.0, 85.0);
     final mPerDegLon =
         ds.isLocal ? 1.0 : (mPerDegLat * math.cos(midLat * math.pi / 180.0));
     final yScale = ds.isLocal ? 1.0 : mPerDegLat;
 
+    // 1. Collect small stroke polylines (0.35m..6.5m / 1.1ft..20ft)
+    final strokes = <_StrokeBox>[];
     for (var i = 0; i < lineCount; i++) {
       final bIdx = i * 4;
       if (bIdx + 3 >= ds.lineBounds.length) break;
@@ -45,9 +44,8 @@ class VectorGlyphOcr {
 
       final wM = (maxX - minX) * mPerDegLon;
       final hM = (maxY - minY) * yScale;
-      // Plot boundary lines are huge (>6m); text/digit strokes are 0.35m..6.5m
-      if (hM < 0.35 || hM > 6.5 || wM > 6.5) continue;
-      if (wM < 0.05 && hM < 0.45) continue;
+      if (hM < 0.30 || hM > 6.5 || wM > 6.5) continue;
+      if (wM < 0.04 && hM < 0.40) continue;
 
       final s = lod.lineStarts[i];
       final e = lod.lineStarts[i + 1];
@@ -70,60 +68,101 @@ class VectorGlyphOcr {
 
     if (strokes.isEmpty) return const [];
 
-    // 2. Group overlapping/touching strokes into individual digit glyphs
-    final glyphs = <_GlyphBox>[];
-    for (final st in strokes) {
-      _GlyphBox? merged;
-      for (final g in glyphs) {
-        final padX = math.max(st.wM, g.wM) * 0.22 / mPerDegLon;
-        final padY = math.max(st.hM, g.hM) * 0.22 / yScale;
-        if (st.minX <= g.maxX + padX &&
-            st.maxX >= g.minX - padX &&
-            st.minY <= g.maxY + padY &&
-            st.maxY >= g.minY - padY) {
-          g.add(st, mPerDegLon, yScale);
-          merged = g;
-          break;
-        }
-      }
-      if (merged == null) {
-        glyphs.add(_GlyphBox.fromStroke(st));
-      }
+    // 2. Bucket strokes into 2D spatial grid (~12m cells) for ultra-fast merging
+    final cellX = 12.0 / mPerDegLon;
+    final cellY = 12.0 / yScale;
+    final grid = <int, List<_GlyphBox>>{};
+
+    int cellKey(double x, double y) {
+      final gx = (x / cellX).floor();
+      final gy = (y / cellY).floor();
+      return (gx * 73856093) ^ (gy * 19349663);
     }
 
-    // 3. Group horizontal adjacent glyphs on the same baseline into multi-digit Khesra numbers
-    glyphs.sort((a, b) => a.minX.compareTo(b.minX));
-    final used = Uint8List(glyphs.length);
-    final results = <VectorGlyphDigitResult>[];
+    final glyphs = <_GlyphBox>[];
+    for (final st in strokes) {
+      final gx0 = ((st.minX - cellX * 0.3) / cellX).floor();
+      final gx1 = ((st.maxX + cellX * 0.3) / cellX).floor();
+      final gy0 = ((st.minY - cellY * 0.3) / cellY).floor();
+      final gy1 = ((st.maxY + cellY * 0.3) / cellY).floor();
 
-    for (var i = 0; i < glyphs.length; i++) {
-      if (used[i] != 0) continue;
-      final row = <_GlyphBox>[glyphs[i]];
-      used[i] = 1;
-
-      var added = true;
-      while (added) {
-        added = false;
-        final tail = row.last;
-        final maxGapX = (tail.hM * 2.35) / mPerDegLon;
-        final maxDiffY = (tail.hM * 0.65) / yScale;
-        for (var j = i + 1; j < glyphs.length; j++) {
-          if (used[j] != 0) continue;
-          final cand = glyphs[j];
-          if (cand.minX - tail.maxX > maxGapX) break;
-          if (cand.minX < tail.minX) continue;
-          if ((cand.midY - tail.midY).abs() <= maxDiffY &&
-              cand.hM >= tail.hM * 0.55 &&
-              cand.hM <= tail.hM * 1.65) {
-            row.add(cand);
-            used[j] = 1;
-            added = true;
-            break;
+      _GlyphBox? merged;
+      for (var gx = gx0; gx <= gx1 && merged == null; gx++) {
+        for (var gy = gy0; gy <= gy1; gy++) {
+          final bucket = grid[(gx * 73856093) ^ (gy * 19349663)];
+          if (bucket == null) continue;
+          for (final g in bucket) {
+            final padX = math.max(st.wM, g.wM) * 0.28 / mPerDegLon;
+            final padY = math.max(st.hM, g.hM) * 0.28 / yScale;
+            if (st.minX <= g.maxX + padX &&
+                st.maxX >= g.minX - padX &&
+                st.minY <= g.maxY + padY &&
+                st.maxY >= g.minY - padY) {
+              g.add(st, mPerDegLon, yScale);
+              merged = g;
+              break;
+            }
           }
         }
       }
+      if (merged == null) {
+        final ng = _GlyphBox.fromStroke(st);
+        glyphs.add(ng);
+        grid.putIfAbsent(cellKey(ng.midX, ng.midY), () => []).add(ng);
+      }
+    }
 
-      if (row.length > 6) continue;
+    // 3. Index glyphs into 2D grid & chain horizontal multi-digit Khesra numbers
+    final gGrid = <int, List<_GlyphBox>>{};
+    for (final g in glyphs) {
+      gGrid.putIfAbsent(cellKey(g.midX, g.midY), () => []).add(g);
+    }
+
+    // Sort left-to-right so every Khesra starts from its leftmost digit
+    glyphs.sort((a, b) => a.minX.compareTo(b.minX));
+    final results = <VectorGlyphDigitResult>[];
+
+    for (final head in glyphs) {
+      if (head.visited) continue;
+      head.visited = true;
+      final row = <_GlyphBox>[head];
+
+      while (row.length < 6) {
+        final tail = row.last;
+        final maxGapX = (tail.hM * 2.2) / mPerDegLon;
+        final maxDiffY = (tail.hM * 0.65) / yScale;
+
+        _GlyphBox? bestNext;
+        var bestDx = double.infinity;
+
+        final gx0 = ((tail.minX) / cellX).floor();
+        final gx1 = ((tail.maxX + maxGapX) / cellX).floor();
+        final gy0 = ((tail.minY - maxDiffY) / cellY).floor();
+        final gy1 = ((tail.maxY + maxDiffY) / cellY).floor();
+
+        for (var gx = gx0; gx <= gx1; gx++) {
+          for (var gy = gy0; gy <= gy1; gy++) {
+            final bucket = gGrid[(gx * 73856093) ^ (gy * 19349663)];
+            if (bucket == null) continue;
+            for (final cand in bucket) {
+              if (cand.visited) continue;
+              final dx = cand.minX - tail.maxX;
+              if (dx < -(tail.wM * 0.25) / mPerDegLon || dx > maxGapX) continue;
+              if ((cand.midY - tail.midY).abs() > maxDiffY) continue;
+              if (cand.hM < tail.hM * 0.50 || cand.hM > tail.hM * 1.85) continue;
+              if (dx < bestDx) {
+                bestDx = dx;
+                bestNext = cand;
+              }
+            }
+          }
+        }
+
+        if (bestNext == null) break;
+        bestNext.visited = true;
+        row.add(bestNext);
+      }
+
       final sb = StringBuffer();
       for (final g in row) {
         sb.write(_classifyDigit(g));
@@ -150,22 +189,23 @@ class VectorGlyphOcr {
     final pts = g.allPoints;
     final n = pts.length;
     final closed = n >= 4 &&
-        (pts.first.dx - pts.last.dx).abs() < (g.maxX - g.minX) * 0.22 &&
-        (pts.first.dy - pts.last.dy).abs() < (g.maxY - g.minY) * 0.22;
+        (pts.first.dx - pts.last.dx).abs() < (g.maxX - g.minX) * 0.24 &&
+        (pts.first.dy - pts.last.dy).abs() < (g.maxY - g.minY) * 0.24;
 
-    if (closed && g.strokes.length == 1 && aspect >= 0.45 && aspect <= 0.95) {
+    if (closed && g.strokes.length == 1 && aspect >= 0.45 && aspect <= 0.98) {
       return '0';
     }
 
-    // Normalized stroke geometry for Devanagari & Arabic digits
     var topHits = 0;
     var midHits = 0;
     var botHits = 0;
     var leftHits = 0;
     var rightHits = 0;
+    var bends = 0;
     final dxSpan = math.max(1e-12, g.maxX - g.minX);
     final dySpan = math.max(1e-12, g.maxY - g.minY);
-    for (final p in pts) {
+    for (var k = 0; k < n; k++) {
+      final p = pts[k];
       final nx = (p.dx - g.minX) / dxSpan;
       final ny = (p.dy - g.minY) / dySpan;
       if (ny > 0.72) topHits++;
@@ -173,19 +213,16 @@ class VectorGlyphOcr {
       if (ny < 0.28) botHits++;
       if (nx < 0.35) leftHits++;
       if (nx > 0.65) rightHits++;
+      if (k >= 2) {
+        final dx1 = pts[k - 1].dx - pts[k - 2].dx;
+        final dy1 = pts[k - 1].dy - pts[k - 2].dy;
+        final dx2 = p.dx - pts[k - 1].dx;
+        final dy2 = p.dy - pts[k - 1].dy;
+        if ((dx1 * dx2 + dy1 * dy2) < 0) bends++;
+      }
     }
 
-    // Count direction reversals (bends) along stroke path
-    var bends = 0;
-    for (var k = 2; k < n; k++) {
-      final dx1 = pts[k - 1].dx - pts[k - 2].dx;
-      final dy1 = pts[k - 1].dy - pts[k - 2].dy;
-      final dx2 = pts[k].dx - pts[k - 1].dx;
-      final dy2 = pts[k].dy - pts[k - 1].dy;
-      if ((dx1 * dx2 + dy1 * dy2) < 0) bends++;
-    }
-    // Devanagari ८ is a diagonal/curved single stroke with low bend count and narrow-medium width
-    if (!closed && bends <= 2 && aspect >= 0.32 && aspect <= 0.78 && midHits >= topHits) {
+    if (!closed && bends <= 2 && aspect >= 0.30 && aspect <= 0.78 && midHits >= topHits) {
       return '8';
     }
     if (closed && midHits > n * 0.28) return '8';
@@ -243,7 +280,9 @@ class _GlyphBox {
 
   double minX, minY, maxX, maxY, wM, hM;
   final List<_StrokeBox> strokes;
+  bool visited = false;
 
+  double get midX => (minX + maxX) * 0.5;
   double get midY => (minY + maxY) * 0.5;
 
   List<Offset> get allPoints => [for (final s in strokes) ...s.pts];
