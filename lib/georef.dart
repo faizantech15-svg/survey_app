@@ -201,13 +201,27 @@ List<double>? _leastSquares(List<List<double>> rows, List<double> values) {
 List<double>? _solve(List<List<double>> input, List<double> rhs) {
   final n = rhs.length;
   final a = [for (var i = 0; i < n; i++) [...input[i], rhs[i]]];
+  final scale = List<double>.filled(n, 0);
+  for (var i = 0; i < n; i++) {
+    var mx = 0.0;
+    for (var j = 0; j < n; j++) {
+      final v = a[i][j].abs();
+      if (v > mx) mx = v;
+    }
+    scale[i] = mx;
+  }
   for (var c = 0; c < n; c++) {
     var pivot = c;
-    for (var r = c + 1; r < n; r++) {
-      if (a[r][c].abs() > a[pivot][c].abs()) pivot = r;
+    var best = 0.0;
+    for (var r = c; r < n; r++) {
+      final s = scale[r];
+      if (s == 0) continue;
+      final ratio = a[r][c].abs() / s;
+      if (ratio > best) { best = ratio; pivot = r; }
     }
     if (a[pivot][c].abs() < 1e-12) return null;
     final tmp = a[c]; a[c] = a[pivot]; a[pivot] = tmp;
+    final ts = scale[c]; scale[c] = scale[pivot]; scale[pivot] = ts;
     final d = a[c][c];
     for (var j = c; j <= n; j++) a[c][j] /= d;
     for (var r = 0; r < n; r++) {
