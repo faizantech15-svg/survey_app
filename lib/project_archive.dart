@@ -94,7 +94,7 @@ class ProjectArchive {
     var expandedBytes = 0;
     final zipNames = <String>{};
     for (final entry in decoded.files) {
-      if (!zipNames.add(entry.name))
+      if (!zipNames.add(entry.name.toLowerCase()))
         throw FormatException('Duplicate ZIP entry: ${entry.name}');
       if (entry.isFile) {
         expandedBytes += entry.size;

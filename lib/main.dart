@@ -4531,7 +4531,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     try {
       final dir = await _exportDir();
       final file = File('${dir.path}/${_safeFilePrefix()}_project.mfplus.zip');
-      await file.writeAsBytes(await _buildProjectArchiveBytes(), flush: true);
+      await _writeAtomic(file, await _buildProjectArchiveBytes());
       await _publish(file);
       await Share.shareXFiles(
         [XFile(file.path)],
