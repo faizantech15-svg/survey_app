@@ -6080,9 +6080,13 @@ class MapPageState extends State<MapPage> {
         onPressed: () {
           if (!mounted || _tool != tool) return;
           _safeSetState(() {
-            _areaEditPts
-              ..clear()
-              ..addAll(before);
+            if (_tool == 'plot' || (_tool == '' && _plotRing.length >= 3)) {
+              _plotRing = List<LatLng>.of(before);
+            } else {
+              _measurePts
+                ..clear()
+                ..addAll(before);
+            }
             _selVertex = null;
           });
         },
