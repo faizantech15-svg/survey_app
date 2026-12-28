@@ -139,7 +139,7 @@ class KhesraSearchEngine {
       if (!layer.visible) continue;
 
       final cds = layer.compactDataset;
-      if (cds != null && cds.labelTexts.isEmpty && cds.lod0.lineCount > 0) {
+      if (cds != null && cds.lod0.lineCount > 0) {
         final glyphHits = VectorGlyphOcr.extractFromCompactDataset(
           cds,
           localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),

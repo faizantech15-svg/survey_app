@@ -28,11 +28,15 @@ class VectorGlyphOcr {
 
     final mPerDegLat = 111320.0;
     final midLat = ((ds.minY + ds.maxY) * 0.5).clamp(-85.0, 85.0);
-    final mPerDegLon =
-        ds.isLocal ? 1.0 : (mPerDegLat * math.cos(midLat * math.pi / 180.0));
-    final yScale = ds.isLocal ? 1.0 : mPerDegLat;
+    // In local Feet CAD maps (span > 2000 units), convert ft -> m (0.3048)
+    final span = math.max(ds.maxX - ds.minX, ds.maxY - ds.minY);
+    final localToMeters = (ds.isLocal && span > 2000.0) ? 0.3048 : 1.0;
+    final mPerDegLon = ds.isLocal
+        ? localToMeters
+        : (mPerDegLat * math.cos(midLat * math.pi / 180.0));
+    final yScale = ds.isLocal ? localToMeters : mPerDegLat;
 
-    // 1. Collect small stroke polylines (0.35m..6.5m / 1.1ft..20ft)
+    // 1. Collect small stroke polylines (0.25m..14.0m / ~0.8ft..45ft)
     final strokes = <_StrokeBox>[];
     for (var i = 0; i < lineCount; i++) {
       final bIdx = i * 4;
@@ -44,7 +48,7 @@ class VectorGlyphOcr {
 
       final wM = (maxX - minX) * mPerDegLon;
       final hM = (maxY - minY) * yScale;
-      if (hM < 0.30 || hM > 6.5 || wM > 6.5) continue;
+      if (hM < 0.25 || hM > 14.0 || wM > 14.0) continue;
       if (wM < 0.04 && hM < 0.40) continue;
 
       final s = lod.lineStarts[i];
