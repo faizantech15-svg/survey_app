@@ -4411,18 +4411,19 @@ class MapPageState extends State<MapPage> {
       return _measureCardCore();
     }
     final hasArea = _measurePts.length >= 3;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _areaTogglePill(onClose: _closeAreaTool),
-        if (_measurePts.isNotEmpty)
+        if (_measurePts.isNotEmpty) ...[
+          const SizedBox(height: 6),
           _areaResultPill(
             sqM: hasArea ? _polygonAreaSqM(_measurePts) : 0.0,
             onUndo: _undoMeasurePoint,
             onClose: _closeAreaTool,
           ),
+        ],
       ],
     );
   }
@@ -4477,14 +4478,14 @@ class MapPageState extends State<MapPage> {
             Text(
               'Plot $plotNo',
               style: const TextStyle(
-                fontSize: 12.0,
+                fontSize: 15.0,
                 fontWeight: FontWeight.w900,
                 color: SurveyTheme.cyan,
               ),
             ),
             const Text(
               '  |  ',
-              style: TextStyle(fontSize: 12, color: SurveyTheme.textMuted),
+              style: TextStyle(fontSize: 15, color: SurveyTheme.textMuted),
             ),
           ],
           Flexible(
@@ -4500,21 +4501,21 @@ class MapPageState extends State<MapPage> {
                         .replaceAll(' Katha', 'k')
                         .replaceAll(' Dhur', 'd'),
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 16.5,
                       fontWeight: FontWeight.w900,
                       color: SurveyTheme.fixedGreen,
                     ),
                   ),
                   const Text(
-                    ' | ',
+                    '  |  ',
                     style:
-                        TextStyle(fontSize: 12, color: SurveyTheme.textMuted),
+                        TextStyle(fontSize: 15, color: SurveyTheme.textMuted),
                   ),
                   Text(
                     '${dismil.toStringAsFixed(2)} Dismil',
                     style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w900,
                       color: SurveyTheme.textPrimary,
                     ),
                   ),
