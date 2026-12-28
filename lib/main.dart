@@ -1219,7 +1219,19 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     return null;
   }
 
-  Future<void> _initTts() async {
+  Future<void>? _ttsInitInFlight;
+
+  Future<void> _initTts() {
+    final active = _ttsInitInFlight;
+    if (active != null) return active;
+    final run = _runInitTts().whenComplete(() {
+      _ttsInitInFlight = null;
+    });
+    _ttsInitInFlight = run;
+    return run;
+  }
+
+  Future<void> _runInitTts() async {
     final generation = ++_ttsInitGeneration;
     try {
       // setEngine() हटाया गया: flutter_tts के onInit में startup crash होता था।
