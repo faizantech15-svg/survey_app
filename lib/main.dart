@@ -4002,11 +4002,67 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     return _aiAlerts;
   }
 
+  Future<void> _jumpToKhesraFromCopilot(String rawQuery) async {
+    final query = rawQuery.trim();
+    if (query.isEmpty) return;
+    final fix = _roverNotifier.value;
+    final fixLat = fix.lat;
+    final fixLon = fix.lon;
+    final gps = (fixLat != null &&
+            fixLon != null &&
+            fixLat.isFinite &&
+            fixLon.isFinite &&
+            (fixLat != 0 || fixLon != 0))
+        ? LatLng(fixLat, fixLon)
+        : (_savedPoints.isNotEmpty ? _savedPoints.last : null);
+
+    final allKhesras = await KhesraSearchEngine.indexAllKhesrasAsync(
+      _layers.layers,
+      currentGps: gps,
+    );
+    if (!mounted) return;
+    final matches = KhesraSearchEngine.searchKhesra(allKhesras, query);
+    if (matches.isNotEmpty) {
+      final hit = matches.first;
+      setState(() => _tabIndex = 2);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _mapKey.currentState?.focusCoordinate(hit.latLng);
+      });
+      _toast('खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
+      return;
+    }
+
+    final qLower = query.toLowerCase();
+    final ptIdx = _savedNames.indexWhere((n) => n.toLowerCase() == qLower);
+    final remIdx = ptIdx >= 0
+        ? ptIdx
+        : _savedRemarks.indexWhere((r) => r.toLowerCase().contains(qLower));
+    if (remIdx >= 0 && remIdx < _savedPoints.length) {
+      setState(() => _tabIndex = 2);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _mapKey.currentState?.focusCoordinate(_savedPoints[remIdx]);
+      });
+      return;
+    }
+    _toast('खेसरा $query नक्शे में नहीं मिला');
+  }
+
   void _runAiAction(String a) {
     if (a == 'cogo') _openCogo();
     if (a == 'cal') _openCalibrationSheet();
     if (a == 'dxf') _exportDxf();
     if (a == 'ntrip') _showCorsDialog();
+    if (a == 'stakeout') {
+      setState(() {
+        _mapTool = 'stakeout';
+        _toolNonce++;
+        _tabIndex = 2;
+      });
+    }
+    if (a == 'export_report') _exportDxf();
+    if (a.startsWith('khesra:')) {
+      unawaited(_jumpToKhesraFromCopilot(a.substring(7)));
+    }
     if (a.startsWith('zoom:')) {
       final i = int.tryParse(a.substring(5)) ?? 0;
       if (i >= 0 && i < _savedPoints.length) {
@@ -4024,6 +4080,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       builder: (ctx) => CopilotSheet(
         read: _copilotData,
         speak: (t) => _speak(t, force: true),
+        captureMapPng: () async {
+          if (_tabIndex != 2 && mounted) {
+            setState(() => _tabIndex = 2);
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+          }
+          return _mapKey.currentState?.captureMapSnapshotPng();
+        },
         onAction: (a) {
           Navigator.pop(ctx);
           _runAiAction(a);

@@ -156,7 +156,6 @@ CopilotData scopeToSelectedBoundary(CopilotData d, [String? query]) {
       }
     }
   }
-  // Prefer primary survey boundary ('P') over Auto-Topo ('T') or COGO.
   final primary = groups.firstWhere(
     (g) => g.name.startsWith('P '),
     orElse: () => groups.firstWhere(
@@ -242,7 +241,7 @@ class Geometry {
 class Reply {
   Reply(this.text, [this.action]);
   final String text;
-  final String? action; // cogo | cal | dxf | ntrip
+  final String? action; // cogo | cal | dxf | ntrip | khesra:<num> | stakeout | export_report
 }
 
 class CopilotAlert {
@@ -292,7 +291,6 @@ List<double> equalCuts(CopilotData d, int shares) {
   final dn = p[1][0] - p[0][0], de = p[1][1] - p[0][1];
   final len = math.sqrt(dn * dn + de * de);
   if (len < 0.01) return const [];
-  // u = along the side, v = square to it.
   final q = [
     for (final x in p)
       [
@@ -355,7 +353,7 @@ String _diag(CopilotData d, int i, int j) {
 bool _isHindiQuery(String q) =>
     RegExp(r'[\u0900-\u097F]').hasMatch(q) ||
     RegExp(
-      r'\b(bhai|batwara|rakba|kattha|katha|bigha|dhur|hissa|bhag|banto|janch|bataye|batao|kya|kyon|kyu|kaise)\b',
+      r'\b(bhai|batwara|rakba|kattha|katha|bigha|dhur|hissa|bhag|banto|janch|bataye|batao|kya|kyon|kyu|kaise|khesra|khasra|dikhao|chalo|naksha|chauhaddi)\b',
       caseSensitive: false,
     ).hasMatch(q);
 
@@ -419,8 +417,45 @@ int? _parsePartitionShares(String normalizedLower) {
   return anyNum == null ? null : int.tryParse(anyNum.group(1)!);
 }
 
-/// Questions that need reasoning go to the cloud; plain measurements stay local.
+String? _extractKhesraNavQuery(String q) {
+  final norm = _normalizeHindiNumbers(q).trim();
+  if (norm.isEmpty) return null;
+  if (RegExp(
+    r'divid|batwara|split|partition|share|bhai|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|kattha|कट्ठा|dismil|डिसमिल|bigha|बीघा|dhur|धुर|rtk|pdop|hdop|vision|नक्शा पढ़|नक्शा देखें|chauhaddi|चौहद्दी',
+    caseSensitive: false,
+  ).hasMatch(norm)) {
+    return null;
+  }
+  final patterns = [
+    RegExp(
+      r'(?:khesra|khasra|plot|kh|खेसरा|खसरा|खे\.?|प्लॉट|प्लाट)\s*(?:no\.?|number|नंबर|सं\.?)?\s*[:\-#]?\s*(\d{1,6}(?:[/\-]\d{1,4})?)',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'\b(\d{1,6}(?:[/\-]\d{1,4})?)\s*(?:दिखाओ|दिखाएं|दिखाइए|खोजो|ढूंढो|पर चलो|पर जाओ|ज़ूम|dikhao|dikha|dikhaiye|chalo|jao|par chalo|pe chalo|zoom|show|find|locate)\b',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'(?:दिखाओ|खोजो|ढूंढो|चलो|जाओ|zoom|show|find|locate|goto|go to)\s*(?:to|plot|khesra|khasra|खसरा|खेसरा)?\s*(\d{1,6}(?:[/\-]\d{1,4})?)\b',
+      caseSensitive: false,
+    ),
+  ];
+  for (final re in patterns) {
+    final m = re.firstMatch(norm);
+    if (m != null) return m.group(1);
+  }
+  return null;
+}
+
+bool _wantsVisionMapRead(String q) => RegExp(
+      r'vision|नक्शा पढ़|नक्शा देख|नक्शा रीड|read map|map read|blurry|चौहद्दी|chauhaddi|shape|आकार|पढ़ कर बता',
+      caseSensitive: false,
+    ).hasMatch(q);
+
+/// Questions that need reasoning or Vision go to the cloud; plain measurements & offline Khesra jumps stay local.
 bool needsCloud(String q) {
+  if (_wantsVisionMapRead(q)) return true;
+  if (_extractKhesraNavQuery(q) != null) return false;
   final norm = _normalizeHindiNumbers(q);
   final hasReason = RegExp(
     r'why|how|plan|dispute|troubleshoot|summar|advice|should|road|unequal|ratio|legal|क्यों|कैसे|विवाद|सलाह|रास्ता|कानूनी|\?.*\?',
@@ -434,12 +469,30 @@ bool needsCloud(String q) {
 }
 
 Reply offlineAnswer(String q, CopilotData rawData) {
+  final hi = _isHindiQuery(q);
+  final khesraNum = _extractKhesraNavQuery(q);
+  if (khesraNum != null) {
+    return Reply(
+      hi
+          ? 'खेसरा $khesraNum को ऑफ़लाइन हाइब्रिड इंडेक्स में खोजा जा रहा है और नक्शे पर ज़ूम किया जा रहा है।'
+          : 'Searching Khesra $khesraNum in offline hybrid index and zooming map.',
+      'khesra:$khesraNum',
+    );
+  }
+
+  if (_wantsVisionMapRead(q)) {
+    return Reply(
+      hi
+          ? 'वर्तमान नक्शे की स्क्रीनशॉट (Vision AI) कैप्चर करके खसरा नंबर व चौहद्दी पढ़ी जा रही है...'
+          : 'Capturing active map viewport for Vision AI plot & chauhaddi reading...',
+    );
+  }
+
   final d = scopeToSelectedBoundary(rawData, q);
   final g = Geometry(d);
   final pts = d.activeBoundaryPoints;
   final nms = d.activeBoundaryNames;
   final groupTag = d.boundaryGroupName ?? 'Selected Boundary';
-  final hi = _isHindiQuery(q);
   final s = _normalizeHindiNumbers(q).toLowerCase();
   bool has(String pattern) => RegExp(pattern).hasMatch(s);
 
@@ -557,22 +610,67 @@ Reply offlineAnswer(String q, CopilotData rawData) {
   }
   return Reply(
     hi
-        ? 'ऑफलाइन AI में पूछें: रकबा व भुजाएं, RTK सिग्नल जांच, क्वालिटी चेक, बंटवारा (जैसे "3 भाई"), कैलिब्रेशन, DXF एक्सपोर्ट।'
-        : 'Offline AI can answer: area and sides, RTK diagnosis, quality and closure check, plot division (e.g. "3 भाई" / "3 shares"), calibration, DXF export.',
+        ? 'ऑफलाइन AI में पूछें: रकबा व भुजाएं, खसरा खोज (जैसे "खसरा 1238 दिखाओ"), RTK जांच, क्वालिटी चेक, बंटवारा (जैसे "3 भाई"), कैलिब्रेशन, DXF एक्सपोर्ट।'
+        : 'Offline AI can answer: area and sides, Khesra jump (e.g. "khesra 1238 दिखाओ"), RTK diagnosis, quality check, plot division (e.g. "3 shares"), calibration, DXF export.',
   );
 }
 
 class CloudAnswerResult {
-  const CloudAnswerResult({this.text, this.errorReason});
+  const CloudAnswerResult({this.text, this.errorReason, this.action});
   final String? text;
   final String? errorReason;
+  final String? action;
+}
+
+({String cleanText, String? action}) _extractStructuredAction(String rawText) {
+  String? action;
+  final keptLines = <String>[];
+  for (final line in rawText.split('\n')) {
+    final trimmed = line.trim();
+    final mKhesra = RegExp(
+      r'^ACTION:KHESRA:(\d{1,6}(?:[/\-]\d{1,4})?)$',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (mKhesra != null) {
+      action ??= 'khesra:${mKhesra.group(1)!}';
+      continue;
+    }
+    if (RegExp(r'^ACTION:STAKEOUT$', caseSensitive: false).hasMatch(trimmed)) {
+      action ??= 'stakeout';
+      continue;
+    }
+    if (RegExp(r'^ACTION:EXPORT_REPORT$', caseSensitive: false)
+        .hasMatch(trimmed)) {
+      action ??= 'export_report';
+      continue;
+    }
+    keptLines.add(line);
+  }
+  return (cleanText: keptLines.join('\n').trim(), action: action);
+}
+
+List<String> _geminiModelCandidates() {
+  final configured = SurveySettings.aiCloudModel.trim();
+  final list = <String>[
+    if (configured.startsWith('gemini-') && configured != 'gemini-3.5-flash-lite')
+      configured,
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
+  ];
+  final seen = <String>{};
+  return [
+    for (final m in list)
+      if (seen.add(m)) m,
+  ];
 }
 
 Future<CloudAnswerResult> cloudAnswerDetailed(
   String q,
   CopilotData rawData,
-  String history,
-) async {
+  String history, {
+  Uint8List? mapSnapshotPng,
+}) async {
   final hi = _isHindiQuery(q);
   final key = SurveySettings.aiApiKey.trim();
   if (key.isEmpty) {
@@ -582,16 +680,14 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
           : 'Cloud AI API key is not configured — showing offline answer.',
     );
   }
+
   final d = scopeToSelectedBoundary(rawData, q);
   final pts = d.activeBoundaryPoints;
   final nms = d.activeBoundaryNames;
-  final claude = key.startsWith('sk-ant-');
-  final base = claude ? 'https://api.anthropic.com/v1' : '';
-  final model = claude
-      ? (SurveySettings.aiCloudModel.startsWith('claude-')
-          ? SurveySettings.aiCloudModel
-          : 'claude-3-5-haiku-latest')
-      : 'gemini-3.5-flash-lite';
+  final isClaude = key.startsWith('sk-ant-');
+  final isOpenAi = key.startsWith('sk-') && !isClaude;
+  final isGemini = !isClaude && !isOpenAi;
+
   final g = Geometry(d);
   final langRule = hi ? 'simple Hindi (Devanagari)' : 'clear English';
   final system =
@@ -599,7 +695,12 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
       'Reason carefully, then give only the conclusion and clear steps in $langRule. '
       'Use the given data and LOCAL RESULT numbers; do not recalculate them differently. '
       '1 Kattha = 4.366 Dismil = 1901.83 sq.ft. Never invent measurements. '
+      'If a map screenshot is attached, carefully read Devanagari/English Khesra plot numbers, '
+      'parcel shapes, and adjacent plot numbers (chauhaddi). '
+      'If the user wants to jump/zoom to a Khesra number, or open Stakeout / Export Report, '
+      'add a final line with exactly one of: ACTION:KHESRA:<number> or ACTION:STAKEOUT or ACTION:EXPORT_REPORT. '
       'For boundary disputes, say that an official amin measurement and records decide.';
+
   final p = [
     for (final x in pts) SurveyUnits.latLonToUtm(x.latitude, x.longitude)
   ];
@@ -625,48 +726,159 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         'ntrip': d.ntrip,
         'calibrated': d.calOn,
         'alerts': warnings(d, g),
+        'has_map_snapshot': mapSnapshotPng != null,
       })}\nLOCAL RESULT: ${offlineAnswer(q, d).text}\n$history\nQuestion: $q';
+
+  final imgB64 = mapSnapshotPng == null ? null : base64Encode(mapSnapshotPng);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+
   try {
-    final gemini = base.isEmpty;
-    final req = await client.postUrl(Uri.parse(gemini
-        ? 'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent'
-        : '$base/messages'));
+    if (isGemini) {
+      final models = _geminiModelCandidates();
+      var lastStatus = 0;
+      for (final model in models) {
+        final req = await client.postUrl(Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        ));
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', key);
+        req.add(utf8.encode(jsonEncode({
+          'system_instruction': {
+            'parts': [
+              {'text': system}
+            ]
+          },
+          'contents': [
+            {
+              'role': 'user',
+              'parts': [
+                {'text': user},
+                if (imgB64 != null)
+                  {
+                    'inline_data': {
+                      'mime_type': 'image/png',
+                      'data': imgB64,
+                    }
+                  },
+              ],
+            }
+          ],
+        })));
+        final res = await req.close().timeout(const Duration(seconds: 25));
+        final bodyBytes =
+            await res.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
+          if (b.length + chunk.length > 1024 * 1024) {
+            throw const FormatException('Cloud AI response exceeds 1 MiB');
+          }
+          b.add(chunk);
+          return b;
+        }).timeout(const Duration(seconds: 25));
+        lastStatus = res.statusCode;
+        if (lastStatus == 400 || lastStatus == 404) {
+          continue; // Try fallback Gemini model.
+        }
+        if (lastStatus != 200) {
+          return CloudAnswerResult(
+            errorReason: hi
+                ? 'Cloud AI में समस्या आई (HTTP $lastStatus) — कृपया API Key या कोटा जाँचें। ऊपर ऑफ़लाइन जवाब दिया गया है।'
+                : 'Cloud AI error (HTTP $lastStatus) — check API key or quota. Offline result shown above.',
+          );
+        }
+        final j = jsonDecode(utf8.decode(bodyBytes.takeBytes()));
+        final text = ((j['candidates']?[0]?['content']?['parts'] as List?) ??
+                const [])
+            .map((part) => part['text'] ?? '')
+            .join();
+        if (text.trim().isEmpty) {
+          return CloudAnswerResult(
+            errorReason: hi
+                ? 'Cloud AI से कोई उत्तर नहीं मिला — ऑफलाइन उत्तर दिखाया गया है।'
+                : 'Cloud AI returned an empty response — offline result shown above.',
+          );
+        }
+        final parsed = _extractStructuredAction(text);
+        return CloudAnswerResult(text: parsed.cleanText, action: parsed.action);
+      }
+      return CloudAnswerResult(
+        errorReason: hi
+            ? 'Gemini मॉडल उपलब्ध नहीं हो सका (HTTP $lastStatus) — ऑफलाइन उत्तर दिखाया गया है।'
+            : 'Gemini model unavailable (HTTP $lastStatus) — showing offline result above.',
+      );
+    }
+
+    // Anthropic Claude or OpenAI
+    final configured = SurveySettings.aiCloudModel.trim();
+    final Uri uri;
+    final Map<String, Object?> payload;
+    final req = await client.postUrl(
+      uri = Uri.parse(isClaude
+          ? 'https://api.anthropic.com/v1/messages'
+          : 'https://api.openai.com/v1/chat/completions'),
+    );
     req.headers.contentType = ContentType.json;
-    if (gemini) {
-      req.headers.set('x-goog-api-key', key);
-    } else {
+    if (isClaude) {
+      final model = configured.startsWith('claude-')
+          ? configured
+          : 'claude-3-5-haiku-latest';
       req.headers.set('x-api-key', key);
       req.headers.set('anthropic-version', '2023-06-01');
-    }
-    req.add(utf8.encode(jsonEncode(gemini
-        ? {
-            'system_instruction': {
-              'parts': [
-                {'text': system}
-              ]
-            },
-            'contents': [
-              {
-                'role': 'user',
-                'parts': [
-                  {'text': user}
-                ]
-              }
-            ],
+      payload = {
+        'model': model,
+        'max_tokens': 1024,
+        'system': system,
+        'messages': [
+          {
+            'role': 'user',
+            'content': imgB64 == null
+                ? user
+                : [
+                    {
+                      'type': 'image',
+                      'source': {
+                        'type': 'base64',
+                        'media_type': 'image/png',
+                        'data': imgB64,
+                      },
+                    },
+                    {'type': 'text', 'text': user},
+                  ],
           }
-        : {
-            'model': model,
-            'max_tokens': 1024,
-            'system': system,
-            'messages': [
-              {'role': 'user', 'content': user}
-            ],
-          })));
+        ],
+      };
+    } else {
+      final model =
+          (configured.startsWith('gpt-') || configured.startsWith('o'))
+              ? configured
+              : 'gpt-4o-mini';
+      req.headers.set('Authorization', 'Bearer $key');
+      payload = {
+        'model': model,
+        'max_tokens': 1024,
+        'messages': [
+          {'role': 'system', 'content': system},
+          {
+            'role': 'user',
+            'content': imgB64 == null
+                ? user
+                : [
+                    {'type': 'text', 'text': user},
+                    {
+                      'type': 'image_url',
+                      'image_url': {'url': 'data:image/png;base64,$imgB64'},
+                    },
+                  ],
+          }
+        ],
+      };
+    }
+    assert(uri.hasScheme);
+    req.add(utf8.encode(jsonEncode(payload)));
+
     final res = await req.close().timeout(const Duration(seconds: 25));
     final bodyBytes = await res.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
-      if (b.length + chunk.length > 1024 * 1024)
+      if (b.length + chunk.length > 1024 * 1024) {
         throw const FormatException('Cloud AI response exceeds 1 MiB');
+      }
       b.add(chunk);
       return b;
     }).timeout(const Duration(seconds: 25));
@@ -674,19 +886,17 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     if (res.statusCode != 200) {
       return CloudAnswerResult(
         errorReason: hi
-            ? 'Cloud AI में समस्या आई (HTTP ${res.statusCode}) — कृपया API Key या इंटरनेट जाँचें। ऊपर ऑफ़लाइन जवाब दिया गया है।'
+            ? 'Cloud AI में समस्या आई (HTTP ${res.statusCode}) — कृपया API Key या कोटा जाँचें। ऊपर ऑफ़लाइन जवाब दिया गया है।'
             : 'Cloud AI error (HTTP ${res.statusCode}) — check API key or quota. Offline result shown above.',
       );
     }
     final j = jsonDecode(body);
-    final text = !gemini
+    final text = isClaude
         ? ((j['content'] as List?) ?? const [])
             .whereType<Map>()
             .map((part) => part['text'] ?? '')
             .join()
-        : ((j['candidates']?[0]?['content']?['parts'] as List?) ?? const [])
-            .map((part) => part['text'] ?? '')
-            .join();
+        : ((j['choices']?[0]?['message']?['content'] as String?) ?? '');
     if (text.trim().isEmpty) {
       return CloudAnswerResult(
         errorReason: hi
@@ -694,7 +904,8 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
             : 'Cloud AI returned an empty response — offline result shown above.',
       );
     }
-    return CloudAnswerResult(text: text.trim());
+    final parsed = _extractStructuredAction(text);
+    return CloudAnswerResult(text: parsed.cleanText, action: parsed.action);
   } on TimeoutException {
     return CloudAnswerResult(
       errorReason: hi
@@ -719,18 +930,34 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
 }
 
 /// Backward-compatible wrapper returning null on failure.
-Future<String?> cloudAnswer(String q, CopilotData d, String history) async =>
-    (await cloudAnswerDetailed(q, d, history)).text;
+Future<String?> cloudAnswer(
+  String q,
+  CopilotData d,
+  String history, {
+  Uint8List? mapSnapshotPng,
+}) async =>
+    (await cloudAnswerDetailed(
+      q,
+      d,
+      history,
+      mapSnapshotPng: mapSnapshotPng,
+    ))
+        .text;
 
 class CopilotSheet extends StatefulWidget {
-  const CopilotSheet(
-      {super.key,
-      required this.read,
-      required this.speak,
-      required this.onAction});
+  const CopilotSheet({
+    super.key,
+    required this.read,
+    required this.speak,
+    required this.onAction,
+    this.captureMapPng,
+  });
+
   final CopilotData Function() read;
   final void Function(String) speak;
   final void Function(String) onAction;
+  final Future<Uint8List?> Function()? captureMapPng;
+
   @override
   State<CopilotSheet> createState() => _CopilotSheetState();
 }
@@ -750,19 +977,14 @@ class _CopilotSheetState extends State<CopilotSheet> {
   CopilotData _scopedData(CopilotData raw) {
     final groups = extractBoundaryGroups(raw);
     if (groups.isEmpty) return raw;
-    final chosen = _selectedGroupName == null
-        ? scopeToSelectedBoundary(raw)
-        : () {
-            final match = groups.where((g) => g.name == _selectedGroupName);
-            if (match.isEmpty) return scopeToSelectedBoundary(raw);
-            final g = match.first;
-            return raw.withBoundary(
-                pts: g.points, nms: g.names, groupName: g.name);
-          }();
-    return chosen;
+    if (_selectedGroupName == null) return scopeToSelectedBoundary(raw);
+    final match = groups.where((g) => g.name == _selectedGroupName);
+    if (match.isEmpty) return scopeToSelectedBoundary(raw);
+    final g = match.first;
+    return raw.withBoundary(pts: g.points, nms: g.names, groupName: g.name);
   }
 
-  Future<void> _ask(String q) async {
+  Future<void> _ask(String q, {bool forceVision = false}) async {
     if (q.trim().isEmpty || _busy) return;
     _input.clear();
     setState(() {
@@ -780,8 +1002,15 @@ class _CopilotSheetState extends State<CopilotSheet> {
         .join('\n');
     setState(() => _chat
         .add((text: local.text, badge: 'OFFLINE AI', action: local.action)));
+
+    // Execute instant offline Khesra jump immediately without waiting for Cloud AI.
+    if (local.action != null && local.action!.startsWith('khesra:')) {
+      widget.onAction(local.action!);
+    }
+
     CloudAnswerResult? cloud;
-    if (needsCloud(q) &&
+    final wantCloud = forceVision || needsCloud(q);
+    if (wantCloud &&
         SurveySettings.aiCloudEnabled &&
         SurveySettings.aiApiKey.trim().isNotEmpty) {
       final prefs = await SharedPreferences.getInstance();
@@ -793,7 +1022,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
                 title: const Text('Cloud AI Privacy Notice'),
                 content: const SingleChildScrollView(
                   child: Text(
-                      'If you continue, selected survey information may be sent to the configured cloud AI provider, including point names, relative coordinates, survey measurements, GNSS/RTK status and recent chat context. Do not continue if this data must remain on this device.'),
+                      'If you continue, selected survey information (and map viewport screenshot when Vision AI is used) may be sent to the configured cloud AI provider, including point names, relative coordinates, survey measurements, GNSS/RTK status and recent chat context. Do not continue if this data must remain on this device.'),
                 ),
                 actions: [
                   TextButton(
@@ -808,8 +1037,29 @@ class _CopilotSheetState extends State<CopilotSheet> {
             false;
         if (consent) await prefs.setBool('ai_cloud_privacy_consent_v1', true);
       }
-      if (consent) cloud = await cloudAnswerDetailed(q, data, history);
+      if (consent) {
+        Uint8List? snap;
+        if ((forceVision || _wantsVisionMapRead(q)) &&
+            widget.captureMapPng != null) {
+          snap = await widget.captureMapPng!();
+        }
+        cloud = await cloudAnswerDetailed(
+          q,
+          data,
+          history,
+          mapSnapshotPng: snap,
+        );
+      }
+    } else if (forceVision &&
+        (!SurveySettings.aiCloudEnabled ||
+            SurveySettings.aiApiKey.trim().isEmpty)) {
+      cloud = CloudAnswerResult(
+        errorReason: _isHindiQuery(q)
+            ? 'Vision AI के लिए Settings में Cloud AI चालू करें और API Key दर्ज करें।'
+            : 'Enable Cloud AI and set an API key in Settings to use Vision AI.',
+      );
     }
+
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -817,13 +1067,16 @@ class _CopilotSheetState extends State<CopilotSheet> {
         _chat.add((
           text: cloud!.text!,
           badge: 'CLOUD + LOCAL HYBRID AI',
-          action: null
+          action: cloud.action,
         ));
       } else if (cloud?.errorReason != null) {
         _chat.add(
             (text: cloud!.errorReason!, badge: 'OFFLINE STATUS', action: null));
       }
     });
+    if (cloud?.action != null && cloud!.action!.startsWith('khesra:')) {
+      widget.onAction(cloud.action!);
+    }
     if (_tts) widget.speak(cloud?.text ?? local.text);
   }
 
@@ -835,6 +1088,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
     final g = Geometry(d);
     final found = alerts(d, g);
     final chips = [
+      if (widget.captureMapPng != null) 'नक्शा पढ़ें (Vision AI)',
       if (d.rover && d.fixQuality != 4) 'Why is RTK not Fixed?',
       if (g.areaM2 > 0) ...[
         'Plot Area & Sides',
@@ -858,7 +1112,9 @@ class _CopilotSheetState extends State<CopilotSheet> {
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(
                   tooltip: 'Read aloud',
-                  icon: Icon(_tts ? Icons.volume_up_outlined : Icons.volume_off_outlined),
+                  icon: Icon(_tts
+                      ? Icons.volume_up_outlined
+                      : Icons.volume_off_outlined),
                   onPressed: () => setState(() => _tts = !_tts)),
             ]),
           ),
@@ -887,7 +1143,15 @@ class _CopilotSheetState extends State<CopilotSheet> {
             ),
           Wrap(spacing: 6, children: [
             for (final chip in chips)
-              ActionChip(label: Text(chip), onPressed: () => _ask(chip)),
+              ActionChip(
+                label: Text(chip),
+                onPressed: () => _ask(
+                  chip == 'नक्शा पढ़ें (Vision AI)'
+                      ? 'इस नक्शे में दिख रहे खसरा नंबर और चौहद्दी पढ़कर बताओ।'
+                      : chip,
+                  forceVision: chip == 'नक्शा पढ़ें (Vision AI)',
+                ),
+              ),
           ]),
           for (final a in found.take(2))
             ListTile(
@@ -916,7 +1180,10 @@ class _CopilotSheetState extends State<CopilotSheet> {
                             ? null
                             : TextButton(
                                 onPressed: () => widget.onAction(m.action!),
-                                child: const Text('Open')),
+                                child: Text(
+                                    m.action!.startsWith('khesra:')
+                                        ? 'ज़ूम करें'
+                                        : 'Open')),
                       ),
                     ),
                 ]),
@@ -928,7 +1195,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
               controller: _input,
               onSubmitted: _ask,
               decoration: InputDecoration(
-                hintText: 'Ask about this survey',
+                hintText: 'Ask about plot, RTK, or "खसरा 1238 दिखाओ"',
                 suffixIcon: IconButton(
                     icon: const Icon(Icons.send),
                     onPressed: () => _ask(_input.text)),

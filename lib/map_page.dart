@@ -11,6 +11,7 @@ import 'auto_topo.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'survey_ai.dart';
 import 'survey_settings.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
@@ -3634,6 +3635,26 @@ class MapPageState extends State<MapPage> {
     if (mode == 'add') _showMsg('Tap map to add point');
   }
 
+  final GlobalKey _mapCaptureKey = GlobalKey();
+
+  Future<Uint8List?> captureMapSnapshotPng() async {
+    try {
+      final boundary = _mapCaptureKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary == null) return null;
+      final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 2.0;
+      final image = await boundary.toImage(pixelRatio: dpr.clamp(1.0, 2.0));
+      try {
+        final bd = await image.toByteData(format: ui.ImageByteFormat.png);
+        return bd?.buffer.asUint8List();
+      } finally {
+        image.dispose();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
   void focusCoordinate(LatLng point) {
     if (!_ready) return;
     _followGps = false;
@@ -6492,8 +6513,10 @@ class MapPageState extends State<MapPage> {
               (_tool == 'rubber' && _rubberMode != 3),
           onPick: (p, size) => _handleMapTap(_loupeScreenToLatLng(
               p, size, _currentCenter, _currentZoom, _currentRotation)),
-          child: FlutterMap(
-            mapController: _map,
+          child: RepaintBoundary(
+            key: _mapCaptureKey,
+            child: FlutterMap(
+              mapController: _map,
             options: MapOptions(
               initialCenter: _currentCenter,
               initialZoom: _currentZoom,
@@ -6548,6 +6571,7 @@ class MapPageState extends State<MapPage> {
               },
             ),
             children: _buildMapLayers(),
+            ),
           ),
         ),
         _buildVertexMover(), // FIX66
