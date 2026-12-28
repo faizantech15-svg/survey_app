@@ -62,6 +62,6 @@ class SurveyUnits {
   static List<double> utm45NToLatLon(double northing, double easting) =>
       SurveySettings.utmToLatLon(northing, easting);
 
-  static String formatArea(double sqMeters, {double laggiHath = 6.5}) =>
+  static String formatArea(double sqMeters) =>
       SurveySettings.formatArea(sqMeters);
 }

@@ -142,7 +142,7 @@ String buildDxf({
 /// Saves to Documents/MF_PLUS (with permission retry & app-folder fallback).
 Future<({String shown, String share})> saveDxf(String name, String text) async {
   final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-  final bytes = Uint8List.fromList(ascii.encode(text));
+  final bytes = Uint8List.fromList(utf8.encode(text));
   final saved = await PublicStorage.saveBytes(safe, bytes);
   return (shown: saved.displayPath, share: saved.sharePath);
 }

@@ -227,7 +227,7 @@ class Geometry {
 
   double get sqft => areaM2 * 10.7639104167;
   double get dismil => sqft / 435.6;
-  double get kattha => sqft / 1901.83;
+  double get kattha => dismil / 4.366;
   double get acre => sqft / 43560;
 
   String get areaText {

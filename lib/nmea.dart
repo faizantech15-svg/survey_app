@@ -266,8 +266,8 @@ class NmeaParser {
   GnssFix? parseLine(String line) {
     if (!line.startsWith('\$')) return null;
     final starIdx = line.indexOf('*');
-    if (starIdx >= 0 && !_hasValidChecksum(line, starIdx)) return null;
-    final body = starIdx > 0 ? line.substring(1, starIdx) : line.substring(1);
+    if (starIdx < 0 || !_hasValidChecksum(line, starIdx)) return null;
+    final body = line.substring(1, starIdx);
     final parts = body.split(',');
     if (parts.isEmpty) return null;
 
@@ -299,7 +299,7 @@ class NmeaParser {
           : null;
 
       final valid =
-          const {1, 2, 4, 5, 6}.contains(q) && lat != null && lon != null;
+          const {1, 2, 4, 5}.contains(q) && lat != null && lon != null;
       _current.lat = valid ? lat : null;
       _current.lon = valid ? lon : null;
       if (!valid) _current.alt = null;

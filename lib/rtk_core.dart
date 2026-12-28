@@ -2,45 +2,65 @@ import 'dart:typed_data';
 
 enum RtkStatus { none, single, dgps, float, fixed }
 
-/// RTK status taken straight from the receiver's GGA sentence.
-///
-/// Quality 4 with a correction age of at most [maxDiffAgeSeconds] is Fixed at
-/// once: no hold timer, motion check or satellite/SNR/DOP gate. The status
-/// falls to [RtkStatus.none] when no GGA arrives for [ggaTimeout].
 class RtkMonitor {
   RtkMonitor({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
-  static const double maxDiffAgeSeconds = 10.0;
+  static const double maxDiffAgeSeconds = 6.0;
+  static const int minFixedSats = 12;
+  static const int minFixedEpochs = 3;
   static const Duration ggaTimeout = Duration(seconds: 3);
 
   final DateTime Function() _clock;
   RtkStatus _status = RtkStatus.none;
   DateTime? _ggaAt;
+  int _fixedStreak = 0;
 
-  /// [line] is one complete, checksum-verified NMEA sentence.
   void onLine(String line) {
-    if (!line.startsWith(r'$') || line.length < 7) return;
-    if (line.substring(3, 7) != 'GGA,') return;
-    final star = line.indexOf('*');
-    final f = line.substring(0, star < 0 ? line.length : star).split(',');
-    if (f.length < 7) return;
+    final clean = line.trim();
+    if (!clean.startsWith(r'$') || clean.length < 10) return;
+    if (clean.substring(3, 7) != 'GGA,') return;
+    final star = clean.indexOf('*');
+    if (star < 0 || star + 3 > clean.length) return;
+    if (!_validChecksum(clean, star)) return;
+    final f = clean.substring(0, star).split(',');
+    if (f.length < 8) return;
     _ggaAt = _clock();
     final quality = f[2].isEmpty || f[4].isEmpty ? 0 : int.tryParse(f[6]) ?? 0;
+    final sats = int.tryParse(f[7]) ?? 0;
     final age = f.length > 13 ? double.tryParse(f[13]) : null;
     final ageOk =
         age != null && age.isFinite && age >= 0 && age <= maxDiffAgeSeconds;
-    _status = switch (quality) {
-      4 => ageOk ? RtkStatus.fixed : RtkStatus.float,
-      5 => RtkStatus.float,
-      2 => RtkStatus.dgps,
-      0 => RtkStatus.none,
-      _ => RtkStatus.single,
+    _status = _resolveStatus(quality, sats, ageOk);
+  }
+
+  RtkStatus _resolveStatus(int quality, int sats, bool ageOk) {
+    if (quality == 4 && ageOk && sats >= minFixedSats) {
+      _fixedStreak++;
+      return _fixedStreak >= minFixedEpochs ? RtkStatus.fixed : RtkStatus.float;
+    }
+    _fixedStreak = 0;
+    return switch (quality) {
+      4 => ageOk ? RtkStatus.float : RtkStatus.single,
+      5 => ageOk ? RtkStatus.float : RtkStatus.single,
+      2 => ageOk ? RtkStatus.dgps : RtkStatus.single,
+      1 => RtkStatus.single,
+      _ => RtkStatus.none,
     };
+  }
+
+  static bool _validChecksum(String s, int star) {
+    var xor = 0;
+    for (var i = 1; i < star; i++) {
+      xor ^= s.codeUnitAt(i);
+    }
+    final expected = int.tryParse(s.substring(star + 1, star + 3), radix: 16);
+    return expected != null && xor == expected;
   }
 
   RtkStatus get status {
     final at = _ggaAt;
     if (at == null || _clock().difference(at) >= ggaTimeout) {
+      _fixedStreak = 0;
       return RtkStatus.none;
     }
     return _status;
@@ -51,16 +71,49 @@ class RtkMonitor {
   void reset() {
     _status = RtkStatus.none;
     _ggaAt = null;
+    _fixedStreak = 0;
   }
 }
 
-/// Hands NTRIP RTCM3 bytes to the rover as they arrive: no buffering, no timer.
 class RtcmPump {
   RtcmPump(this._write);
 
   final void Function(Uint8List bytes) _write;
+  final List<int> _buf = <int>[];
 
   void add(Uint8List bytes) {
-    if (bytes.isNotEmpty) _write(bytes);
+    if (bytes.isEmpty) return;
+    _buf.addAll(bytes);
+    while (_buf.length >= 6) {
+      if (_buf[0] != 0xD3) {
+        _buf.removeAt(0);
+        continue;
+      }
+      final len = ((_buf[1] & 0x03) << 8) | _buf[2];
+      final frameLen = len + 6;
+      if (_buf.length < frameLen) break;
+      final frame = Uint8List.fromList(_buf.sublist(0, frameLen));
+      if (_validCrc(frame, len + 3)) {
+        _write(frame);
+        _buf.removeRange(0, frameLen);
+      } else {
+        _buf.removeAt(0);
+      }
+    }
+    if (_buf.length > 8192) _buf.removeRange(0, _buf.length - 4096);
+  }
+
+  static bool _validCrc(Uint8List f, int payloadEnd) {
+    var crc = 0;
+    for (var i = 0; i < payloadEnd; i++) {
+      crc ^= f[i] << 16;
+      for (var b = 0; b < 8; b++) {
+        crc <<= 1;
+        if ((crc & 0x1000000) != 0) crc ^= 0x1864CFB;
+      }
+    }
+    final pktCrc =
+        (f[payloadEnd] << 16) | (f[payloadEnd + 1] << 8) | f[payloadEnd + 2];
+    return (crc & 0xFFFFFF) == pktCrc;
   }
 }

@@ -483,9 +483,13 @@ class _CogoPageState extends State<CogoPage> {
     final poly = [for (final q in raw) En.of(q)];
     final utmArea = _polyArea(poly);
     if (utmArea < 0.05) return "Polygon area too small";
-    final utmSeg = (poly[1] - poly[0]).len;
-    final gSeg = utmSeg > 0.001 ? SurveyUnits.utmDistanceMeters(raw[0].latitude, raw[0].longitude, raw[1].latitude, raw[1].longitude) : utmSeg;
-    final k = utmSeg > 0.001 ? (gSeg / utmSeg) : 1.0;
+    var utmPerim = 0.0, gPerim = 0.0;
+    for (var i = 0; i < poly.length; i++) {
+      final j = (i + 1) % poly.length;
+      utmPerim += (poly[j] - poly[i]).len;
+      gPerim += SurveyUnits.utmDistanceMeters(raw[i].latitude, raw[i].longitude, raw[j].latitude, raw[j].longitude);
+    }
+    final k = utmPerim > 0.001 ? (gPerim / utmPerim) : 1.0;
     final areaM2 = utmArea * k * k;
     final eachM2 = areaM2 / parts;
     final dir = CogoSession.polyDirection;
