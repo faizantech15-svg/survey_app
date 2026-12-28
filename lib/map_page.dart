@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'survey_ai.dart';
+import 'survey_report.dart';
 import 'survey_settings.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter_map/flutter_map.dart';
@@ -4450,6 +4451,7 @@ class MapPageState extends State<MapPage> {
     required double sqM,
     String? plotNo,
     VoidCallback? onUndo,
+    VoidCallback? onReport,
     required VoidCallback onClose,
   }) {
     final dismil = SurveySettings.decimal(sqM);
@@ -4520,6 +4522,8 @@ class MapPageState extends State<MapPage> {
           ),
           const SizedBox(width: 3),
           if (onUndo != null) icon(Icons.undo, SurveyTheme.cyan, onUndo),
+          if (onReport != null)
+            icon(Icons.description_outlined, SurveyTheme.cyan, onReport),
           icon(Icons.close, SurveyTheme.textPrimary, onClose),
         ],
       ),
@@ -6503,7 +6507,17 @@ class MapPageState extends State<MapPage> {
     // FIX66: only Dismil + Katha (+ close); no banner when nothing is picked
     if (_plotRing.length < 3) return const SizedBox.shrink();
     return _areaResultPill(
-        sqM: _plotSqM, plotNo: _plotNumber, onClose: _closeAreaTool);
+      sqM: _plotSqM,
+      plotNo: _plotNumber,
+      onReport: () => unawaited(
+        SurveyReportGenerator.showPlotParchaSheet(
+          context,
+          ring: _plotRing,
+          plotNumber: _plotNumber,
+        ),
+      ),
+      onClose: _closeAreaTool,
+    );
   }
 
   Widget _measureCardCore() {

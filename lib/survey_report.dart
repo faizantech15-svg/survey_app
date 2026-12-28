@@ -84,11 +84,10 @@ class SurveyReportGenerator {
         final lenM = _dist2D(projected[i], projected[j]);
         perimeterM += lenM;
         final lenFt = lenM * 3.280839895;
-        final jarib = lenFt / 66.0;
         final n1 = i < names.length ? names[i] : 'P${i + 1}';
         final n2 = j < names.length ? names[j] : 'P${j + 1}';
         buf.writeln(
-            '• $n1 → $n2: ${lenFt.toStringAsFixed(2)} ft (${lenM.toStringAsFixed(2)} m | ${jarib.toStringAsFixed(2)} जरीब)');
+            '• $n1 → $n2: ${lenFt.toStringAsFixed(2)} ft (${lenM.toStringAsFixed(2)} m | ${SurveyUnits.jaribKadi(lenM)})');
       }
       buf.writeln(hi
           ? '• कुल परिमाप: ${(perimeterM * 3.280839895).toStringAsFixed(2)} ft (${perimeterM.toStringAsFixed(2)} m)'
@@ -134,7 +133,7 @@ class SurveyReportGenerator {
             : '';
         final utm = SurveyUnits.latLonToUtm(p.latitude, p.longitude);
         buf.writeln(
-            '${i + 1}. $name$rem$st: ${p.latitude.toStringAsFixed(7)}, ${p.longitude.toStringAsFixed(7)} | E:${utm[0].toStringAsFixed(2)} N:${utm[1].toStringAsFixed(2)}');
+            '${i + 1}. $name$rem$st: ${p.latitude.toStringAsFixed(7)}, ${p.longitude.toStringAsFixed(7)} | E:${utm[1].toStringAsFixed(2)} N:${utm[0].toStringAsFixed(2)}');
       }
       buf.writeln('====================================');
     } else {
@@ -144,6 +143,35 @@ class SurveyReportGenerator {
     }
 
     return buf.toString();
+  }
+
+  static Future<void> showPlotParchaSheet(
+    BuildContext context, {
+    String projectName = 'M.F PLUS Survey',
+    required List<LatLng> ring,
+    String? plotNumber,
+  }) async {
+    final names = [for (var i = 0; i < ring.length; i++) 'C${i + 1}'];
+    final remarks = [
+      for (var i = 0; i < ring.length; i++)
+        plotNumber != null && plotNumber.isNotEmpty
+            ? 'Khesra $plotNumber Corner ${i + 1}'
+            : 'Plot Corner ${i + 1}'
+    ];
+    final statuses = List<String>.filled(ring.length, 'PLOT');
+    final title = plotNumber != null && plotNumber.isNotEmpty
+        ? '$projectName — Khesra $plotNumber'
+        : '$projectName — Selected Plot';
+    await showReportSheet(
+      context,
+      projectName: title,
+      points: ring,
+      names: names,
+      remarks: remarks,
+      statuses: statuses,
+      areaUnitLabel: '4.366 Dismil/Katha',
+      katthaSqFt: SurveySettings.kathaSqFt,
+    );
   }
 
   static Future<void> showReportSheet(
