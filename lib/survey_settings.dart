@@ -275,6 +275,21 @@ class SurveySettings {
     }
   }
 
+  static double gridScaleAt(double lat, double easting) =>
+      _gridScaleFactor(lat, easting);
+
+  static double groundToGridMeters(
+      double lat, double easting, double groundMeters) {
+    if (!applyGridScaleCorrection) return groundMeters;
+    return groundMeters * _gridScaleFactor(lat, easting);
+  }
+
+  static double gridToGroundMeters(
+      double lat, double easting, double gridMeters) {
+    if (!applyGridScaleCorrection) return gridMeters;
+    return gridMeters / _gridScaleFactor(lat, easting);
+  }
+
   static double utmDistanceMeters(
       double lat1, double lon1, double lat2, double lon2,
       {bool? groundCorrected}) {

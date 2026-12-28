@@ -152,17 +152,7 @@ class SurveyReportGenerator {
       buf.writeln('------------------------------------');
     }
     if (points.length >= 3) {
-      final areaSqM = () {
-        final utmPts = points
-            .map((p) => SurveyUnits.latLonToUtm(p.latitude, p.longitude))
-            .toList(growable: false);
-        var sum = 0.0;
-        for (var i = 0; i < utmPts.length; i++) {
-          final j = (i + 1) % utmPts.length;
-          sum += utmPts[i][1] * utmPts[j][0] - utmPts[j][1] * utmPts[i][0];
-        }
-        return sum.abs() * 0.5;
-      }();
+      final areaSqM = SurveySettings.polygonAreaSqM(points);
       final areaSqFt = areaSqM * 10.7639104167;
       final dismil = areaSqFt / 435.6;
       final totalKattha = katthaSqFt > 0 ? (areaSqFt / katthaSqFt) : 0.0;

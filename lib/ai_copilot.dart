@@ -209,6 +209,15 @@ class Geometry {
       }
     }
     if (n < 3) return;
+    for (var i = 0; i < n; i++) {
+      final j = (i + 1) % n;
+      sides.add(SurveyUnits.utmDistanceMeters(
+        pts[i].latitude,
+        pts[i].longitude,
+        pts[j].latitude,
+        pts[j].longitude,
+      ));
+    }
     areaM2 = SurveySettings.polygonAreaSqM(pts);
     crosses = SurveyAI.hasSelfIntersection(pts);
   }
@@ -331,7 +340,7 @@ List<double> equalCuts(CopilotData d, int shares) {
             hi = mid;
           }
         }
-        return lo;
+        return SurveySettings.gridToGroundMeters(pts[0].latitude, p[0][1], lo);
       }()
   ];
 }

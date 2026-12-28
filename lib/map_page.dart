@@ -5864,11 +5864,13 @@ class MapPageState extends State<MapPage> {
     );
     final kadiStr = '${(meters / 0.201168).toStringAsFixed(1)} कड़ी';
     final baseTxt = '${SurveySettings.formatSmartDistance(meters)} ($kadiStr)';
-    final distTxt = _fixStale ? 'OLD $baseTxt' : baseTxt;
+    final tag =
+        _fixStale ? 'OLD ' : (widget.isRtkFixed() ? '' : '≈ NOT FIXED ');
+    final distTxt = '$tag$baseTxt';
 
     return Marker(
       point: _visibleEdgeAnchor(start, end),
-      width: meters >= 1000.0 ? 250 : 210,
+      width: meters >= 1000.0 ? 330 : 290,
       height: 24,
       child: Transform.rotate(
         angle: angle,

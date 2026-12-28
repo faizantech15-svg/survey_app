@@ -5777,13 +5777,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
                 final a = SurveyUnits.latLonToUtm(pA.latitude, pA.longitude);
                 final b = SurveyUnits.latLonToUtm(pB.latitude, pB.longitude);
+                final gridDistM =
+                    SurveySettings.groundToGridMeters(pB.latitude, b[1], distM);
                 final dN = b[0] - a[0], dE = b[1] - a[1];
                 final len = sqrt(dE * dE + dN * dN);
                 if (len <= 0.001) {
                   _toast('Base points are too close');
                   return;
                 }
-                final k = (turnRight ? 1.0 : -1.0) * distM / len;
+                final k = (turnRight ? 1.0 : -1.0) * gridDistM / len;
                 final ll =
                     SurveyUnits.utmToLatLon(b[0] - dE * k, b[1] + dN * k);
                 final newLat = ll[0], newLon = ll[1];
@@ -6643,8 +6645,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     return;
                   }
                   final bearing = input * pi / 180;
-                  targetEasting = startUtm[1] + distance * sin(bearing);
-                  targetNorthing = startUtm[0] + distance * cos(bearing);
+                  final gDist = SurveySettings.groundToGridMeters(
+                      start.latitude, startUtm[1], distance);
+                  targetEasting = startUtm[1] + gDist * sin(bearing);
+                  targetNorthing = startUtm[0] + gDist * cos(bearing);
                 } else if (mode == 'Intersection 2 Dist') {
                   final distanceB = double.tryParse(distBCtrl.text.trim());
                   if (input <= 0 ||
@@ -6654,11 +6658,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     _toast('Enter positive distances');
                     return;
                   }
-                  final along = (input * input -
-                          distanceB * distanceB +
-                          length * length) /
-                      (2 * length);
-                  final heightSquared = input * input - along * along;
+                  final gA = SurveySettings.groundToGridMeters(
+                      start.latitude, startUtm[1], input);
+                  final gB = SurveySettings.groundToGridMeters(
+                      start.latitude, startUtm[1], distanceB);
+                  final along =
+                      (gA * gA - gB * gB + length * length) / (2 * length);
+                  final heightSquared = gA * gA - along * along;
                   if (heightSquared < 0) {
                     _toast('The two distances do not intersect');
                     return;
@@ -6671,8 +6677,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       startUtm[0] + along * dy / length + offset * dx / length;
                 } else if (mode == 'Offset') {
                   final side = turnRight ? 1.0 : -1.0;
-                  targetEasting += side * input * dy / length;
-                  targetNorthing -= side * input * dx / length;
+                  final gOff = SurveySettings.groundToGridMeters(
+                      start.latitude, startUtm[1], input);
+                  targetEasting += side * gOff * dy / length;
+                  targetNorthing -= side * gOff * dx / length;
                 } else {
                   if (input < 0 || input > 1) {
                     _toast('Division ratio must be between 0 and 1');
