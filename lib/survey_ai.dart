@@ -1527,36 +1527,82 @@ class SurveyCloudAi {
           'Cloud AI अभी बंद है (Settings में जाकर चालू करें)',
           'Cloud AI is off (Settings → AI Co-Pilot)');
     }
+    final key = SurveySettings.aiApiKey.trim();
+    final isClaude = key.startsWith('sk-ant-');
+    final isOpenAi = key.startsWith('sk-') && !isClaude;
+    final isGemini = !isClaude && !isOpenAi;
+    final cfg = SurveySettings.aiCloudModel.trim();
+    final sysTxt = 'You are a field assistant for an RTK GNSS land surveyor in '
+        'Bihar, India (UTM ${SurveySettings.zoneLabel}, 1 Katha = ${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Decimal). Reply in '
+        '${SurveySettings.aiHindiAlerts ? 'simple Hindi (Devanagari)' : 'simple English'}, '
+        'max 4 short lines, practical field steps only.';
+    final usrTxt =
+        'App diagnostic [${d.severity.name}] ${d.source} · ${d.title}: ${d.detail}. '
+        'Explain the likely cause and what to do now.';
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client
-          .postUrl(Uri.parse('https://api.anthropic.com/v1/messages'));
-      final body = utf8.encode(jsonEncode(<String, dynamic>{
-        'model': SurveySettings.aiCloudModel,
-        'max_tokens': 300,
-        'system': 'You are a field assistant for an RTK GNSS land surveyor in '
-            'Bihar, India (UTM 45N, 1 Katha = 4.366 Decimal). Reply in '
-            '${SurveySettings.aiHindiAlerts ? 'simple Hindi (Devanagari)' : 'simple English'}, '
-            'max 4 short lines, practical field steps only.',
-        'messages': <Map<String, String>>[
-          <String, String>{
-            'role': 'user',
-            'content':
-                'App diagnostic [${d.severity.name}] ${d.source} · ${d.title}: ${d.detail}. '
-                    'Explain the likely cause and what to do now.',
+      final HttpClientRequest req;
+      final List<int> body;
+      if (isGemini) {
+        final model = cfg.startsWith('gemini-') ? cfg : 'gemini-2.5-flash';
+        req = await client.postUrl(Uri.parse(
+            'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent'));
+        req.headers.set('content-type', 'application/json');
+        req.headers.set('x-goog-api-key', key);
+        body = utf8.encode(jsonEncode({
+          'system_instruction': {
+            'parts': [
+              {'text': sysTxt}
+            ]
           },
-        ],
-      }));
-      req.headers.set('content-type', 'application/json');
-      req.headers.set('x-api-key', SurveySettings.aiApiKey.trim());
-      req.headers.set('anthropic-version', '2023-06-01');
+          'contents': [
+            {
+              'role': 'user',
+              'parts': [
+                {'text': usrTxt}
+              ]
+            }
+          ],
+        }));
+      } else if (isClaude) {
+        final model =
+            cfg.startsWith('claude-') ? cfg : 'claude-3-5-haiku-latest';
+        req = await client.postUrl(Uri.parse('https://anthropic.com'));
+        req.headers.set('content-type', 'application/json');
+        req.headers.set('x-api-key', key);
+        req.headers.set('anthropic-version', '2023-06-01');
+        body = utf8.encode(jsonEncode({
+          'model': model,
+          'max_tokens': 300,
+          'system': sysTxt,
+          'messages': [
+            {'role': 'user', 'content': usrTxt}
+          ],
+        }));
+      } else {
+        final model = (cfg.startsWith('gpt-') || cfg.startsWith('o'))
+            ? cfg
+            : 'gpt-4o-mini';
+        req = await client.postUrl(Uri.parse('https://openai.com'));
+        req.headers.set('content-type', 'application/json');
+        req.headers.set('Authorization', 'Bearer $key');
+        body = utf8.encode(jsonEncode({
+          'model': model,
+          'max_tokens': 300,
+          'messages': [
+            {'role': 'system', 'content': sysTxt},
+            {'role': 'user', 'content': usrTxt}
+          ],
+        }));
+      }
       req.contentLength = body.length;
       req.add(body);
       final resp = await req.close().timeout(const Duration(seconds: 15));
       final responseBytes =
           await resp.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
-        if (b.length + chunk.length > 1024 * 1024)
+        if (b.length + chunk.length > 1024 * 1024) {
           throw const FormatException('Cloud AI response exceeds 1 MiB');
+        }
         b.add(chunk);
         return b;
       }).timeout(const Duration(seconds: 15));
@@ -1565,15 +1611,34 @@ class SurveyCloudAi {
         return 'Cloud AI error ${resp.statusCode}';
       }
       final j = jsonDecode(text);
-      if (j is Map && j['content'] is List) {
-        final buf = StringBuffer();
-        for (final c in (j['content'] as List)) {
-          if (c is Map && c['type'] == 'text' && c['text'] is String) {
-            buf.write(c['text'] as String);
+      if (j is Map) {
+        if (isGemini && j['candidates'] is List) {
+          final parts =
+              (j['candidates'] as List).firstOrNull?['content']?['parts'];
+          if (parts is List) {
+            final out = parts
+                .whereType<Map>()
+                .map((p) => p['text']?.toString() ?? '')
+                .join()
+                .trim();
+            if (out.isNotEmpty) return out;
           }
+        } else if (isClaude && j['content'] is List) {
+          final out = (j['content'] as List)
+              .whereType<Map>()
+              .where((c) => c['type'] == 'text')
+              .map((c) => c['text']?.toString() ?? '')
+              .join()
+              .trim();
+          if (out.isNotEmpty) return out;
+        } else if (isOpenAi && j['choices'] is List) {
+          final out = ((j['choices'] as List)
+                      .firstOrNull?['message']?['content']
+                      ?.toString() ??
+                  '')
+              .trim();
+          if (out.isNotEmpty) return out;
         }
-        final out = buf.toString().trim();
-        if (out.isNotEmpty) return out;
       }
       return SurveyCoPilot.t('कोई जवाब नहीं मिला', 'No answer received');
     } catch (_) {

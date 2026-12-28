@@ -1810,9 +1810,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       try {
         final prefs = await SharedPreferences.getInstance();
         // Writes are serialized; each snapshot is bound to its original project.
-        if (!corrupt) await prefs.setString('pts_$project', pointsJson);
-        final ok = await prefs.setString('track_$project', trackJson);
-        if (ok && !corrupt) Journal.clearIfUnchanged(project, journalSize);
+        final ptsOk =
+            corrupt ? true : await prefs.setString('pts_$project', pointsJson);
+        final trkOk = await prefs.setString('track_$project', trackJson);
+        if (ptsOk && trkOk) {
+          if (!corrupt) Journal.clearIfUnchanged(project, journalSize);
+        } else if (mounted) {
+          _toast('Warning: Storage write failed — journal kept safe');
+        }
         if (revision == _pointsSaveGeneration && project == _projectName) {
           _backupSoon();
         }
@@ -3061,19 +3066,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final retryGen = _ntripGen;
     final wasConnected = _ntripConnected;
     _ntripRetryCount++;
-    if (_ntripRetryCount > 3) {
-      _stopNtrip(status: 'Paused (Offline)', announce: false);
-      SurveyAI.warn('Base Station Offline',
-          '$why. Stopped after 3 tries to save battery. Tap Base Station to retry.',
-          source: 'Battery Guard');
-      _speak('CORS offline. Auto reconnect paused to save battery.');
-      return;
-    }
-    _ntripRetryDelay = (_ntripRetryDelay * 2).clamp(2, 10);
+    _ntripRetryDelay = _ntripRetryCount <= 3
+        ? (_ntripRetryDelay * 2).clamp(2, 16)
+        : (_ntripRetryDelay * 2).clamp(30, 60);
     setState(() {
       _ntripConnected = false;
       _ntripStatus =
-          '$why. Retry $_ntripRetryCount/3 in ${_ntripRetryDelay}s...';
+          '$why. Retry #$_ntripRetryCount in ${_ntripRetryDelay}s...';
     });
     _feedRtkDiagnostics();
     _handleFixQualityTransition();
@@ -3975,6 +3974,18 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _openAutoTopo() => _openSheet((ctx) => [
+        _sheetHeader('Auto-Topo settings'),
+        _sheetItem(
+            ctx,
+            AutoTopo.onlyFixed
+                ? Icons.check_box
+                : Icons.check_box_outline_blank,
+            'RTK Fixed Only (Default ON)', () {
+          AutoTopo.onlyFixed = !AutoTopo.onlyFixed;
+          _toast(AutoTopo.onlyFixed
+              ? 'Auto-Topo: RTK Fixed only ON'
+              : 'Auto-Topo: Any fix allowed');
+        }),
         _sheetHeader('Auto-Topo interval'),
         for (final m in const [1, 2, 5])
           _sheetItem(ctx, Icons.straighten, 'Every $m m',
@@ -3996,10 +4007,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     AutoTopo.start(
       byDistance: byDistance,
       step: step,
+      requireFixed: AutoTopo.onlyFixed,
       read: () {
         final f = _liveRover;
         if (!mounted || f == null) return null;
-        if (SiteCalibration.fixedGuard && !_isRtkFixed) {
+        if ((AutoTopo.onlyFixed || SiteCalibration.fixedGuard) &&
+            !_isRtkFixed) {
           return null;
         }
         return f;

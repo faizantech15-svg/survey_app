@@ -14,6 +14,7 @@ class AutoTopo {
   static GnssFix? Function() _read = () => null;
   static bool Function(GnssFix) _save = (_) => false;
   static bool _byDistance = true;
+  static bool onlyFixed = true;
   static double _step = 2;
   static LatLng? _last;
   static DateTime _lastAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -22,10 +23,12 @@ class AutoTopo {
   static void start({
     required bool byDistance,
     required double step,
+    bool? requireFixed,
     required GnssFix? Function() read,
     required bool Function(GnssFix) save,
   }) {
     stop();
+    if (requireFixed != null) onlyFixed = requireFixed;
     _byDistance = byDistance;
     _step = step.isFinite && step > 0 ? step : (byDistance ? 2.0 : 1.0);
     _read = read;
@@ -42,6 +45,9 @@ class AutoTopo {
     if (!s.on || s.paused) return;
     final f = _read();
     if (f == null || f.fixQuality == 0 || f.lat == null || f.lon == null) {
+      return;
+    }
+    if (onlyFixed && f.fixQuality != 4) {
       return;
     }
     final lat = f.lat!;
