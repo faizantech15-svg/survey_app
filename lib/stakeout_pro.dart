@@ -104,10 +104,24 @@ class _StakeoutProState extends State<StakeoutPro> {
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                        '${(d * 3.280839895).toStringAsFixed(1)} ft  •  '
+                        '${d < 1.0 ? "${(d * 100).toStringAsFixed(1)} cm" : "${d.toStringAsFixed(2)} m"}  •  '
+                        '${(d * 3.280839895).toStringAsFixed(2)} ft  •  '
                         '${SurveyUnits.jaribKadi(d)}',
                         style: const TextStyle(
                             fontSize: 12.5, color: SurveyTheme.textSecondary)),
+                  ),
+                if (_dN != null && _dE != null)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                        '${_dN! >= 0 ? "N" : "S"} ${(_dN!.abs() / 0.201168).toStringAsFixed(1)} कड़ी (${_dN!.abs().toStringAsFixed(2)}m)  •  '
+                        '${_dE! >= 0 ? "E" : "W"} ${(_dE!.abs() / 0.201168).toStringAsFixed(1)} कड़ी (${_dE!.abs().toStringAsFixed(2)}m)',
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _locked
+                                ? SurveyTheme.fixedGreen
+                                : SurveyTheme.cyan)),
                   ),
               ],
             ),
@@ -137,7 +151,8 @@ class _StakeoutProState extends State<StakeoutPro> {
                 child: IgnorePointer(
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 250),
-                    child: !_zoomed || _dist == null
+                    child: (!_zoomed && (_dist == null || _dist! > 1.5)) ||
+                            _dist == null
                         ? const SizedBox.shrink()
                         : Center(
                             child: AspectRatio(
