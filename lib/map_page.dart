@@ -3994,6 +3994,10 @@ class MapPageState extends State<MapPage> {
     }
 
     if (_tool == 'rubber') {
+      if ((_roverLatLng) == null) {
+        _showMsg('Live GPS / Rover fix required for Rubber-Band.');
+        return;
+      }
       if (_rubberMode == 3) {
         _showMsg('Smart Nearest tracks the live Rover automatically.');
         return;
@@ -5215,7 +5219,9 @@ class MapPageState extends State<MapPage> {
     if (_tool == 'rubber' && rover != null && rubberPts.isNotEmpty) {
       for (var i = 0; i < rubberPts.length && i < 5; i++) {
         final target = rubberPts[i];
-        final c = _fixStale ? Colors.grey : const Color(0xFF00E5FF);
+        final c = _fixStale
+            ? Colors.grey
+            : SurveyTheme.rubberPalette[i % SurveyTheme.rubberPalette.length];
         rubberLines.add(
           Polyline(
             points: [rover, target],
@@ -5855,13 +5861,13 @@ class MapPageState extends State<MapPage> {
       end.latitude,
       end.longitude,
     );
-    final distTxt = _fixStale
-        ? 'OLD ${SurveySettings.formatSmartDistance(meters)}'
-        : SurveySettings.formatSmartDistance(meters);
+    final kadiStr = '${(meters / 0.201168).toStringAsFixed(1)} कड़ी';
+    final baseTxt = '${SurveySettings.formatSmartDistance(meters)} ($kadiStr)';
+    final distTxt = _fixStale ? 'OLD $baseTxt' : baseTxt;
 
     return Marker(
       point: _visibleEdgeAnchor(start, end),
-      width: meters >= 1000.0 ? 200 : 150,
+      width: meters >= 1000.0 ? 250 : 210,
       height: 24,
       child: Transform.rotate(
         angle: angle,
@@ -6487,7 +6493,7 @@ class MapPageState extends State<MapPage> {
           action(
             'Clear',
             SurveyTheme.alertRed,
-            _measurePts.isNotEmpty
+            canEdit && _measurePts.isNotEmpty
                 ? () => _safeSetState(() {
                       _measurePts.clear();
                       _rubberSnapRing = null;
