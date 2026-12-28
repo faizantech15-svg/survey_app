@@ -14,8 +14,10 @@ String buildDxf({
   required List<LatLng> points,
   required List<String> names,
   required List<double> alts,
+  List<String> remarks = const [],
   required List<DxfLine> boundaries,
   required List<LatLng> track,
+  List<double> trackAlts = const [],
 }) {
   final sb = StringBuffer();
   final all = <LatLng>[
@@ -78,8 +80,14 @@ String buildDxf({
   g(0, 'ENDTAB');
   g(0, 'TABLE');
   g(2, 'LAYER');
-  g(70, 4);
-  const layers = {'POINTS': 1, 'LABELS': 7, 'BOUNDARY': 3, 'TRACK': 5};
+  g(70, 5);
+  const layers = {
+    'POINTS': 1,
+    'LABELS': 7,
+    'REMARKS': 2,
+    'BOUNDARY': 3,
+    'TRACK': 5,
+  };
   layers.forEach((name, color) {
     g(0, 'LAYER');
     g(2, name);
@@ -112,19 +120,37 @@ String buildDxf({
       g(40, k == 0 ? textHeight : textHeight * 0.72);
       g(1, rows[k]);
     }
+    final rawRemark = i < remarks.length
+        ? remarks[i]
+            .replaceAll(RegExp(r'[\r\n\x00-\x08\x0B\x0C\x0E-\x1F]'), ' ')
+            .trim()
+        : '';
+    if (rawRemark.isNotEmpty) {
+      g(0, 'TEXT');
+      g(8, 'REMARKS');
+      xyz(p.e + textHeight * 0.65, p.n - textHeight * 1.15 * rows.length, z);
+      g(40, textHeight * 0.75);
+      g(1, dxfText(rawRemark));
+    }
   }
-  void poly(List<LatLng> pts, String layer, bool closed) {
+  void poly(List<LatLng> pts, String layer, bool closed,
+      [List<double>? zList]) {
     if (pts.length < 2) return;
+    final has3d = zList != null && zList.isNotEmpty;
     g(0, 'POLYLINE');
     g(8, layer);
     g(66, 1);
     xyz(0, 0, 0);
-    g(70, closed ? 1 : 0);
-    for (final q in pts) {
-      final p = En.of(q);
+    g(70, (closed ? 1 : 0) | (has3d ? 8 : 0));
+    for (var i = 0; i < pts.length; i++) {
+      final p = En.of(pts[i]);
+      final z = (zList != null && i < zList.length && zList[i].isFinite)
+          ? zList[i]
+          : 0.0;
       g(0, 'VERTEX');
       g(8, layer);
-      xyz(p.e, p.n, 0);
+      xyz(p.e, p.n, z);
+      if (has3d) g(70, 32);
     }
     g(0, 'SEQEND');
     g(8, layer);
@@ -133,7 +159,7 @@ String buildDxf({
   for (final b in boundaries) {
     poly(b.pts, 'BOUNDARY', b.closed);
   }
-  poly(track, 'TRACK', false);
+  poly(track, 'TRACK', false, trackAlts);
   g(0, 'ENDSEC');
   g(0, 'EOF');
   return sb.toString();

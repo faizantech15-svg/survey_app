@@ -91,8 +91,8 @@ class SurveySettings {
 
   static String aiCloudModel = 'claude-haiku-5-5';
 
-  static String get zoneLabel => '45N';
-  static double get centralMeridianDeg => (defaultZone - 1) * 6.0 - 180.0 + 3.0;
+  static String get zoneLabel => '${zone}N';
+  static double get centralMeridianDeg => (zone - 1) * 6.0 - 180.0 + 3.0;
   static double get centralMeridianRad => centralMeridianDeg * math.pi / 180.0;
   static double get falseNorthing => 0.0;
   static double get kathaSqFt => defaultDecimalPerKatha * sqFtPerDecimal;
@@ -142,8 +142,9 @@ class SurveySettings {
   }
 
   static void loadFrom(SharedPreferences p) {
-    // Always enforce Bihar lock: UTM 45N & 1 Katha = 4.366 Decimal.
-    zone = defaultZone;
+    // Bihar supports UTM 45N (East/Central Bihar, >=84E) and 44N (West Bihar, <84E); 1 Katha = 4.366 Decimal.
+    final savedZone = p.getInt('sv_utm_zone');
+    zone = (savedZone == 44 || savedZone == 45) ? savedZone! : defaultZone;
     north = defaultNorth;
     decimalPerKatha = defaultDecimalPerKatha;
     laggiHath = defaultLaggiHath;
@@ -162,7 +163,7 @@ class SurveySettings {
   }
 
   static Future<void> saveTo(SharedPreferences p) async {
-    await p.setInt('sv_utm_zone', defaultZone);
+    await p.setInt('sv_utm_zone', zone);
     await p.setBool('sv_utm_north', defaultNorth);
     await p.setDouble('sv_dec_per_katha', defaultDecimalPerKatha);
     await p.setDouble('sv_laggi_hath', defaultLaggiHath);
@@ -304,7 +305,7 @@ class SurveySettings {
   static List<double> latLonToUtm(double lat, double lon,
       {int? zone, bool? north}) {
     _validateLatLon(lat, lon);
-    final z = zone ?? defaultZone;
+    final z = zone ?? SurveySettings.zone;
     if (z < 1 || z > 60) throw ArgumentError.value(z, 'zone', 'must be 1..60');
     final isNorth = north ?? defaultNorth;
     if ((isNorth && lat < 0) || (!isNorth && lat >= 0)) {
@@ -362,7 +363,7 @@ class SurveySettings {
         easting > 900000) {
       throw ArgumentError('Invalid UTM northing/easting');
     }
-    final z = zone ?? defaultZone;
+    final z = zone ?? SurveySettings.zone;
     if (z < 1 || z > 60) throw ArgumentError.value(z, 'zone', 'must be 1..60');
     final isNorth = north ?? defaultNorth;
     final lon0 = zoneCentralMeridianRad(z);

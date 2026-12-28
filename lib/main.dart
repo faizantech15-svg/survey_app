@@ -972,6 +972,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   final LayerManager _layers = LayerManager();
   int _toolNonce = 0;
   final List<LatLng> _track = [];
+  final List<double> _trackAlts = [];
   DateTime _lastGgaSent = DateTime.fromMillisecondsSinceEpoch(0);
   final BytesBuilder _ntripHeader = BytesBuilder();
   bool _ntripHeaderDone = false;
@@ -1831,6 +1832,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _loadTrackFromPrefs(String? trackJson) {
     _track.clear();
+    _trackAlts.clear();
     if (trackJson == null || trackJson.isEmpty) return;
     var bad = false;
     try {
@@ -1851,6 +1853,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
     } on Object {
       _track.clear();
+      _trackAlts.clear();
+      _trackAlts.clear();
       bad = true;
     }
     if (bad) unawaited(_backupRaw('trk', _projectName, trackJson));
@@ -2330,7 +2334,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
       if (d < _trackMinDistance) return;
     }
+    final trkAlt =
+        f.alt == null ? 0.0 : f.alt! - (_usingInternalGps ? 0.0 : _poleHeight);
     _track.add(p);
+    _trackAlts.add(trkAlt);
     Journal.append(
         _projectName, {'t': 'trk', 'lat': p.latitude, 'lon': p.longitude});
     _lastTrackPointAt = now;
@@ -4509,6 +4516,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         points: _savedPoints,
         names: _savedNames,
         alts: _savedAlts,
+        remarks: _savedRemarks,
         boundaries: [
           for (final l in features) ...[
             for (final x in l.lines) (pts: x.points, closed: false),
@@ -4516,6 +4524,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ],
         ],
         track: _track,
+        trackAlts: _trackAlts,
       );
       final saved = await saveDxf('${_safeFilePrefix()}_autocad.dxf', text);
       if (!mounted) return;
@@ -5457,7 +5466,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       _showProjectLockedAlert();
                       return;
                     }
-                    setState(() => _track.clear());
+                    setState(() {
+                      _track.clear();
+                      _trackAlts.clear();
+                    });
                     unawaited(_savePointsToPrefs());
                     SurveyAI.info('Track', 'Track cleared', source: 'Record');
                   },
@@ -9197,6 +9209,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       'Mile (mi)'
     ];
 
+    var utmZone = SurveySettings.zone;
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -9257,6 +9270,27 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                 ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  value: utmZone,
+                  decoration: const InputDecoration(
+                    labelText: 'UTM Zone (Bihar CRS)',
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 45,
+                      child: Text('45N — East/Central Bihar'),
+                    ),
+                    DropdownMenuItem(
+                      value: 44,
+                      child: Text('44N — West Bihar (<84°E)'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) update(() => utmZone = v);
+                  },
+                ),
               ],
             ),
             actions: [
@@ -9267,6 +9301,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 onPressed: () async {
                   _displaySettings['area'] = areaUnit;
                   _displaySettings['distance'] = lengthUnit;
+                  SurveySettings.zone = utmZone;
                   SurveySettings.unitCategory =
                       category == 'Area' ? 'area' : 'length';
                   SurveySettings.areaUnit = areaUnit;
