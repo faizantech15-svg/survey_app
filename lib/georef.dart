@@ -202,7 +202,7 @@ List<double>? _fitTps(List<(double, double, double, double)> pts, bool east) {
       final dx = pts[i].$1 - pts[j].$1;
       final dy = pts[i].$2 - pts[j].$2;
       final r2 = dx * dx + dy * dy;
-      a[i][j] = r2 <= 1e-24 ? 0 : r2 * math.log(r2);
+      a[i][j] = i == j ? 1e-9 : (r2 <= 1e-24 ? 0 : r2 * math.log(r2));
     }
     a[i][n] = 1;
     a[i][n + 1] = pts[i].$1;

@@ -626,7 +626,7 @@ _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
     m12: fit.m12,
     m22: fit.m22,
     affine: fit.affine,
-    scale: math.sqrt((fit.m11 * fit.m22 - fit.m12 * fit.m21).abs()),
+    scale: math.sqrt(fit.m11 * fit.m11 + fit.m21 * fit.m21),
     rmsErrorMeters: fit.rms,
   );
 }
@@ -2241,7 +2241,10 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       // Save the model that was actually used, also in Automatic mode, so
       // reopening the project rebuilds exactly the same fit.
       final fitted = fit.model;
-      if (fitted == null) return;
+      if (fitted == null) {
+        setState(() => _error = 'Georeference transform model उपलब्ध नहीं है।');
+        return;
+      }
       widget.layer.dxfTransformModel = fitted.model;
       Navigator.of(context).pop(true);
     } catch (e) {
