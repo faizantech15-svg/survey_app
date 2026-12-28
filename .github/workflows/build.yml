@@ -227,7 +227,7 @@ jobs:
 
       - name: Build Signed Release APK
         run: |
-          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
+          flutter build apk --release --obfuscate --split-debug-info=build/app/outputs/symbols --target-platform android-arm64 --build-number=${{ github.run_number }}
 
       - name: Verify APK signature
         run: |
