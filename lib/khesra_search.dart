@@ -620,7 +620,7 @@ class KhesraSearchEngine {
     }
 
     // Level 1: Explicit Mauza text headers.
-    if (headers.length >= 2) {
+    if (headers.length >= 3) {
       final hMx = [
         for (final h in headers) (h.latLng.longitude - refLon) * mPerDegLon
       ];
@@ -657,6 +657,13 @@ class KhesraSearchEngine {
       mPerDegLon,
     );
     if (polySplit != null) return polySplit;
+
+    // Contiguous villages: split around the places where numbering restarts.
+    final wide = math.max(maxMx - minMx, maxMy - minMy) > 1500.0;
+    if (n > 1000 && wide) {
+      final seeded = _clusterByNumberResets(items, mx, my);
+      if (seeded != null) return seeded;
+    }
 
     // Level 3: Spatial gap & fine density-valley clustering.
     final dMed = _medianNearestNeighborM(mx, my);
@@ -911,6 +918,61 @@ class KhesraSearchEngine {
       out[i] = bestP;
     }
     return _renumberDense(out);
+  }
+
+  /// Nearest-seed (Voronoi) split around dense groups of plot numbers 1..45.
+  /// Village borders found this way are approximate.
+  static List<int>? _clusterByNumberResets(
+    List<_RawKhesraItem> items,
+    List<double> mx,
+    List<double> my,
+  ) {
+    final n = items.length;
+    final low = <int>[
+      for (var i = 0; i < n; i++)
+        if ((int.tryParse(items[i].plotNum) ?? 0) >= 1 &&
+            (int.tryParse(items[i].plotNum) ?? 0) <= 45)
+          i,
+    ];
+    double d2(int a, int b) {
+      final dx = mx[a] - mx[b];
+      final dy = my[a] - my[b];
+      return dx * dx + dy * dy;
+    }
+
+    final density = <int, int>{
+      for (final i in low) i: low.where((j) => d2(i, j) <= 200.0 * 200.0).length,
+    };
+    final order = low.where((i) => density[i]! >= 6).toList()
+      ..sort((a, b) => density[b]!.compareTo(density[a]!));
+    final seeds = <int>[];
+    for (final i in order) {
+      if (seeds.every((s) => d2(i, s) >= 350.0 * 350.0)) seeds.add(i);
+    }
+    if (seeds.length < 2) return null;
+
+    List<int> assign() => [
+          for (var i = 0; i < n; i++)
+            seeds.indexOf(
+                seeds.reduce((a, b) => d2(i, a) <= d2(i, b) ? a : b)),
+        ];
+
+    // Merge away villages smaller than 200 plots, smallest first.
+    var labels = assign();
+    while (seeds.length > 2) {
+      final sizes = List<int>.filled(seeds.length, 0);
+      for (final c in labels) {
+        sizes[c]++;
+      }
+      var small = 0;
+      for (var c = 1; c < sizes.length; c++) {
+        if (sizes[c] < sizes[small]) small = c;
+      }
+      if (sizes[small] >= 200) break;
+      seeds.removeAt(small);
+      labels = assign();
+    }
+    return _renumberDense(labels);
   }
 
   static List<int>? _clusterByLowNumberSeeds(
@@ -1181,3 +1243,4 @@ class KhesraSearchEngine {
     return 2 * r * math.atan2(math.sqrt(h), math.sqrt(1 - h));
   }
 }
+

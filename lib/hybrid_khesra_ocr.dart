@@ -73,207 +73,202 @@ class HybridKhesraOcr {
 
   /// Engine 3: Renders offscreen 320x240 high-contrast patches for ambiguous
   /// CAD vector clusters and verifies them using dual-script offline ML Kit.
+  static const int _cols = 6;
+  static const int _rows = 8;
+  static const double _cellW = 256;
+  static const double _cellH = 128;
+
+  /// Decodes every located cluster with ML Kit, many per sprite sheet.
+  /// The vector (template) result is kept where ML Kit reads nothing.
   static Future<List<VectorGlyphLocalHit>> verifyLowConfidenceClusters(
     CompactVectorDataset ds,
     List<VectorGlyphLocalHit> hits, {
     double? metersPerLocalUnit,
-    int maxPatches = 180,
   }) async {
     final cached = _verifiedVectorCache[ds];
     if (cached != null) return cached;
     if (hits.isEmpty || ds.lod0.lineCount == 0) return hits;
 
-    final candidateIndices = <int>[];
-    for (var i = 0; i < hits.length; i++) {
-      final h = hits[i];
-      final needsCheck = h.confidence < 0.78 ||
-          (h.digits.length >= 3 && h.digits.length <= 5 && h.confidence < 0.85);
-      if (needsCheck) candidateIndices.add(i);
-    }
-    if (candidateIndices.isEmpty) {
-      _verifiedVectorCache[ds] = hits;
-      return hits;
-    }
-
-    candidateIndices.sort(
-      (a, b) => hits[a].confidence.compareTo(hits[b].confidence),
-    );
-    if (candidateIndices.length > maxPatches) {
-      candidateIndices.length = maxPatches;
-    }
-
     final updated = List<VectorGlyphLocalHit>.from(hits);
-    final tmpDir = await getTemporaryDirectory();
-    final patchFile = File(
-      '${tmpDir.path}/mf_ocr_patch_${DateTime.now().microsecondsSinceEpoch}.png',
+    final done = List<bool>.filled(hits.length, false);
+    final tmp = await getTemporaryDirectory();
+    final file = File(
+      '${tmp.path}/mf_ocr_sheet_${DateTime.now().microsecondsSinceEpoch}.png',
     );
-    final devRecognizer =
-        TextRecognizer(script: TextRecognitionScript.devanagiri);
-    final latRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    final dev = TextRecognizer(script: TextRecognitionScript.devanagiri);
+    final lat = TextRecognizer(script: TextRecognitionScript.latin);
 
-    try {
-      for (final idx in candidateIndices) {
-        final h = hits[idx];
-        final pngBytes = await _renderClusterPatchPng(ds, h);
-        if (pngBytes == null) continue;
-        await patchFile.writeAsBytes(pngBytes, flush: true);
-
-        final input = InputImage.fromFilePath(patchFile.path);
-        final results = await Future.wait<RecognizedText>([
-          devRecognizer.processImage(input),
-          latRecognizer.processImage(input),
-        ]);
-
-        final candidate = _pickBestPatchCandidate(
-          results[0],
-          results[1],
-          320.0,
-          240.0,
-          fallbackDigits: h.digits,
-        );
-        if (candidate != null && candidate.norm != h.digits) {
-          updated[idx] = VectorGlyphLocalHit(
-            digits: candidate.norm,
-            rawDigits: candidate.raw,
-            cx: h.cx,
-            cy: h.cy,
-            confidence: math.max(h.confidence, candidate.conf),
-            angleRad: h.angleRad,
-            minX: h.minX,
-            minY: h.minY,
-            maxX: h.maxX,
-            maxY: h.maxY,
-          );
-        } else if (candidate != null && candidate.norm == h.digits) {
-          updated[idx] = VectorGlyphLocalHit(
-            digits: h.digits,
-            rawDigits: candidate.raw,
-            cx: h.cx,
-            cy: h.cy,
-            confidence: math.max(h.confidence, 0.90),
-            angleRad: h.angleRad,
-            minX: h.minX,
-            minY: h.minY,
-            maxX: h.maxX,
-            maxY: h.maxY,
+    Future<void> pass(TextRecognizer rec, List<int> ids, bool flip) async {
+      const perSheet = _cols * _rows;
+      for (var at = 0; at < ids.length; at += perSheet) {
+        final batch = ids.sublist(at, math.min(at + perSheet, ids.length));
+        final png = await _renderSheet(ds, [for (final i in batch) hits[i]], flip);
+        if (png == null) continue;
+        await file.writeAsBytes(png, flush: true);
+        final text = await rec.processImage(InputImage.fromFilePath(file.path));
+        final cells = <int, List<({double x, String t, double c})>>{};
+        for (final block in text.blocks) {
+          for (final line in block.lines) {
+            for (final el in line.elements) {
+              final p = el.boundingBox.center;
+              final col = p.dx ~/ _cellW;
+              final row = p.dy ~/ _cellH;
+              if (col < 0 || col >= _cols || row < 0 || row >= _rows) continue;
+              (cells[row * _cols + col] ??= []).add((
+                x: el.boundingBox.left,
+                t: el.text,
+                c: line.confidence ?? 0.78,
+              ));
+            }
+          }
+        }
+        for (final entry in cells.entries) {
+          if (entry.key >= batch.length) continue;
+          final i = batch[entry.key];
+          final parts = entry.value..sort((a, b) => a.x.compareTo(b.x));
+          final parsed =
+              _extractPlotFromMlText(parts.map((e) => e.t).join());
+          if (parsed == null) continue;
+          final old = hits[i];
+          // A shorter reading must not replace a confident longer one.
+          if (parsed.norm.length < old.digits.length &&
+              old.confidence >= 0.85) {
+            continue;
+          }
+          final conf =
+              parts.map((e) => e.c).reduce(math.min).clamp(0.4, 0.99);
+          done[i] = true;
+          updated[i] = VectorGlyphLocalHit(
+            digits: parsed.norm,
+            rawDigits: parsed.raw,
+            cx: old.cx,
+            cy: old.cy,
+            confidence: math.max(old.confidence, conf.toDouble()),
+            angleRad: flip ? old.angleRad + math.pi : old.angleRad,
+            minX: old.minX,
+            minY: old.minY,
+            maxX: old.maxX,
+            maxY: old.maxY,
           );
         }
       }
-    } catch (_) {
-      // Keep vector OCR result if ML Kit native library is unavailable.
-    } finally {
-      await devRecognizer.close();
-      await latRecognizer.close();
-      try {
-        if (await patchFile.exists()) await patchFile.delete();
-      } catch (_) {}
     }
 
-    _verifiedVectorCache[ds] = updated;
+    List<int> open({double below = 2}) => [
+          for (var i = 0; i < hits.length; i++)
+            if (!done[i] && hits[i].confidence < below) i,
+        ];
+
+    try {
+      await pass(dev, open(), false);
+      await pass(lat, open(), false);
+      // Weak clusters may have been de-rotated upside down.
+      await pass(dev, open(below: 0.65), true);
+      _verifiedVectorCache[ds] = updated;
+    } catch (_) {
+      // Keep the vector result if ML Kit is unavailable.
+    } finally {
+      await dev.close();
+      await lat.close();
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
     return updated;
   }
 
-  static Future<Uint8List?> _renderClusterPatchPng(
+  static Future<Uint8List?> _renderSheet(
     CompactVectorDataset ds,
-    VectorGlyphLocalHit h,
+    List<VectorGlyphLocalHit> batch,
+    bool flip,
   ) async {
-    const width = 320.0;
-    const height = 240.0;
-    final bw = math.max(1e-9, h.maxX - h.minX);
-    final bh = math.max(1e-9, h.maxY - h.minY);
-    final maxDim = math.max(bw, bh);
-    final queryPad = maxDim * 0.55;
-
-    final ids = ds.lineIndex.query(
-      h.minX - queryPad,
-      h.minY - queryPad,
-      h.maxX + queryPad,
-      h.maxY + queryPad,
-    );
-    if (ids.isEmpty) return null;
-
-    final verts = ds.lod0.vertices;
-    final starts = ds.lod0.lineStarts;
-    final bounds = ds.lineBounds;
-
+    const width = _cols * _cellW;
+    const height = _rows * _cellH;
     final rec = ui.PictureRecorder();
-    final canvas = ui.Canvas(
-      rec,
-      const ui.Rect.fromLTWH(0, 0, width, height),
-    );
+    final canvas =
+        ui.Canvas(rec, const ui.Rect.fromLTWH(0, 0, width, height));
     canvas.drawRect(
       const ui.Rect.fromLTWH(0, 0, width, height),
       ui.Paint()..color = const ui.Color(0xFFFFFFFF),
     );
-
-    final cosA = math.cos(-h.angleRad);
-    final sinA = math.sin(-h.angleRad);
-    final spanX = math.max(bw, bh * 0.8) + queryPad * 1.2;
-    final spanY = math.max(bh, bw * 0.6) + queryPad * 1.2;
-    final scale = math.min((width * 0.72) / spanX, (height * 0.68) / spanY);
-
-    final strokePaint = ui.Paint()
+    final fill = ui.Paint()..color = const ui.Color(0xFF000000);
+    // Stroking over the fill thickens the glyph (dilation).
+    final stroke = ui.Paint()
       ..color = const ui.Color(0xFF000000)
       ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 3.0
+      ..strokeWidth = 3
       ..strokeCap = ui.StrokeCap.round
       ..strokeJoin = ui.StrokeJoin.round;
-    final fillPaint = ui.Paint()
-      ..color = const ui.Color(0xFF000000)
-      ..style = ui.PaintingStyle.fill;
-    final fillPath = ui.Path()..fillType = ui.PathFillType.evenOdd;
-    final strokePath = ui.Path();
+    final verts = ds.lod0.vertices;
+    final starts = ds.lod0.lineStarts;
+    final bounds = ds.lineBounds;
 
-    final maxBoundaryAllowed = maxDim * 2.6;
-    var drawn = 0;
-    var hasFilled = false;
-    var hasStroked = false;
-    for (final id in ids) {
-      if (id < 0 || id + 1 >= starts.length) continue;
-      final bo = id * 4;
-      final lw = bounds[bo + 2] - bounds[bo];
-      final lh = bounds[bo + 3] - bounds[bo + 1];
-      if (lw > maxBoundaryAllowed || lh > maxBoundaryAllowed) continue;
+    for (var n = 0; n < batch.length; n++) {
+      final h = batch[n];
+      final maxDim = math.max(1e-9, math.max(h.maxX - h.minX, h.maxY - h.minY));
+      final pad = maxDim * 0.08;
+      final angle = -h.angleRad + (flip ? math.pi : 0);
+      final cosA = math.cos(angle);
+      final sinA = math.sin(angle);
+      final lines = <({List<ui.Offset> pts, bool closed})>[];
+      var x0 = double.infinity;
+      var y0 = double.infinity;
+      var x1 = double.negativeInfinity;
+      var y1 = double.negativeInfinity;
 
-      final s = starts[id];
-      final e = starts[id + 1];
-      if (e - s < 2) continue;
-
-      final fx = verts[s * 2];
-      final fy = verts[s * 2 + 1];
-      final lx = verts[(e - 1) * 2];
-      final ly = verts[(e - 1) * 2 + 1];
-      final isClosed = (id < ds.closedFlags.length && ds.closedFlags[id] == 1) ||
-          (e - s >= 6 && (fx - lx).abs() < maxDim * 0.08 && (fy - ly).abs() < maxDim * 0.08);
-      final target = isClosed ? fillPath : strokePath;
-      if (isClosed) {
-        hasFilled = true;
-      } else {
-        hasStroked = true;
-      }
-
-      for (var v = s; v < e; v++) {
-        final dx = verts[v * 2] - h.cx;
-        final dy = verts[v * 2 + 1] - h.cy;
-        final rx = dx * cosA - dy * sinA;
-        final ry = dx * sinA + dy * cosA;
-        final sx = width * 0.5 + rx * scale;
-        final sy = height * 0.5 - ry * scale;
-        if (v == s) {
-          target.moveTo(sx, sy);
-        } else {
-          target.lineTo(sx, sy);
+      for (final id in ds.lineIndex.query(
+          h.minX - pad, h.minY - pad, h.maxX + pad, h.maxY + pad)) {
+        if (id < 0 || id + 1 >= starts.length) continue;
+        final bo = id * 4;
+        final size = math.max(
+            bounds[bo + 2] - bounds[bo], bounds[bo + 3] - bounds[bo + 1]);
+        // Skip boundary dots and long parcel borders.
+        if (size < maxDim * 0.1 || size > maxDim * 1.15) continue;
+        final mx = (bounds[bo] + bounds[bo + 2]) / 2;
+        final my = (bounds[bo + 1] + bounds[bo + 3]) / 2;
+        if (mx < h.minX - pad ||
+            mx > h.maxX + pad ||
+            my < h.minY - pad ||
+            my > h.maxY + pad) {
+          continue;
         }
+        final s = starts[id];
+        final e = starts[id + 1];
+        if (e - s < 2) continue;
+        final pts = <ui.Offset>[];
+        for (var v = s; v < e; v++) {
+          final dx = verts[v * 2] - h.cx;
+          final dy = verts[v * 2 + 1] - h.cy;
+          final x = dx * cosA - dy * sinA;
+          final y = -(dx * sinA + dy * cosA);
+          x0 = math.min(x0, x);
+          x1 = math.max(x1, x);
+          y0 = math.min(y0, y);
+          y1 = math.max(y1, y);
+          pts.add(ui.Offset(x, y));
+        }
+        final closed =
+            (id < ds.closedFlags.length && ds.closedFlags[id] == 1) ||
+                (pts.length >= 6 &&
+                    (pts.first - pts.last).distance < maxDim * 0.08);
+        lines.add((pts: pts, closed: closed));
       }
-      if (isClosed) target.close();
-      drawn++;
-    }
-    if (hasFilled) canvas.drawPath(fillPath, fillPaint);
-    if (hasStroked) canvas.drawPath(strokePath, strokePaint);
+      if (lines.isEmpty) continue;
 
-    if (drawn == 0) {
-      rec.endRecording().dispose();
-      return null;
+      final scale = math.min((_cellW - 56) / math.max(1e-9, x1 - x0),
+          (_cellH - 56) / math.max(1e-9, y1 - y0));
+      final centre = ui.Offset(
+          (n % _cols + 0.5) * _cellW, (n ~/ _cols + 0.5) * _cellH);
+      final mid = ui.Offset((x0 + x1) / 2, (y0 + y1) / 2);
+      final filled = ui.Path()..fillType = ui.PathFillType.evenOdd;
+      final outline = ui.Path();
+      for (final line in lines) {
+        final pts = [for (final p in line.pts) centre + (p - mid) * scale];
+        outline.addPolygon(pts, line.closed);
+        if (line.closed) filled.addPolygon(pts, true);
+      }
+      canvas.drawPath(filled, fill);
+      canvas.drawPath(outline, stroke);
     }
 
     final pic = rec.endRecording();
@@ -285,48 +280,6 @@ class HybridKhesraOcr {
     } finally {
       img.dispose();
     }
-  }
-
-  static ({String raw, String norm, double conf})? _pickBestPatchCandidate(
-    RecognizedText dev,
-    RecognizedText lat,
-    double patchW,
-    double patchH, {
-    required String fallbackDigits,
-  }) {
-    final candidates = <({String raw, String norm, double score, double conf})>[];
-    final cx = patchW * 0.5;
-    final cy = patchH * 0.5;
-
-    void collect(RecognizedText rec, {required bool isDev}) {
-      for (final block in rec.blocks) {
-        for (final line in block.lines) {
-          final parsed = _extractPlotFromMlText(line.text);
-          if (parsed == null) continue;
-          final box = line.boundingBox;
-          final dx = (box.center.dx - cx) / patchW;
-          final dy = (box.center.dy - cy) / patchH;
-          final distPenalty = math.sqrt(dx * dx + dy * dy);
-          final lineConf = (line.confidence ?? 0.78).clamp(0.4, 0.99);
-          final lenBonus = parsed.norm.length >= fallbackDigits.length ? 0.15 : 0.0;
-          final scriptBonus = isDev ? 0.08 : 0.0;
-          final score = lineConf + lenBonus + scriptBonus - distPenalty * 0.8;
-          candidates.add((
-            raw: parsed.raw,
-            norm: parsed.norm,
-            score: score,
-            conf: lineConf,
-          ));
-        }
-      }
-    }
-
-    collect(dev, isDev: true);
-    collect(lat, isDev: false);
-    if (candidates.isEmpty) return null;
-    candidates.sort((a, b) => b.score.compareTo(a.score));
-    final best = candidates.first;
-    return (raw: best.raw, norm: best.norm, conf: best.conf);
   }
 
   /// Engine 4: Multi-Zoom Pyramid OCR for PDF, Raster Images & MBTiles layers.
@@ -718,3 +671,4 @@ class HybridKhesraOcr {
     return 2 * r * math.atan2(math.sqrt(h), math.sqrt(1 - h));
   }
 }
+
