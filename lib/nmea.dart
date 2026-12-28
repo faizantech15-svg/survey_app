@@ -305,10 +305,14 @@ class NmeaParser {
           const {1, 2, 4, 5}.contains(q) && lat != null && lon != null;
       _current.lat = valid ? lat : null;
       _current.lon = valid ? lon : null;
+      final nextFq = valid ? q : 0;
+      final qualityChanged = _current.fixQuality != nextFq;
       if (!valid) _current.alt = null;
-      _current.fixQuality = valid ? q : 0;
+      _current.fixQuality = nextFq;
       final gst = _gstAt;
-      if (gst == null || DateTime.now().difference(gst).inSeconds >= 3) {
+      if (qualityChanged ||
+          gst == null ||
+          DateTime.now().difference(gst).inSeconds >= 3) {
         _hasGst = false;
         _current.hasMeasuredAccuracy = false;
         _current.usesProvisionalAccuracy = false;
@@ -322,7 +326,7 @@ class NmeaParser {
       _ggaSats = sats;
       _current.sats = valid ? math.max(sats, tracker.usedKeys().length) : 0;
       _current.hdop = hdop;
-      if (valid && alt != null) _current.alt = alt;
+      if (valid) _current.alt = alt;
       if (geoidSeparation != null) {
         _current.geoidSeparation = geoidSeparation;
       }

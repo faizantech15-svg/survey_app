@@ -744,7 +744,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         'mime': 'application/octet-stream',
         'folder': PublicStorage.folder,
       });
-      _toast('Saved to Download/M.F_PLUS');
+      _toast('Saved to ${PublicStorage.folder}');
     } catch (e) {
       _toast('Public save failed: $e');
     }
@@ -4471,7 +4471,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     try {
       final sb = StringBuffer(
-        'Name,Latitude,Longitude,Northing_${SurveySettings.zoneLabel},Easting_${SurveySettings.zoneLabel},Elevation,Status,Remarks,Attributes\n',
+        '\uFEFFName,Latitude,Longitude,Northing_${SurveySettings.zoneLabel},Easting_${SurveySettings.zoneLabel},Elevation,Status,Remarks,Attributes\n',
       );
       for (int i = 0; i < _savedPoints.length; i++) {
         final p = _savedPoints[i];
@@ -7033,6 +7033,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     onChanged: (v) {
                       Future.delayed(const Duration(milliseconds: 600), () {
                         if (mounted && _instrumentHeightCtrl.text == v) {
+                          final t = v.trim();
+                          if (t.isNotEmpty &&
+                              (double.tryParse(t) == null ||
+                                  double.parse(t) < 0 ||
+                                  double.parse(t) > 20)) {
+                            _toast('Invalid pole height — use dot (e.g. 1.80)');
+                            return;
+                          }
                           _saveSettings();
                         }
                       });
