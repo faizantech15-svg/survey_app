@@ -329,6 +329,9 @@ class HybridKhesraOcr {
     }
 
     final merged = _deduplicateConsensus(rawHits, radiusMeters: 8.0);
+    if (_layerCache.length >= 16) {
+      _layerCache.remove(_layerCache.keys.first);
+    }
     _layerCache[cacheKey] = merged;
     return merged;
   }

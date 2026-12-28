@@ -59,7 +59,7 @@ Uint8List expandDxf(Uint8List bytes) {
   final out = BytesBuilder(copy: false);
   final pending = StringBuffer();
   void flush() {
-    out.add(latin1.encode(pending.toString()));
+    out.add(utf8.encode(pending.toString()));
     pending.clear();
   }
 
