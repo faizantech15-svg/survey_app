@@ -100,6 +100,7 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
   late AnimationController _ctrl;
+  bool _navigated = false;
   late AnimationController _pulseCtrl;
   late Animation<double> _fade;
   late Animation<double> _scale;
@@ -148,12 +149,16 @@ class _SplashScreenState extends State<SplashScreen>
     if (saved != null && saved.trim().isNotEmpty && mounted) {
       setState(() => _companyName = saved.trim());
     }
-    if (mounted) {
+    if (mounted && !_navigated) {
+      _navigated = true;
       _ctrl.stop();
       _pulseCtrl.stop();
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const SurveyHomePage()),
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const SurveyHomePage()),
+        );
+      });
     }
   }
 
@@ -165,12 +170,17 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     if (MediaQuery.of(context).disableAnimations) {
       _ctrl.value = 1.0;
       _pulseCtrl.stop();
       _pulseCtrl.value = 0.0;
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     const bgMidnight = Color(0xFF060A12);
     const emerald = Color(0xFF00E676);
     const cyan = Color(0xFF00E5FF);
@@ -6845,6 +6855,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _passCtrl.dispose();
     _instrumentHeightCtrl.dispose();
     _fixNotifier.dispose();
+    _roverNotifier.dispose();
+    _rawRoverNotifier.dispose();
     _roverPose.dispose();
     _satNotifier.dispose();
     _nmeaLineStream.close();
