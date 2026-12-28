@@ -193,6 +193,13 @@ jobs:
               if "text-recognition-devanagari" not in app:
                   dep = "implementation(\"com.google.mlkit:text-recognition-devanagari:16.0.0\")" if gf.endswith(".kts") else "implementation 'com.google.mlkit:text-recognition-devanagari:16.0.0'"
                   app += f"\ndependencies {{\n    {dep}\n}}\n"
+              with open("android/app/proguard-rules.pro", "a", encoding="utf-8") as pf:
+                  pf.write("\n-dontwarn com.google.mlkit.vision.text.chinese.**\n-dontwarn com.google.mlkit.vision.text.japanese.**\n-dontwarn com.google.mlkit.vision.text.korean.**\n")
+              if "proguard-rules.pro" not in app:
+                  if gf.endswith(".kts"):
+                      app += "\nandroid { buildTypes { getByName(\"release\") { proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\") } } }\n"
+                  else:
+                      app += "\nandroid { buildTypes { release { proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' } } }\n"
               write(gf, app)
 
           cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")
