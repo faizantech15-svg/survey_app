@@ -1023,7 +1023,7 @@ class _DigitClassifier {
           // English/Devanagari 3 has an empty left-mid gap; Bihar २ has a mid-left loop.
           if (rightFrac > leftFrac * 1.30 && mlFrac < 0.10) {
             cost -= 0.25;
-          } else if (mlFrac >= 0.15) {
+          } else if (mlFrac >= 0.15 && !p.isDevanagari) {
             cost += 0.32;
           } else if (leftFrac > rightFrac) {
             cost += 0.45;
@@ -1079,8 +1079,10 @@ class _DigitClassifier {
             }
             if (holeCount >= 1) cost += 0.55;
           } else {
-            if (centerFrac > 0.04) cost -= 0.28;
-            if (holeCount == 0 && !quadBalanced) cost -= 0.20;
+            // ३ has a waist and tail too, but is clearly right-heavy.
+            final threeLike = rightFrac > leftFrac * 1.15 && brFrac >= 0.12;
+            if (centerFrac > 0.04 && !threeLike) cost -= 0.28;
+            if (holeCount == 0 && !quadBalanced && !threeLike) cost -= 0.20;
             if (flatTopFrac > 0.28) cost += 0.40;
           }
           break;
@@ -1401,6 +1403,9 @@ class _DigitClassifier {
         ]),
         _makeProto('3', '३', true, [
           [0.18, 0.84, 0.55, 0.95, 0.82, 0.76, 0.42, 0.54, 0.84, 0.32, 0.46, 0.14, 0.84, 0.04]
+        ]),
+        _makeProto('3', '३', true, [
+          [0.15, 0.80, 0.50, 0.97, 0.85, 0.82, 0.40, 0.62, 0.85, 0.45, 0.55, 0.30, 0.15, 0.38, 0.90, 0.02]
         ]),
         // 4 & ४ (including Bihar crossed ribbon with top horns & center loop)
         _makeProto('4', '4', false, [

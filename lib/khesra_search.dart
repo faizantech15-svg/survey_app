@@ -619,6 +619,11 @@ class KhesraSearchEngine {
       if (y > maxMy) maxMy = y;
     }
 
+    // Large joined sheets: headers and number pockets over-split them.
+    if (n > 1500 && math.max(maxMx - minMx, maxMy - minMy) > 1500.0) {
+      return _splitIntoVillages(items, mx, my);
+    }
+
     // Level 1: Explicit Mauza text headers.
     if (headers.length >= 3) {
       final hMx = [
@@ -657,13 +662,6 @@ class KhesraSearchEngine {
       mPerDegLon,
     );
     if (polySplit != null) return polySplit;
-
-    // Contiguous villages: split around the places where numbering restarts.
-    final wide = math.max(maxMx - minMx, maxMy - minMy) > 1500.0;
-    if (n > 1000 && wide) {
-      final seeded = _clusterByNumberResets(items, mx, my);
-      if (seeded != null) return seeded;
-    }
 
     // Level 3: Spatial gap & fine density-valley clustering.
     final dMed = _medianNearestNeighborM(mx, my);
@@ -920,57 +918,80 @@ class KhesraSearchEngine {
     return _renumberDense(out);
   }
 
-  /// Nearest-seed (Voronoi) split around dense groups of plot numbers 1..45.
-  /// Village borders found this way are approximate.
-  static List<int>? _clusterByNumberResets(
+  static const int _villageCount = 5;
+
+  /// Splits a large joined sheet into [_villageCount] nearest-seed regions.
+  /// Seeds start where low plot numbers are densest. Borders are approximate.
+  static List<int> _splitIntoVillages(
     List<_RawKhesraItem> items,
     List<double> mx,
     List<double> my,
   ) {
     final n = items.length;
-    final low = <int>[
-      for (var i = 0; i < n; i++)
-        if ((int.tryParse(items[i].plotNum) ?? 0) >= 1 &&
-            (int.tryParse(items[i].plotNum) ?? 0) <= 45)
-          i,
-    ];
     double d2(int a, int b) {
       final dx = mx[a] - mx[b];
       final dy = my[a] - my[b];
       return dx * dx + dy * dy;
     }
 
+    final low = <int>[
+      for (var i = 0; i < n; i++)
+        if ((int.tryParse(items[i].plotNum) ?? 9999) <= 45) i,
+    ];
     final density = <int, int>{
       for (final i in low) i: low.where((j) => d2(i, j) <= 200.0 * 200.0).length,
     };
-    final order = low.where((i) => density[i]! >= 6).toList()
-      ..sort((a, b) => density[b]!.compareTo(density[a]!));
+    low.sort((a, b) => density[b]!.compareTo(density[a]!));
+
     final seeds = <int>[];
-    for (final i in order) {
-      if (seeds.every((s) => d2(i, s) >= 350.0 * 350.0)) seeds.add(i);
+    for (final i in low) {
+      if (seeds.length == _villageCount) break;
+      if (density[i]! >= 6 && seeds.every((s) => d2(i, s) >= 850.0 * 850.0)) {
+        seeds.add(i);
+      }
     }
-    if (seeds.length < 2) return null;
-
-    List<int> assign() => [
-          for (var i = 0; i < n; i++)
-            seeds.indexOf(
-                seeds.reduce((a, b) => d2(i, a) <= d2(i, b) ? a : b)),
-        ];
-
-    // Merge away villages smaller than 200 plots, smallest first.
-    var labels = assign();
-    while (seeds.length > 2) {
-      final sizes = List<int>.filled(seeds.length, 0);
-      for (final c in labels) {
-        sizes[c]++;
+    if (seeds.isEmpty) seeds.add(0);
+    // Too few number resets: add the plot farthest from every seed.
+    while (seeds.length < _villageCount) {
+      var far = 0;
+      var best = -1.0;
+      for (var i = 0; i < n; i++) {
+        final d = seeds.map((s) => d2(i, s)).reduce(math.min);
+        if (d > best) {
+          best = d;
+          far = i;
+        }
       }
-      var small = 0;
-      for (var c = 1; c < sizes.length; c++) {
-        if (sizes[c] < sizes[small]) small = c;
+      seeds.add(far);
+    }
+
+    // Move each seed to the middle of its region so sizes even out.
+    final cx = [for (final s in seeds) mx[s]];
+    final cy = [for (final s in seeds) my[s]];
+    final labels = List<int>.filled(n, 0);
+    for (var round = 0; round < 8; round++) {
+      final sx = List<double>.filled(_villageCount, 0);
+      final sy = List<double>.filled(_villageCount, 0);
+      final count = List<int>.filled(_villageCount, 0);
+      for (var i = 0; i < n; i++) {
+        var best = double.infinity;
+        for (var c = 0; c < _villageCount; c++) {
+          final dx = mx[i] - cx[c];
+          final dy = my[i] - cy[c];
+          if (dx * dx + dy * dy < best) {
+            best = dx * dx + dy * dy;
+            labels[i] = c;
+          }
+        }
+        sx[labels[i]] += mx[i];
+        sy[labels[i]] += my[i];
+        count[labels[i]]++;
       }
-      if (sizes[small] >= 200) break;
-      seeds.removeAt(small);
-      labels = assign();
+      for (var c = 0; c < _villageCount; c++) {
+        if (count[c] == 0) continue;
+        cx[c] = sx[c] / count[c];
+        cy[c] = sy[c] / count[c];
+      }
     }
     return _renumberDense(labels);
   }

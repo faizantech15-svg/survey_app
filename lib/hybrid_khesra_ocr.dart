@@ -216,42 +216,64 @@ class HybridKhesraOcr {
       var x1 = double.negativeInfinity;
       var y1 = double.negativeInfinity;
 
-      for (final id in ds.lineIndex.query(
-          h.minX - pad, h.minY - pad, h.maxX + pad, h.maxY + pad)) {
-        if (id < 0 || id + 1 >= starts.length) continue;
-        final bo = id * 4;
-        final size = math.max(
-            bounds[bo + 2] - bounds[bo], bounds[bo + 3] - bounds[bo + 1]);
-        // Skip boundary dots and long parcel borders.
-        if (size < maxDim * 0.1 || size > maxDim * 1.15) continue;
-        final mx = (bounds[bo] + bounds[bo + 2]) / 2;
-        final my = (bounds[bo + 1] + bounds[bo + 3]) / 2;
-        if (mx < h.minX - pad ||
-            mx > h.maxX + pad ||
-            my < h.minY - pad ||
-            my > h.maxY + pad) {
-          continue;
+      // Pass 1 takes the located box. Pass 2 looks a further 30% along the
+      // reading axis, to recover a trailing digit the box missed.
+      final reach = maxDim * 0.6;
+      final ids = ds.lineIndex.query(
+          h.minX - reach, h.minY - reach, h.maxX + reach, h.maxY + reach);
+      for (var round = 0; round < 2; round++) {
+        final left = x0;
+        final right = x1;
+        final top = y0;
+        final bottom = y1;
+        if (round == 1 && lines.isEmpty) break;
+        final extra = (right - left) * 0.3;
+        for (final id in ids) {
+          if (id < 0 || id + 1 >= starts.length) continue;
+          final bo = id * 4;
+          final size = math.max(
+              bounds[bo + 2] - bounds[bo], bounds[bo + 3] - bounds[bo + 1]);
+          // Skip boundary dots and long parcel borders.
+          if (size < maxDim * 0.1 || size > maxDim * 1.15) continue;
+          final mx = (bounds[bo] + bounds[bo + 2]) / 2;
+          final my = (bounds[bo + 1] + bounds[bo + 3]) / 2;
+          final inBox = mx >= h.minX - pad &&
+              mx <= h.maxX + pad &&
+              my >= h.minY - pad &&
+              my <= h.maxY + pad;
+          if (round == 0 ? !inBox : inBox) continue;
+          if (round == 1) {
+            final rx = (mx - h.cx) * cosA - (my - h.cy) * sinA;
+            final ry = -((mx - h.cx) * sinA + (my - h.cy) * cosA);
+            if (rx < left - extra ||
+                rx > right + extra ||
+                ry < top ||
+                ry > bottom ||
+                size > (bottom - top) * 1.2) {
+              continue;
+            }
+          }
+          final s = starts[id];
+          final e = starts[id + 1];
+          if (e - s < 2) continue;
+          final pts = <ui.Offset>[];
+          for (var v = s; v < e; v++) {
+            final dx = verts[v * 2] - h.cx;
+            final dy = verts[v * 2 + 1] - h.cy;
+            final x = dx * cosA - dy * sinA;
+            final y = -(dx * sinA + dy * cosA);
+            x0 = math.min(x0, x);
+            x1 = math.max(x1, x);
+            y0 = math.min(y0, y);
+            y1 = math.max(y1, y);
+            pts.add(ui.Offset(x, y));
+          }
+          final closed =
+              (id < ds.closedFlags.length && ds.closedFlags[id] == 1) ||
+                  (pts.length >= 6 &&
+                      (pts.first - pts.last).distance < maxDim * 0.08);
+          lines.add((pts: pts, closed: closed));
         }
-        final s = starts[id];
-        final e = starts[id + 1];
-        if (e - s < 2) continue;
-        final pts = <ui.Offset>[];
-        for (var v = s; v < e; v++) {
-          final dx = verts[v * 2] - h.cx;
-          final dy = verts[v * 2 + 1] - h.cy;
-          final x = dx * cosA - dy * sinA;
-          final y = -(dx * sinA + dy * cosA);
-          x0 = math.min(x0, x);
-          x1 = math.max(x1, x);
-          y0 = math.min(y0, y);
-          y1 = math.max(y1, y);
-          pts.add(ui.Offset(x, y));
-        }
-        final closed =
-            (id < ds.closedFlags.length && ds.closedFlags[id] == 1) ||
-                (pts.length >= 6 &&
-                    (pts.first - pts.last).distance < maxDim * 0.08);
-        lines.add((pts: pts, closed: closed));
       }
       if (lines.isEmpty) continue;
 
