@@ -29,6 +29,19 @@ class KhesraMatch {
   final double? distanceMeters;
 }
 
+typedef _RawKhesraItem = ({
+  MapLayer layer,
+  String text,
+  String plotNum,
+  LatLng latLng,
+});
+
+typedef _MauzaHeader = ({
+  MapLayer layer,
+  LatLng latLng,
+  String title,
+});
+
 class KhesraSearchEngine {
   KhesraSearchEngine._();
 
@@ -44,6 +57,11 @@ class KhesraSearchEngine {
     '८': '8',
     '९': '9',
   };
+
+  static final RegExp _mauzaHeaderRe = RegExp(
+    r'(?:मौजा|मौज़ा|mauza|village|ग्राम)\s*[:\-]?\s*\S+',
+    caseSensitive: false,
+  );
 
   /// Converts Devanagari numerals (१२५/४) into ASCII digits (125/4)
   /// so surveyors can search in either Hindi or English digits.
@@ -63,16 +81,44 @@ class KhesraSearchEngine {
     return out.trim();
   }
 
-  /// Extracts numeric core (e.g., "125" or "125/2") if the text looks like a plot number.
+  /// Extracts numeric core (1 to 6 digits, e.g., "125", "1288", "125/2")
+  /// if the text looks like a plot number.
   static String extractPlotNumber(String input) {
     final norm = normalizeKhesraText(input);
-    final match = RegExp(r'\b(\d{1,5}(?:[/\-]\d{1,4})?)\b').firstMatch(norm);
+    final match = RegExp(r'\b(\d{1,6}(?:[/\-]\d{1,4})?)\b').firstMatch(norm);
     return match?.group(1) ?? '';
+  }
+
+  static double? _estimateMetersPerLocalUnit(MapLayer layer) {
+    final activePairs =
+        layer.dxfControlPairs.where((p) => p.active).toList(growable: false);
+    if (activePairs.length >= 2) {
+      final p0 = activePairs[0];
+      final p1 = activePairs[1];
+      final sdx = p1.source.dx - p0.source.dx;
+      final sdy = p1.source.dy - p0.source.dy;
+      final srcDist = math.sqrt(sdx * sdx + sdy * sdy);
+      if (srcDist > 1e-6) {
+        final geoDist = _haversineMeters(p0.target, p1.target);
+        if (geoDist.isFinite && geoDist > 1e-3) {
+          return geoDist / srcDist;
+        }
+      }
+    }
+    final previewScale = layer.dxfPreviewMetersPerUnit;
+    if (previewScale > 0 && (previewScale - 1.0).abs() > 1e-6) {
+      return previewScale;
+    }
+    return null;
   }
 
   /// Converts an unreferenced/preview DXF source coordinate to approximate LatLng
   /// using the layer's active control pairs or preview center.
-  static LatLng? _previewDxfToLatLng(MapLayer layer, Offset pt) {
+  static LatLng? _previewDxfToLatLng(
+    MapLayer layer,
+    Offset pt, {
+    bool allowRawGeoFallback = false,
+  }) {
     final activePairs =
         layer.dxfControlPairs.where((p) => p.active).toList(growable: false);
     if (activePairs.length >= 2) {
@@ -105,10 +151,182 @@ class KhesraSearchEngine {
       final lon = center.longitude + dLon;
       if (lat.abs() <= 90 && lon.abs() <= 180) return LatLng(lat, lon);
     }
-    if (pt.dy.abs() <= 90 && pt.dx.abs() <= 180 && (pt.dx != 0 || pt.dy != 0)) {
+    if (allowRawGeoFallback &&
+        pt.dy.abs() <= 90 &&
+        pt.dx.abs() <= 180 &&
+        (pt.dx != 0 || pt.dy != 0)) {
       return LatLng(pt.dy, pt.dx);
     }
     return null;
+  }
+
+  static void _collectExplicitTextItems(
+    MapLayer layer,
+    List<_RawKhesraItem> rawItems,
+    List<_MauzaHeader> mauzaHeaders,
+  ) {
+    final cds = layer.compactDataset;
+    if (cds != null && cds.labelTexts.isNotEmpty) {
+      final count = cds.labelTexts.length;
+      for (var idx = 0; idx < count; idx++) {
+        final clean = cds.labelTexts[idx].trim();
+        if (clean.isEmpty) continue;
+        final cIdx = idx * 2;
+        if (cIdx + 1 >= cds.labelCoords.length) break;
+        final x = cds.labelCoords[cIdx];
+        final y = cds.labelCoords[cIdx + 1];
+        final LatLng? ll = !cds.isLocal
+            ? ((y.abs() <= 90 && x.abs() <= 180) ? LatLng(y, x) : null)
+            : _previewDxfToLatLng(layer, Offset(x, y));
+        if (ll == null) continue;
+        if (_mauzaHeaderRe.hasMatch(clean)) {
+          mauzaHeaders.add((layer: layer, latLng: ll, title: clean));
+          continue;
+        }
+        final plotNum = extractPlotNumber(clean);
+        if (plotNum.isEmpty) continue;
+        rawItems.add((
+          layer: layer,
+          text: clean,
+          plotNum: plotNum,
+          latLng: ll,
+        ));
+      }
+      return;
+    }
+
+    if (layer.textLabels.isNotEmpty) {
+      for (final lbl in layer.textLabels) {
+        final clean = lbl.text.trim();
+        if (clean.isEmpty) continue;
+        if (_mauzaHeaderRe.hasMatch(clean)) {
+          mauzaHeaders.add((layer: layer, latLng: lbl.point, title: clean));
+          continue;
+        }
+        final plotNum = extractPlotNumber(clean);
+        if (plotNum.isEmpty) continue;
+        rawItems.add((
+          layer: layer,
+          text: clean,
+          plotNum: plotNum,
+          latLng: lbl.point,
+        ));
+      }
+      return;
+    }
+
+    if (layer.dxfSourceTexts.isNotEmpty) {
+      final allowRaw = cds != null && !cds.isLocal;
+      for (final t in layer.dxfSourceTexts) {
+        final clean = t.text.trim();
+        if (clean.isEmpty) continue;
+        final ll = _previewDxfToLatLng(
+          layer,
+          t.position,
+          allowRawGeoFallback: allowRaw,
+        );
+        if (ll == null) continue;
+        if (_mauzaHeaderRe.hasMatch(clean)) {
+          mauzaHeaders.add((layer: layer, latLng: ll, title: clean));
+          continue;
+        }
+        final plotNum = extractPlotNumber(clean);
+        if (plotNum.isEmpty) continue;
+        rawItems.add((
+          layer: layer,
+          text: clean,
+          plotNum: plotNum,
+          latLng: ll,
+        ));
+      }
+    }
+  }
+
+  static void _appendOcrHitsDeduplicated(
+    MapLayer layer,
+    List<VectorGlyphDigitResult> glyphHits,
+    List<_RawKhesraItem> rawItems,
+    int explicitStartIdx,
+  ) {
+    if (glyphHits.isEmpty) return;
+
+    // Build small spatial dedup grid over explicit TEXT/MTEXT labels in this layer.
+    Map<int, List<int>>? textGrid;
+    const cellDeg = 0.0001; // ~11 m
+    if (rawItems.length > explicitStartIdx) {
+      textGrid = <int, List<int>>{};
+      for (var i = explicitStartIdx; i < rawItems.length; i++) {
+        final ll = rawItems[i].latLng;
+        final gx = (ll.longitude / cellDeg).floor();
+        final gy = (ll.latitude / cellDeg).floor();
+        (textGrid[Object.hash(gx, gy)] ??= []).add(i);
+      }
+    }
+
+    for (final gh in glyphHits) {
+      if (textGrid != null) {
+        final gx = (gh.latLng.longitude / cellDeg).floor();
+        final gy = (gh.latLng.latitude / cellDeg).floor();
+        var duplicate = false;
+        for (var dx = -1; dx <= 1 && !duplicate; dx++) {
+          for (var dy = -1; dy <= 1 && !duplicate; dy++) {
+            final bucket = textGrid[Object.hash(gx + dx, gy + dy)];
+            if (bucket == null) continue;
+            for (final idx in bucket) {
+              if (rawItems[idx].plotNum == gh.digits &&
+                  _haversineMeters(rawItems[idx].latLng, gh.latLng) < 10.0) {
+                duplicate = true;
+                break;
+              }
+            }
+          }
+        }
+        if (duplicate) continue;
+      }
+
+      rawItems.add((
+        layer: layer,
+        text: gh.rawDigits ?? gh.digits,
+        plotNum: gh.digits,
+        latLng: gh.latLng,
+      ));
+    }
+  }
+
+  /// Asynchronous Isolate-backed indexing (recommended for 100 MB+ DXF files).
+  static Future<List<KhesraMatch>> indexAllKhesrasAsync(
+    List<MapLayer> layers, {
+    LatLng? currentGps,
+  }) async {
+    final rawItems = <_RawKhesraItem>[];
+    final mauzaHeaders = <_MauzaHeader>[];
+
+    for (final layer in layers) {
+      if (!layer.visible) continue;
+      final startIdx = rawItems.length;
+      _collectExplicitTextItems(layer, rawItems, mauzaHeaders);
+
+      final cds = layer.compactDataset;
+      if (cds != null && cds.lod0.lineCount > 0) {
+        final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
+        final localHits = await VectorGlyphOcr.extractLocalHitsAsync(
+          cds,
+          metersPerLocalUnit: mpu,
+        );
+        final glyphHits = VectorGlyphOcr.mapLocalHitsToResults(
+          cds,
+          localHits,
+          localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),
+        );
+        _appendOcrHitsDeduplicated(layer, glyphHits, rawItems, startIdx);
+      }
+    }
+
+    return _buildClusteredMatches(
+      rawItems,
+      mauzaHeaders,
+      currentGps: currentGps,
+    );
   }
 
   /// Automatically separates a multi-Mauza CAD file (e.g. 5 Mauzas in one DXF)
@@ -117,136 +335,70 @@ class KhesraSearchEngine {
     List<MapLayer> layers, {
     LatLng? currentGps,
   }) {
-    final rawItems = <({
-      MapLayer layer,
-      String text,
-      String plotNum,
-      LatLng latLng,
-    })>[];
-
-    final mauzaHeaders = <({
-      MapLayer layer,
-      LatLng latLng,
-      String title,
-    })>[];
-
-    final mauzaHeaderRe = RegExp(
-      r'(?:मौजा|मौज़ा|mauza|village|ग्राम)\s*[:\-]?\s*\S+',
-      caseSensitive: false,
-    );
+    final rawItems = <_RawKhesraItem>[];
+    final mauzaHeaders = <_MauzaHeader>[];
 
     for (final layer in layers) {
       if (!layer.visible) continue;
+      final startIdx = rawItems.length;
+      _collectExplicitTextItems(layer, rawItems, mauzaHeaders);
 
       final cds = layer.compactDataset;
       if (cds != null && cds.lod0.lineCount > 0) {
+        final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
         final glyphHits = VectorGlyphOcr.extractFromCompactDataset(
           cds,
           localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),
+          metersPerLocalUnit: mpu,
         );
-        for (final gh in glyphHits) {
-          rawItems.add((
-            layer: layer,
-            text: gh.digits,
-            plotNum: gh.digits,
-            latLng: gh.latLng,
-          ));
-        }
-      } else if (cds != null && cds.labelTexts.isNotEmpty) {
-        final count = cds.labelTexts.length;
-        for (var idx = 0; idx < count; idx++) {
-          final clean = cds.labelTexts[idx].trim();
-          if (clean.isEmpty) continue;
-          final cIdx = idx * 2;
-          if (cIdx + 1 >= cds.labelCoords.length) break;
-          final x = cds.labelCoords[cIdx];
-          final y = cds.labelCoords[cIdx + 1];
-          final LatLng? ll = !cds.isLocal
-              ? ((y.abs() <= 90 && x.abs() <= 180) ? LatLng(y, x) : null)
-              : _previewDxfToLatLng(layer, Offset(x, y));
-          if (ll == null) continue;
-          if (mauzaHeaderRe.hasMatch(clean)) {
-            mauzaHeaders.add((layer: layer, latLng: ll, title: clean));
-            continue;
-          }
-          final plotNum = extractPlotNumber(clean);
-          if (plotNum.isEmpty) continue;
-          rawItems.add((
-            layer: layer,
-            text: clean,
-            plotNum: plotNum,
-            latLng: ll,
-          ));
-        }
-      } else if (layer.textLabels.isNotEmpty) {
-        for (final lbl in layer.textLabels) {
-          final clean = lbl.text.trim();
-          if (clean.isEmpty) continue;
-          if (mauzaHeaderRe.hasMatch(clean)) {
-            mauzaHeaders.add((layer: layer, latLng: lbl.point, title: clean));
-            continue;
-          }
-          final plotNum = extractPlotNumber(clean);
-          if (plotNum.isEmpty) continue;
-          rawItems.add((
-            layer: layer,
-            text: clean,
-            plotNum: plotNum,
-            latLng: lbl.point,
-          ));
-        }
-      } else if (layer.dxfSourceTexts.isNotEmpty) {
-        for (final t in layer.dxfSourceTexts) {
-          final clean = t.text.trim();
-          if (clean.isEmpty) continue;
-          final ll = _previewDxfToLatLng(layer, t.position);
-          if (ll == null) continue;
-          if (mauzaHeaderRe.hasMatch(clean)) {
-            mauzaHeaders.add((layer: layer, latLng: ll, title: clean));
-            continue;
-          }
-          final plotNum = extractPlotNumber(clean);
-          if (plotNum.isEmpty) continue;
-          rawItems.add((
-            layer: layer,
-            text: clean,
-            plotNum: plotNum,
-            latLng: ll,
-          ));
-        }
+        _appendOcrHitsDeduplicated(layer, glyphHits, rawItems, startIdx);
       }
     }
 
+    return _buildClusteredMatches(
+      rawItems,
+      mauzaHeaders,
+      currentGps: currentGps,
+    );
+  }
+
+  static List<KhesraMatch> _buildClusteredMatches(
+    List<_RawKhesraItem> rawItems,
+    List<_MauzaHeader> mauzaHeaders, {
+    LatLng? currentGps,
+  }) {
     if (rawItems.isEmpty) return const <KhesraMatch>[];
 
-    // Spatial clustering by Lat/Lng proximity (~500m separation between Mauzas)
-    // so 5 separate Mauza sheets in a single DXF file get distinct Mauza IDs.
-    final clusterIds = List<int>.filled(rawItems.length, -1);
-    var nextCluster = 0;
-    const thresholdDeg = 0.0045;
-
+    // Group item indices by layer so distinct layers never merge into one Mauza.
+    final byLayer = <MapLayer, List<int>>{};
     for (var i = 0; i < rawItems.length; i++) {
-      if (clusterIds[i] != -1) continue;
-      final cid = nextCluster++;
-      clusterIds[i] = cid;
-      final queue = <int>[i];
-      while (queue.isNotEmpty) {
-        final curr = queue.removeLast();
-        final p1 = rawItems[curr].latLng;
-        for (var j = 0; j < rawItems.length; j++) {
-          if (clusterIds[j] != -1) continue;
-          if (rawItems[j].layer != rawItems[curr].layer) continue;
-          final p2 = rawItems[j].latLng;
-          if ((p1.latitude - p2.latitude).abs() <= thresholdDeg &&
-              (p1.longitude - p2.longitude).abs() <= thresholdDeg) {
-            clusterIds[j] = cid;
-            queue.add(j);
-          }
-        }
-      }
+      (byLayer[rawItems[i].layer] ??= []).add(i);
     }
 
-    // Assign human-readable Mauza label to each cluster
+    final clusterIds = List<int>.filled(rawItems.length, -1);
+    var nextCluster = 0;
+
+    for (final entry in byLayer.entries) {
+      final layer = entry.key;
+      final indices = entry.value;
+      final layerHeaders = [
+        for (final h in mauzaHeaders)
+          if (h.layer == layer) h,
+      ];
+      final localCids = _clusterLayerPoints(
+        [for (final idx in indices) rawItems[idx].latLng],
+        layerHeaders,
+      );
+      var maxLocal = -1;
+      for (var k = 0; k < indices.length; k++) {
+        final cid = localCids[k];
+        if (cid > maxLocal) maxLocal = cid;
+        clusterIds[indices[k]] = nextCluster + cid;
+      }
+      nextCluster += maxLocal + 1;
+    }
+
+    // Assign human-readable Mauza label to each cluster.
     final clusterNames = <int, String>{};
     for (var cid = 0; cid < nextCluster; cid++) {
       String? headerMatch;
@@ -257,7 +409,7 @@ class KhesraSearchEngine {
         for (final h in mauzaHeaders) {
           if (h.layer != item.layer) continue;
           final d = _haversineMeters(h.latLng, item.latLng);
-          if (d < bestDist) {
+          if (d < bestDist && d < 2000.0) {
             bestDist = d;
             headerMatch = h.title;
           }
@@ -270,9 +422,8 @@ class KhesraSearchEngine {
     for (var i = 0; i < rawItems.length; i++) {
       final item = rawItems[i];
       final cid = clusterIds[i];
-      final distM = currentGps != null
-          ? _haversineMeters(currentGps, item.latLng)
-          : null;
+      final distM =
+          currentGps != null ? _haversineMeters(currentGps, item.latLng) : null;
       results.add(KhesraMatch(
         rawText: item.text,
         normalizedDigits: item.plotNum,
@@ -284,6 +435,262 @@ class KhesraSearchEngine {
       ));
     }
     return results;
+  }
+
+  /// O(N) metric spatial-grid clustering that separates multi-Mauza sheets
+  /// without fragmenting single Mauzas.
+  static List<int> _clusterLayerPoints(
+    List<LatLng> points,
+    List<_MauzaHeader> headers,
+  ) {
+    final n = points.length;
+    if (n == 0) return const [];
+    if (n == 1) return const [0];
+
+    var sumLat = 0.0;
+    var sumLon = 0.0;
+    for (final p in points) {
+      sumLat += p.latitude;
+      sumLon += p.longitude;
+    }
+    final refLat = sumLat / n;
+    final refLon = sumLon / n;
+    const mPerDegLat = 111320.0;
+    final mPerDegLon =
+        mPerDegLat * math.cos(refLat * math.pi / 180.0).abs().clamp(0.1, 1.0);
+
+    final mx = List<double>.filled(n, 0.0);
+    final my = List<double>.filled(n, 0.0);
+    var minMx = double.infinity;
+    var maxMx = double.negativeInfinity;
+    var minMy = double.infinity;
+    var maxMy = double.negativeInfinity;
+
+    for (var i = 0; i < n; i++) {
+      final x = (points[i].longitude - refLon) * mPerDegLon;
+      final y = (points[i].latitude - refLat) * mPerDegLat;
+      mx[i] = x;
+      my[i] = y;
+      if (x < minMx) minMx = x;
+      if (x > maxMx) maxMx = x;
+      if (y < minMy) minMy = y;
+      if (y > maxMy) maxMy = y;
+    }
+
+    final dMed = _medianNearestNeighborM(mx, my);
+    final minMajorSize = (n * 0.015).round().clamp(5, 25);
+
+    final baseEps = (dMed * 4.2).clamp(160.0, 280.0);
+    var bestLabels = _clusterWithMajorFilter(
+      mx,
+      my,
+      eps: baseEps,
+      minMajorSize: minMajorSize,
+    );
+    var majorCount = _countClusters(bestLabels);
+
+    // If all points fell into 1 cluster across a multi-km sheet, try tighter gaps.
+    final spanM = math.max(maxMx - minMx, maxMy - minMy);
+    if (majorCount == 1 && headers.length >= 2) {
+      final hMx = [for (final h in headers) (h.latLng.longitude - refLon) * mPerDegLon];
+      final hMy = [for (final h in headers) (h.latLng.latitude - refLat) * mPerDegLat];
+      final out = List<int>.filled(n, 0);
+      for (var i = 0; i < n; i++) {
+        var bestH = 0;
+        var bestD2 = double.infinity;
+        for (var h = 0; h < headers.length; h++) {
+          final dx = mx[i] - hMx[h];
+          final dy = my[i] - hMy[h];
+          final d2 = dx * dx + dy * dy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestH = h;
+          }
+        }
+        out[i] = bestH;
+      }
+      return _renumberDense(out);
+    }
+
+    if (majorCount == 1 && n >= 80 && spanM > 1400.0) {
+      for (final tryEps in [
+        math.max(115.0, dMed * 3.0),
+        math.max(95.0, dMed * 2.3),
+      ]) {
+        if (tryEps >= baseEps - 10.0) continue;
+        final candidate = _clusterWithMajorFilter(
+          mx,
+          my,
+          eps: tryEps,
+          minMajorSize: math.max(12, minMajorSize),
+        );
+        final cnt = _countClusters(candidate);
+        if (cnt >= 2 && cnt <= 16) {
+          bestLabels = candidate;
+          break;
+        }
+      }
+    }
+
+    return bestLabels;
+  }
+
+  static double _medianNearestNeighborM(List<double> mx, List<double> my) {
+    final n = mx.length;
+    if (n < 2) return 35.0;
+    const cellM = 120.0;
+    final grid = <int, List<int>>{};
+    for (var i = 0; i < n; i++) {
+      final gx = (mx[i] / cellM).floor();
+      final gy = (my[i] / cellM).floor();
+      (grid[Object.hash(gx, gy)] ??= []).add(i);
+    }
+
+    final step = math.max(1, n ~/ 1200);
+    final nnDists = <double>[];
+    for (var i = 0; i < n; i += step) {
+      final gx = (mx[i] / cellM).floor();
+      final gy = (my[i] / cellM).floor();
+      var bestSq = double.infinity;
+      for (var ring = 1; ring <= 2; ring++) {
+        for (var dx = -ring; dx <= ring; dx++) {
+          for (var dy = -ring; dy <= ring; dy++) {
+            final bucket = grid[Object.hash(gx + dx, gy + dy)];
+            if (bucket == null) continue;
+            for (final j in bucket) {
+              if (j == i) continue;
+              final ex = mx[j] - mx[i];
+              final ey = my[j] - my[i];
+              final d2 = ex * ex + ey * ey;
+              if (d2 < bestSq) bestSq = d2;
+            }
+          }
+        }
+        if (bestSq.isFinite) break;
+      }
+      if (bestSq.isFinite) nnDists.add(math.sqrt(bestSq));
+    }
+
+    if (nnDists.isEmpty) return 35.0;
+    nnDists.sort();
+    return nnDists[nnDists.length ~/ 2].clamp(10.0, 120.0);
+  }
+
+  static List<int> _clusterWithMajorFilter(
+    List<double> mx,
+    List<double> my, {
+    required double eps,
+    required int minMajorSize,
+  }) {
+    final n = mx.length;
+    final raw = _connectedComponentsGrid(mx, my, eps);
+    final counts = <int, int>{};
+    for (final c in raw) {
+      counts[c] = (counts[c] ?? 0) + 1;
+    }
+
+    final majorIds = <int>{
+      for (final e in counts.entries)
+        if (e.value >= minMajorSize) e.key,
+    };
+    if (majorIds.isEmpty) return _renumberDense(raw);
+
+    // Compute centroids of major clusters and absorb tiny outlier fragments.
+    final sumX = <int, double>{};
+    final sumY = <int, double>{};
+    for (var i = 0; i < n; i++) {
+      final c = raw[i];
+      if (!majorIds.contains(c)) continue;
+      sumX[c] = (sumX[c] ?? 0.0) + mx[i];
+      sumY[c] = (sumY[c] ?? 0.0) + my[i];
+    }
+
+    final majorList = majorIds.toList(growable: false);
+    final merged = List<int>.from(raw);
+    for (var i = 0; i < n; i++) {
+      final c = raw[i];
+      if (majorIds.contains(c)) continue;
+      var bestCid = majorList.first;
+      var bestD2 = double.infinity;
+      for (final mc in majorList) {
+        final cnt = counts[mc]!;
+        final cx = sumX[mc]! / cnt;
+        final cy = sumY[mc]! / cnt;
+        final dx = mx[i] - cx;
+        final dy = my[i] - cy;
+        final d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestCid = mc;
+        }
+      }
+      merged[i] = bestCid;
+    }
+
+    return _renumberDense(merged);
+  }
+
+  static List<int> _connectedComponentsGrid(
+    List<double> mx,
+    List<double> my,
+    double eps,
+  ) {
+    final n = mx.length;
+    final epsSq = eps * eps;
+    final grid = <int, List<int>>{};
+    for (var i = 0; i < n; i++) {
+      final gx = (mx[i] / eps).floor();
+      final gy = (my[i] / eps).floor();
+      (grid[Object.hash(gx, gy)] ??= []).add(i);
+    }
+
+    final labels = List<int>.filled(n, -1);
+    var nextCid = 0;
+    final queue = <int>[];
+
+    for (var i = 0; i < n; i++) {
+      if (labels[i] != -1) continue;
+      final cid = nextCid++;
+      labels[i] = cid;
+      queue.add(i);
+      while (queue.isNotEmpty) {
+        final curr = queue.removeLast();
+        final gx = (mx[curr] / eps).floor();
+        final gy = (my[curr] / eps).floor();
+        for (var dx = -1; dx <= 1; dx++) {
+          for (var dy = -1; dy <= 1; dy++) {
+            final bucket = grid[Object.hash(gx + dx, gy + dy)];
+            if (bucket == null) continue;
+            for (final j in bucket) {
+              if (labels[j] != -1) continue;
+              final ex = mx[j] - mx[curr];
+              final ey = my[j] - my[curr];
+              if (ex * ex + ey * ey <= epsSq) {
+                labels[j] = cid;
+                queue.add(j);
+              }
+            }
+          }
+        }
+      }
+    }
+    return labels;
+  }
+
+  static List<int> _renumberDense(List<int> labels) {
+    final remap = <int, int>{};
+    var next = 0;
+    return [
+      for (final c in labels) remap.putIfAbsent(c, () => next++),
+    ];
+  }
+
+  static int _countClusters(List<int> labels) {
+    final seen = <int>{};
+    for (final c in labels) {
+      seen.add(c);
+    }
+    return seen.length;
   }
 
   /// Searches Khesra numbers (accepting both १२५ and 125), optionally filtered by Mauza,
@@ -308,8 +715,8 @@ class KhesraSearchEngine {
     }).toList();
 
     matches.sort((a, b) {
-      final aExact = a.normalizedDigits == normQuery ? 0 : 1;
-      final bExact = b.normalizedDigits == normQuery ? 0 : 1;
+      final aExact = a.normalizedDigits.toLowerCase() == normQuery ? 0 : 1;
+      final bExact = b.normalizedDigits.toLowerCase() == normQuery ? 0 : 1;
       if (aExact != bExact) return aExact.compareTo(bExact);
       final da = a.distanceMeters ?? double.infinity;
       final db = b.distanceMeters ?? double.infinity;

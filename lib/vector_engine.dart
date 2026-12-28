@@ -2605,27 +2605,42 @@ CompactVectorDataset _finalizeCompactDataset({
   required List<String> labelTexts,
   required _I32Buf labelColors,
 }) {
-  bool nearOrigin(double x, double y) => x.abs() <= 1000.0 && y.abs() <= 1000.0;
+bool nearOrigin(double x, double y) => x.abs() <= 1000.0 && y.abs() <= 1000.0;
+  bool midBand(double x, double y) =>
+      !nearOrigin(x, y) && x.abs() <= 10000.0 && y.abs() <= 10000.0;
   bool farFromOrigin(double x, double y) =>
       x.abs() > 10000.0 || y.abs() > 10000.0;
 
   var farCount = 0;
+  var midCount = 0;
   var origCount = 0;
   for (var i = 0; i < rawVerts.len; i += 2) {
     final x = rawVerts._d[i], y = rawVerts._d[i + 1];
     if (!x.isFinite || !y.isFinite) continue;
-    if (farFromOrigin(x, y)) farCount++;
-    if (nearOrigin(x, y)) origCount++;
+    if (farFromOrigin(x, y)) {
+      farCount++;
+    } else if (midBand(x, y)) {
+      midCount++;
+    } else {
+      origCount++;
+    }
   }
   for (var i = 0; i < pointCoords.len; i += 2) {
     final x = pointCoords._d[i], y = pointCoords._d[i + 1];
     if (!x.isFinite || !y.isFinite) continue;
-    if (farFromOrigin(x, y)) farCount++;
-    if (nearOrigin(x, y)) origCount++;
+    if (farFromOrigin(x, y)) {
+      farCount++;
+    } else if (midBand(x, y)) {
+      midCount++;
+    } else {
+      origCount++;
+    }
   }
 
+  // Only drop near-(0,0) CAD artifacts when there is an empty gap between
+  // (0,0) and far projected coordinates (midCount < 8).
   final dropNearOrigin =
-      farCount >= 8 && origCount > 0 && farCount >= origCount * 3;
+      midCount < 8 && farCount >= 8 && origCount > 0 && farCount >= origCount * 3;
   var minX = double.infinity, minY = double.infinity;
   var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
   void visit(double x, double y) {

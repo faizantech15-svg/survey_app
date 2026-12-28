@@ -7963,14 +7963,16 @@ Future<Directory> _projectMapsDir(String project) async {
             fixLon.isFinite &&
             (fixLat != 0 || fixLon != 0))
         ? LatLng(fixLat, fixLon)
-        :
-        (_savedPoints.isNotEmpty ? _savedPoints.last : null);
-    final allKhesras =
-        KhesraSearchEngine.indexAllKhesras(_layers.layers, currentGps: gps);
+        : (_savedPoints.isNotEmpty ? _savedPoints.last : null);
+
+    final indexFuture =
+        KhesraSearchEngine.indexAllKhesrasAsync(_layers.layers, currentGps: gps);
+
+    var allKhesras = <KhesraMatch>[];
+    var indexing = true;
+    var dialogOpen = true;
+    var listenerAttached = false;
     final mauzaMap = <int, String>{};
-    for (final k in allKhesras) {
-      mauzaMap[k.mauzaIndex] = k.mauzaLabel;
-    }
     int? selectedMauza;
     var matches = <KhesraMatch>[];
 
@@ -7982,171 +7984,207 @@ Future<Directory> _projectMapsDir(String project) async {
       );
     }
 
+    void applyLoaded(List<KhesraMatch> loaded) {
+      allKhesras = loaded;
+      indexing = false;
+      mauzaMap.clear();
+      for (final k in loaded) {
+        mauzaMap[k.mauzaIndex] = k.mauzaLabel;
+      }
+      refreshMatches(query.text);
+    }
+
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          title: Row(
-            children: [
-              const Icon(Icons.search, color: SurveyTheme.cyan),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(allKhesras.isNotEmpty
-                    ? 'खेसरा / Point Search (${mauzaMap.length} मौज़ा)'
-                    : 'Search / Go To'),
-              ),
-            ],
-          ),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        builder: (ctx, update) {
+          if (!listenerAttached) {
+            listenerAttached = true;
+            indexFuture.then((loaded) {
+              if (!dialogOpen || !ctx.mounted) return;
+              update(() => applyLoaded(loaded));
+            }).catchError((_) {
+              if (!dialogOpen || !ctx.mounted) return;
+              update(() => indexing = false);
+            });
+          }
+
+          Future<void> handleSubmit({required bool jumpOnMulti}) async {
+            if (indexing) {
+              try {
+                final loaded = await indexFuture;
+                if (!dialogOpen || !ctx.mounted) return;
+                update(() => applyLoaded(loaded));
+              } catch (_) {
+                if (!dialogOpen || !ctx.mounted) return;
+                update(() => indexing = false);
+              }
+            }
+            if (!dialogOpen || !ctx.mounted) return;
+            if (matches.length == 1 || (jumpOnMulti && matches.isNotEmpty)) {
+              final hit = matches.first;
+              Navigator.pop(ctx);
+              if (!mounted) return;
+              setState(() => _tabIndex = 2);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                _mapKey.currentState?.focusCoordinate(hit.latLng);
+              });
+              _toast('खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
+            } else if (matches.isEmpty) {
+              _searchMap(query.text, ctx);
+            }
+          }
+
+          final sortedMauzas = mauzaMap.entries.toList()
+            ..sort((a, b) => a.key.compareTo(b.key));
+
+          return AlertDialog(
+            title: Row(
               children: [
-                TextField(
-                  controller: query,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: allKhesras.isNotEmpty
-                        ? 'खेसरा नंबर (१२५ या 125), Point या Lat,Lon'
-                        : 'Point name, remark or lat, lon',
-                    hintText: allKhesras.isNotEmpty
-                        ? 'जैसे: 125, १२५, 456/2, P12'
-                        : 'P12, boundary, 25.99,86.46',
-                    suffixIcon: query.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () => update(() {
-                              query.clear();
-                              matches = const <KhesraMatch>[];
-                            }),
-                          )
-                        : null,
-                  ),
-                  onChanged: (v) => update(() => refreshMatches(v)),
-                  onSubmitted: (_) {
-                    if (matches.length == 1) {
-                      final hit = matches.first;
-                      Navigator.pop(ctx);
-                      setState(() => _tabIndex = 2);
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        _mapKey.currentState?.focusCoordinate(hit.latLng);
-                      });
-                    } else if (matches.isEmpty) {
-                      _searchMap(query.text, ctx);
-                    }
-                  },
+                const Icon(Icons.search, color: SurveyTheme.cyan),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(allKhesras.isNotEmpty
+                      ? 'खेसरा / Point Search (${mauzaMap.length} मौज़ा)'
+                      : (indexing
+                          ? 'खेसरा / Point Search (लोड हो रहा है...)'
+                          : 'Search / Go To')),
                 ),
-                if (mauzaMap.length > 1) ...[
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        ChoiceChip(
-                          label: Text('सभी (${mauzaMap.length})'),
-                          selected: selectedMauza == null,
-                          onSelected: (_) => update(() {
-                            selectedMauza = null;
-                            refreshMatches(query.text);
-                          }),
-                        ),
-                        const SizedBox(width: 6),
-                        for (final entry in mauzaMap.entries) ...[
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (indexing) ...[
+                    const LinearProgressIndicator(minHeight: 2),
+                    const SizedBox(height: 8),
+                  ],
+                  TextField(
+                    controller: query,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: allKhesras.isNotEmpty
+                          ? 'खेसरा नंबर (१२५ या 125), Point या Lat,Lon'
+                          : 'Point name, remark or lat, lon',
+                      hintText: allKhesras.isNotEmpty
+                          ? 'जैसे: 125, २८०, 1288, P12'
+                          : 'P12, boundary, 25.99,86.46',
+                      suffixIcon: query.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () => update(() {
+                                query.clear();
+                                matches = <KhesraMatch>[];
+                              }),
+                            )
+                          : null,
+                    ),
+                    onChanged: (v) => update(() => refreshMatches(v)),
+                    onSubmitted: (_) => unawaited(handleSubmit(jumpOnMulti: false)),
+                  ),
+                  if (sortedMauzas.length > 1) ...[
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
                           ChoiceChip(
-                            label: Text(entry.value),
-                            selected: selectedMauza == entry.key,
+                            label: Text('सभी (${sortedMauzas.length})'),
+                            selected: selectedMauza == null,
                             onSelected: (_) => update(() {
-                              selectedMauza = entry.key;
+                              selectedMauza = null;
                               refreshMatches(query.text);
                             }),
                           ),
                           const SizedBox(width: 6),
+                          for (final entry in sortedMauzas) ...[
+                            ChoiceChip(
+                              label: Text(entry.value),
+                              selected: selectedMauza == entry.key,
+                              onSelected: (_) => update(() {
+                                selectedMauza = entry.key;
+                                refreshMatches(query.text);
+                              }),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ],
-                if (matches.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 230),
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: matches.length > 30 ? 30 : matches.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
-                      itemBuilder: (_, idx) {
-                        final m = matches[idx];
-                        final distTxt = m.distanceMeters == null
-                            ? ''
-                            : (m.distanceMeters! >= 1000
-                                ? ' • ${(m.distanceMeters! / 1000).toStringAsFixed(2)} km'
-                                : ' • ${m.distanceMeters!.toStringAsFixed(0)} m');
-                        return ListTile(
-                          dense: true,
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 4),
-                          leading: CircleAvatar(
-                            radius: 16,
-                            backgroundColor: SurveyTheme.cyanSoft,
-                            child: Text(
-                              'M${m.mauzaIndex + 1}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: SurveyTheme.cyan,
+                  ],
+                  if (matches.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 230),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: matches.length > 30 ? 30 : matches.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, idx) {
+                          final m = matches[idx];
+                          final distTxt = m.distanceMeters == null
+                              ? ''
+                              : (m.distanceMeters! >= 1000
+                                  ? ' • ${(m.distanceMeters! / 1000).toStringAsFixed(2)} km'
+                                  : ' • ${m.distanceMeters!.toStringAsFixed(0)} m');
+                          return ListTile(
+                            dense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 4),
+                            leading: CircleAvatar(
+                              radius: 16,
+                              backgroundColor: SurveyTheme.cyanSoft,
+                              child: Text(
+                                'M${m.mauzaIndex + 1}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: SurveyTheme.cyan,
+                                ),
                               ),
                             ),
-                          ),
-                          title: Text(
-                            'खेसरा ${m.rawText} (${m.normalizedDigits})',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Text('${m.mauzaLabel}$distTxt'),
-                          trailing: const Icon(Icons.my_location, size: 18),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            setState(() => _tabIndex = 2);
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              _mapKey.currentState?.focusCoordinate(m.latLng);
-                            });
-                            _toast(
-                                'खेसरा ${m.rawText} (${m.mauzaLabel}) पर ज़ूम किया गया');
-                          },
-                        );
-                      },
+                            title: Text(
+                              'खेसरा ${m.rawText} (${m.normalizedDigits})',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text('${m.mauzaLabel}$distTxt'),
+                            trailing: const Icon(Icons.my_location, size: 18),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              if (!mounted) return;
+                              setState(() => _tabIndex = 2);
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _mapKey.currentState?.focusCoordinate(m.latLng);
+                              });
+                              _toast(
+                                  'खेसरा ${m.rawText} (${m.mauzaLabel}) पर ज़ूम किया गया');
+                            },
+                          );
+                        },
+                      ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (matches.isNotEmpty) {
-                  final hit = matches.first;
-                  Navigator.pop(ctx);
-                  setState(() => _tabIndex = 2);
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    _mapKey.currentState?.focusCoordinate(hit.latLng);
-                  });
-                  _toast(
-                      'खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
-                } else {
-                  _searchMap(query.text, ctx);
-                }
-              },
-              child: const Text('Find'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => unawaited(handleSubmit(jumpOnMulti: true)),
+                child: const Text('Find'),
+              ),
+            ],
+          );
+        },
       ),
     );
+    dialogOpen = false;
     query.dispose();
   }
 
