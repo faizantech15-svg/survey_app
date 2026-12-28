@@ -145,7 +145,9 @@ class SatelliteTracker {
     final total = int.tryParse(fields[1]);
     final number = int.tryParse(fields[2]);
     if (total == null || number == null) return;
-    final system = systemFor(fields[0].substring(0, 2));
+    final talker =
+        fields[0].length >= 2 ? fields[0].substring(0, 2) : fields[0];
+    final system = systemFor(talker);
     final signal = (fields.length - 4) % 4 == 1 ? fields.last : '';
     final key = '$system/$signal';
 
@@ -369,6 +371,7 @@ class NmeaParser {
       return _snapshot();
     } else if (type.endsWith('GST')) {
       _hasGst = false;
+      _gstAt = null;
       _current.hasMeasuredAccuracy = false;
       _current.usesProvisionalAccuracy = false;
       _current.hAcc = 99.9;

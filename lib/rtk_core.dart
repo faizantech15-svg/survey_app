@@ -18,14 +18,15 @@ class RtkMonitor {
   void onLine(String line) {
     final clean = line.trim();
     if (!clean.startsWith(r'$') || clean.length < 10) return;
-    if (clean.substring(3, 7) != 'GGA,') return;
+    if (clean.length < 7 || clean.substring(3, 7) != 'GGA,') return;
     final star = clean.indexOf('*');
     if (star < 0 || star + 3 > clean.length) return;
     if (!_validChecksum(clean, star)) return;
     final f = clean.substring(0, star).split(',');
     if (f.length < 8) return;
-    _ggaAt = _clock();
-    final quality = f[2].isEmpty || f[4].isEmpty ? 0 : int.tryParse(f[6]) ?? 0;
+    final hasCoords = f[2].isNotEmpty && f[4].isNotEmpty;
+    if (hasCoords) _ggaAt = _clock();
+    final quality = hasCoords ? (int.tryParse(f[6]) ?? 0) : 0;
     final sats = int.tryParse(f[7]) ?? 0;
     final age = f.length > 13 ? double.tryParse(f[13]) : null;
     final ageOk =
