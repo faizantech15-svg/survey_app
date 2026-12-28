@@ -209,14 +209,7 @@ class Geometry {
       }
     }
     if (n < 3) return;
-    var a = 0.0;
-    for (var i = 0; i < n; i++) {
-      final j = (i + 1) % n;
-      a += (p[i][1] - p[0][1]) * (p[j][0] - p[0][0]) -
-          (p[j][1] - p[0][1]) * (p[i][0] - p[0][0]);
-      sides.add(dist(p[i], p[j]));
-    }
-    areaM2 = a.abs() / 2;
+    areaM2 = SurveySettings.polygonAreaSqM(pts);
     crosses = SurveyAI.hasSelfIntersection(pts);
   }
   double areaM2 = 0;
@@ -356,7 +349,7 @@ String _diag(CopilotData d, int i, int j) {
 bool _isHindiQuery(String q) =>
     RegExp(r'[\u0900-\u097F]').hasMatch(q) ||
     RegExp(
-      r'\b(bhai|batwara|rakba|kattha|katha|bigha|dhur|hissa|bhag|banto|janch|bataye|batao|kya|kyon|kyu|kaise|khesra|khasra|dikhao|chalo|naksha|chauhaddi)\b',
+      r'\b(bhai|batwara|rakba|kattha|katha|bigha|dhur|hissa|bhag|banto|janch|bataye|batao|kya|kyon|kyu|kaise|khesra|khasra|dikhao|chalo|naksha|chauhaddi|jamin|zamin|kitna|kitni|hisse|baanto)\b',
       caseSensitive: false,
     ).hasMatch(q);
 
@@ -387,6 +380,9 @@ String _normalizeHindiNumbers(String input) {
     'आठ': '8',
     'नौ': '9',
     'दस': '10',
+    'एक': '1',
+    'ek': '1',
+    'do': '2',
     'teen': '3',
     'char': '4',
     'chaar': '4',
@@ -403,7 +399,7 @@ String _normalizeHindiNumbers(String input) {
 int? _parsePartitionShares(String normalizedLower) {
   final patterns = [
     RegExp(
-      r'(\d+)\s*(?:equal|share|shares|part|parts|brother|brothers|bhai|bhaiya|plot|plots|भाई|भाइयों|हिस्सा|हिस्से|हिस्सों|भाग|भागों|टुकड़े|टुकड़ों|बराबर)',
+      r'(\d+)\s*(?:equal|share|shares|part|parts|brother|brothers|bhai|bhaiya|hissa|hisse|bhag|tukde|plot|plots|भाई|भाइयों|हिस्सा|हिस्से|हिस्सों|भाग|भागों|टुकड़े|टुकड़ों|बराबर)',
     ),
     RegExp(
         r'(?:into|in|by|में|बंटवारा|बटवारा|बांटो|बाँटो|split|divide)\s*(\d+)'),
@@ -424,7 +420,7 @@ String? _extractKhesraNavQuery(String q) {
   final norm = _normalizeHindiNumbers(q).trim();
   if (norm.isEmpty) return null;
   if (RegExp(
-    r'divid|batwara|split|partition|share|bhai|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|kattha|कट्ठा|dismil|डिसमिल|bigha|बीघा|dhur|धुर|rtk|pdop|hdop|vision|नक्शा पढ़|नक्शा देखें|chauhaddi|चौहद्दी',
+    r'divid|batwara|banto|baanto|split|partition|share|bhai|hissa|hisse|bhag|tukd|area|rakba|jamin|zamin|quality|closure|check|janch|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|kattha|कट्ठा|dismil|डिसमिल|bigha|बीघा|dhur|धुर|rtk|pdop|hdop|vision|नक्शा पढ़|नक्शा देखें|chauhaddi|चौहद्दी',
     caseSensitive: false,
   ).hasMatch(norm)) {
     return null;
@@ -465,7 +461,7 @@ bool needsCloud(String q) {
     caseSensitive: false,
   ).hasMatch(norm);
   final hasLocal = RegExp(
-    r'area|kattha|katha|dismil|bigha|dhur|side|closure|quality|divid|batwara|split|partition|share|bhai|calib|dxf|signal|rtk|fix|gnss|diagnos|health|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा|बंटवारा|बटवारा|भाई|हिस्स|भाग|सिग्नल|सैटेलाइट|जांच|जाँच|गुणवत्ता|कैलिब्रेशन|डीएक्सएफ|एक्सपोर्ट',
+    r'area|kattha|katha|dismil|bigha|dhur|side|closure|quality|divid|batwara|banto|baanto|split|partition|share|bhai|hissa|hisse|bhag|tukd|area|rakba|jamin|zamin|quality|closure|check|janch|calib|dxf|signal|rtk|fix|gnss|diagnos|health|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा|बंटवारा|बटवारा|भाई|हिस्स|भाग|सिग्नल|सैटेलाइट|जांच|जाँच|गुणवत्ता|कैलिब्रेशन|डीएक्सएफ|एक्सपोर्ट',
     caseSensitive: false,
   ).hasMatch(norm);
   return hasReason || !hasLocal;
@@ -582,7 +578,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
     );
   }
   if (has(
-      r'area|kattha|katha|dismil|bigha|dhur|side|rakba|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा')) {
+      r'area|jamin|zamin|kattha|katha|dismil|bigha|dhur|side|rakba|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा')) {
     if (g.areaM2 == 0) {
       return Reply(hi
           ? 'कृपया $groupTag में कम से कम 3 कोने के पॉइंट रिकॉर्ड करें।'
@@ -1075,9 +1071,6 @@ class _CopilotSheetState extends State<CopilotSheet> {
             (text: cloud!.errorReason!, badge: 'OFFLINE STATUS', action: null));
       }
     });
-    if (cloud?.action != null && cloud!.action!.startsWith('khesra:')) {
-      widget.onAction(cloud.action!);
-    }
     if (_tts) widget.speak(cloud?.text ?? local.text);
   }
 
