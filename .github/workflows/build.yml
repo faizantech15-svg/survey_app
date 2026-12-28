@@ -70,7 +70,7 @@ jobs:
       - name: Install Background GNSS/CORS Foreground Service (native Kotlin)
         run: |
           python3 - << 'EOF'
-          import glob, os, re
+          import glob, os, pathlib, re
 
           def read(p):
               with open(p, encoding="utf-8") as f: return f.read()
@@ -161,7 +161,7 @@ jobs:
               s, b = re.subn(r"versionName\b.*", f'versionName = "1.0.{run}"', s)
               rel = 'signingConfigs.getByName("release")' if kts else "signingConfigs.release"
               s, c = re.subn(r'signingConfig\b\s*=?\s*signingConfigs(\.debug\b|\.getByName\("debug"\))',
-                             f"signingConfig = {rel}", s)
+                             f"signingConfig = {rel}\n            " + ("isMinifyEnabled = true\n            isShrinkResources = true" if kts else "minifyEnabled true\n            shrinkResources true"), s)
               assert a and b and c, f"Patch fail: {gf} code={a} name={b} signing={c}"
               head = 'create("release")' if kts else "release"
               load = ('val kp = Properties().apply { rootProject.file("key.properties").inputStream().use { load(it) } }' if kts
@@ -178,6 +178,7 @@ jobs:
               }}
 
               buildTypes {{'''
+              pathlib.Path("android/app/proguard-rules.pro").write_text("-keep class com.google.mlkit.** { *; }\n-dontwarn com.google.mlkit.**\n-keepattributes *Annotation*\n")
               s = s.replace("buildTypes {", block, 1)
               if kts: s = "import java.util.Properties\n" + s
               write(gf, s)
