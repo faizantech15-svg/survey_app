@@ -1989,7 +1989,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          title: Text('Target #${_pairs.length + 1} '),
+          title: Text('Target #${_pairs.length + 1}'),
           content: SizedBox(
             width: double.infinity,
             child: SingleChildScrollView(

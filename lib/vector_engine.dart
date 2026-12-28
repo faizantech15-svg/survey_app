@@ -1207,7 +1207,7 @@ class _PdfMatrix {
 
   var pos = 0;
   var streamsFound = 0;
-  while (pos < n - 16 && streamsFound < 160) {
+  while (pos < n - 16 && streamsFound < 400) {
     if (bytes[pos] == 115 && matchAt(pos, sMark)) {
       // Avoid matching 'endstream'
       if (pos >= 3 &&
@@ -1887,7 +1887,7 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
 
   if (hitSegLimit) {
     warnings
-        .add('PDF vector limit reached (180,000 segments); drawing truncated.');
+        .add('PDF vector limit reached (800,000 segments); drawing truncated.');
   }
 
   // FIX69 SurveyAI: automatically strip outer page borders, neatlines & header boxes.
