@@ -189,6 +189,10 @@ jobs:
               app = re.sub(r"compileSdk\s*=\s*flutter\.compileSdkVersion", "compileSdk = 35", app)
               app = re.sub(r"compileSdkVersion\s+flutter\.compileSdkVersion", "compileSdkVersion 35", app)
               app = re.sub(r"(compileSdk(?:Version)?\s*=?\s*)\d+", r"\g<1>35", app)
+              app = re.sub(r"minSdk(?:Version)?\s*=?\s*(?:flutter\.minSdkVersion|\d+)", "minSdk = 23" if gf.endswith(".kts") else "minSdkVersion 23", app)
+              if "text-recognition-devanagari" not in app:
+                  dep = "implementation(\"com.google.mlkit:text-recognition-devanagari:16.0.0\")" if gf.endswith(".kts") else "implementation 'com.google.mlkit:text-recognition-devanagari:16.0.0'"
+                  app += f"\ndependencies {{\n    {dep}\n}}\n"
               write(gf, app)
 
           cache = os.path.expanduser("~/.pub-cache/hosted/pub.dev")

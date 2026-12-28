@@ -3,12 +3,12 @@ import 'dart:ui';
 
 import 'package:latlong2/latlong.dart';
 
+import 'hybrid_khesra_ocr.dart';
 import 'map_page.dart';
 import 'vector_glyph_ocr.dart';
 
-/// Represents a Khesra / Plot label extracted from an imported CAD (DXF) layer,
-/// tagged with its auto-detected Mauza zone so repeated Khesra numbers across
-/// 5+ Mauzas in the same CAD drawing never get confused.
+/// Represents a Khesra / Plot label extracted from an imported CAD (DXF),
+/// GeoJSON/KML, PDF, Raster Image, or MBTiles layer, tagged with its Mauza zone.
 class KhesraMatch {
   const KhesraMatch({
     required this.rawText,
@@ -34,6 +34,7 @@ typedef _RawKhesraItem = ({
   String text,
   String plotNum,
   LatLng latLng,
+  double confidence,
 });
 
 typedef _MauzaHeader = ({
@@ -63,17 +64,133 @@ class KhesraSearchEngine {
     caseSensitive: false,
   );
 
-  /// Converts Devanagari numerals (१२५/४) into ASCII digits (125/4)
-  /// so surveyors can search in either Hindi or English digits.
+  // Common KrutiDev-010 / Chanakya -> Unicode Devanagari multi-char tokens.
+  static const List<(String, String)> _krutiTokens = <(String, String)>[
+    ('ekSt+k', 'मौज़ा'),
+    ('ekStk', 'मौजा'),
+    ('[ksljk', 'खेसरा'),
+    ('[kljk', 'खसरा'),
+    ('[ks-', 'खे.'),
+    ('xzke', 'ग्राम'),
+    ('IykWV', 'प्लॉट'),
+    ('IykV', 'प्लाट'),
+    ('la[;k', 'संख्या'),
+    ('la-', 'सं.'),
+    ('uEcj', 'नंबर'),
+    ('ua-', 'नं.'),
+    ('jk-la-', 'रा.सं.'),
+    ('Fkkuk', 'थाना'),
+    ('vkjkth', 'आराजी'),
+    ('rglhy', 'तहसील'),
+    ('ftyk', 'जिला'),
+  ];
+
+  static const Map<String, String> _krutiChars = <String, String>{
+    'k': 'ा',
+    'h': 'ी',
+    'q': 'ु',
+    'w': 'ू',
+    's': 'े',
+    'S': 'ै',
+    'a': 'ं',
+    'W': 'ँ',
+    '~': '्',
+    'Z': 'र्',
+    'd': 'क',
+    '[': 'ख',
+    'x': 'ग',
+    '?': 'घ',
+    'p': 'च',
+    'N': 'छ',
+    't': 'ज',
+    '>': 'झ',
+    'V': 'ट',
+    'B': 'ठ',
+    'M': 'ड',
+    '<': 'ढ',
+    '.': 'ण',
+    'r': 'त',
+    'F': 'थ',
+    'n': 'द',
+    '/': 'ध',
+    'u': 'न',
+    'i': 'प',
+    'Q': 'फ',
+    'c': 'ब',
+    'H': 'भ',
+    'e': 'म',
+    ';': 'य',
+    'j': 'र',
+    'y': 'ल',
+    'o': 'व',
+    "'": 'श',
+    '"': 'ष',
+    'l': 'स',
+    'g': 'ह',
+    'K': 'ज्ञ',
+    'A': '।',
+  };
+
+  /// Decodes legacy KrutiDev-010 / Chanakya CAD strings into Unicode Devanagari
+  /// while leaving pure Unicode Devanagari and English numbers untouched.
+  static String decodeLegacyHindiFont(String input) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return '';
+    // Already Unicode Devanagari or purely digits/punctuation.
+    if (RegExp(r'[\u0900-\u097F]').hasMatch(trimmed)) return trimmed;
+    if (RegExp(r'^[\d\s/\-\.]+$').hasMatch(trimmed)) return trimmed;
+
+    var out = trimmed;
+    var hasKrutiSignature = false;
+    for (final (k, v) in _krutiTokens) {
+      if (out.contains(k)) {
+        out = out.replaceAll(k, v);
+        hasKrutiSignature = true;
+      }
+    }
+    if (!hasKrutiSignature) {
+      // Detect KrutiDev glyph markers such as '[' + consonant, 'f' matra before letter,
+      // or trailing 'k'/'s'/'S' vowel marks alongside lowercase ASCII letters.
+      hasKrutiSignature = RegExp(r'(?:^|\s)\[?[a-zA-Z]{2,}[ksShqwa~]').hasMatch(out) &&
+          !RegExp(
+            r'\b(?:khesra|khasra|plot|mauza|village|road|canal|river|pond|school)\b',
+            caseSensitive: false,
+          ).hasMatch(out);
+    }
+    if (!hasKrutiSignature) return trimmed;
+
+    // Handle pre-positioned short-i matra 'f' + consonant -> consonant + 'ि'.
+    out = out.replaceAllMapped(RegExp(r'f([A-Za-z\[\]\?\.])'), (m) {
+      final base = _krutiChars[m.group(1)!] ?? m.group(1)!;
+      return '$baseि';
+    });
+
+    final sb = StringBuffer();
+    for (var i = 0; i < out.length; i++) {
+      final ch = out[i];
+      final code = ch.codeUnitAt(0);
+      if ((code >= 0x0900 && code <= 0x097F) ||
+          (code >= 48 && code <= 57) ||
+          ch == ' ') {
+        sb.write(ch);
+      } else {
+        sb.write(_krutiChars[ch] ?? ch);
+      }
+    }
+    return sb.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Converts Devanagari numerals (१२५/४) and KrutiDev/Chanakya labels
+  /// into normalized ASCII digits (125/4) for search matching.
   static String normalizeKhesraText(String input) {
-    var out = input.trim();
+    var out = decodeLegacyHindiFont(input);
     if (out.isEmpty) return '';
     _devanagariDigits.forEach((hi, en) {
       out = out.replaceAll(hi, en);
     });
     out = out.replaceFirst(
       RegExp(
-        r'^(?:khesra|khasra|plot|kh|खेसरा|खसरा|खे\.?)\s*[:\-\.]?\s*',
+        r'^(?:khesra|khasra|plot|kh|खेसरा|खसरा|खे\.?|प्लॉट|प्लाट|सं\.?)\s*[:\-\.]?\s*',
         caseSensitive: false,
       ),
       '',
@@ -81,8 +198,7 @@ class KhesraSearchEngine {
     return out.trim();
   }
 
-  /// Extracts numeric core (1 to 6 digits, e.g., "125", "1288", "125/2")
-  /// if the text looks like a plot number.
+  /// Extracts numeric core (1 to 6 digits, e.g., "125", "1288", "125/2").
   static String extractPlotNumber(String input) {
     final norm = normalizeKhesraText(input);
     final match = RegExp(r'\b(\d{1,6}(?:[/\-]\d{1,4})?)\b').firstMatch(norm);
@@ -112,8 +228,6 @@ class KhesraSearchEngine {
     return null;
   }
 
-  /// Converts an unreferenced/preview DXF source coordinate to approximate LatLng
-  /// using the layer's active control pairs or preview center.
   static LatLng? _previewDxfToLatLng(
     MapLayer layer,
     Offset pt, {
@@ -160,6 +274,7 @@ class KhesraSearchEngine {
     return null;
   }
 
+  /// Engine 1: Direct CAD Text (TEXT / MTEXT / ATTRIB / MapTextLabel) + KrutiDev decoding.
   static void _collectExplicitTextItems(
     MapLayer layer,
     List<_RawKhesraItem> rawItems,
@@ -169,7 +284,7 @@ class KhesraSearchEngine {
     if (cds != null && cds.labelTexts.isNotEmpty) {
       final count = cds.labelTexts.length;
       for (var idx = 0; idx < count; idx++) {
-        final clean = cds.labelTexts[idx].trim();
+        final clean = decodeLegacyHindiFont(cds.labelTexts[idx]);
         if (clean.isEmpty) continue;
         final cIdx = idx * 2;
         if (cIdx + 1 >= cds.labelCoords.length) break;
@@ -190,14 +305,14 @@ class KhesraSearchEngine {
           text: clean,
           plotNum: plotNum,
           latLng: ll,
+          confidence: 1.0,
         ));
       }
-      return;
     }
 
     if (layer.textLabels.isNotEmpty) {
       for (final lbl in layer.textLabels) {
-        final clean = lbl.text.trim();
+        final clean = decodeLegacyHindiFont(lbl.text);
         if (clean.isEmpty) continue;
         if (_mauzaHeaderRe.hasMatch(clean)) {
           mauzaHeaders.add((layer: layer, latLng: lbl.point, title: clean));
@@ -210,15 +325,15 @@ class KhesraSearchEngine {
           text: clean,
           plotNum: plotNum,
           latLng: lbl.point,
+          confidence: 1.0,
         ));
       }
-      return;
     }
 
     if (layer.dxfSourceTexts.isNotEmpty) {
       final allowRaw = cds != null && !cds.isLocal;
       for (final t in layer.dxfSourceTexts) {
-        final clean = t.text.trim();
+        final clean = decodeLegacyHindiFont(t.text);
         if (clean.isEmpty) continue;
         final ll = _previewDxfToLatLng(
           layer,
@@ -237,63 +352,53 @@ class KhesraSearchEngine {
           text: clean,
           plotNum: plotNum,
           latLng: ll,
+          confidence: 1.0,
         ));
       }
     }
   }
 
-  static void _appendOcrHitsDeduplicated(
-    MapLayer layer,
-    List<VectorGlyphDigitResult> glyphHits,
-    List<_RawKhesraItem> rawItems,
-    int explicitStartIdx,
-  ) {
-    if (glyphHits.isEmpty) return;
-
-    // Build small spatial dedup grid over explicit TEXT/MTEXT labels in this layer.
-    Map<int, List<int>>? textGrid;
+  static List<_RawKhesraItem> _deduplicateRawItems(
+    List<_RawKhesraItem> items, {
+    double radiusMeters = 6.0,
+  }) {
+    if (items.length <= 1) return items;
     const cellDeg = 0.0001; // ~11 m
-    if (rawItems.length > explicitStartIdx) {
-      textGrid = <int, List<int>>{};
-      for (var i = explicitStartIdx; i < rawItems.length; i++) {
-        final ll = rawItems[i].latLng;
-        final gx = (ll.longitude / cellDeg).floor();
-        final gy = (ll.latitude / cellDeg).floor();
-        (textGrid[Object.hash(gx, gy)] ??= []).add(i);
-      }
-    }
+    final grid = <int, List<int>>{};
+    final kept = <_RawKhesraItem>[];
 
-    for (final gh in glyphHits) {
-      if (textGrid != null) {
-        final gx = (gh.latLng.longitude / cellDeg).floor();
-        final gy = (gh.latLng.latitude / cellDeg).floor();
-        var duplicate = false;
-        for (var dx = -1; dx <= 1 && !duplicate; dx++) {
-          for (var dy = -1; dy <= 1 && !duplicate; dy++) {
-            final bucket = textGrid[Object.hash(gx + dx, gy + dy)];
-            if (bucket == null) continue;
-            for (final idx in bucket) {
-              if (rawItems[idx].plotNum == gh.digits &&
-                  _haversineMeters(rawItems[idx].latLng, gh.latLng) < 10.0) {
-                duplicate = true;
-                break;
-              }
+    for (final item in items) {
+      final gx = (item.latLng.longitude / cellDeg).floor();
+      final gy = (item.latLng.latitude / cellDeg).floor();
+      int? dupIdx;
+      for (var dx = -1; dx <= 1 && dupIdx == null; dx++) {
+        for (var dy = -1; dy <= 1 && dupIdx == null; dy++) {
+          final bucket = grid[Object.hash(gx + dx, gy + dy)];
+          if (bucket == null) continue;
+          for (final kIdx in bucket) {
+            final existing = kept[kIdx];
+            if (existing.layer == item.layer &&
+                existing.plotNum == item.plotNum &&
+                _haversineMeters(existing.latLng, item.latLng) <=
+                    radiusMeters) {
+              dupIdx = kIdx;
+              break;
             }
           }
         }
-        if (duplicate) continue;
       }
-
-      rawItems.add((
-        layer: layer,
-        text: gh.rawDigits ?? gh.digits,
-        plotNum: gh.digits,
-        latLng: gh.latLng,
-      ));
+      if (dupIdx == null) {
+        final newIdx = kept.length;
+        kept.add(item);
+        (grid[Object.hash(gx, gy)] ??= []).add(newIdx);
+      } else if (item.confidence > kept[dupIdx].confidence) {
+        kept[dupIdx] = item;
+      }
     }
+    return kept;
   }
 
-  /// Asynchronous Isolate-backed indexing (recommended for 100 MB+ DXF files).
+  /// Universal 4-Engine Async Khesra Indexing across Vector CAD, PDF, Image & MBTiles.
   static Future<List<KhesraMatch>> indexAllKhesrasAsync(
     List<MapLayer> layers, {
     LatLng? currentGps,
@@ -303,9 +408,11 @@ class KhesraSearchEngine {
 
     for (final layer in layers) {
       if (!layer.visible) continue;
-      final startIdx = rawItems.length;
+
+      // Engine 1: Direct CAD / MapTextLabel + KrutiDev-010/Chanakya decoding.
       _collectExplicitTextItems(layer, rawItems, mauzaHeaders);
 
+      // Engine 2 + Engine 3: PCA Vector Glyph OCR + ML Kit Neural Verification.
       final cds = layer.compactDataset;
       if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
@@ -313,24 +420,52 @@ class KhesraSearchEngine {
           cds,
           metersPerLocalUnit: mpu,
         );
-        final glyphHits = VectorGlyphOcr.mapLocalHitsToResults(
+        final verifiedHits = await HybridKhesraOcr.verifyLowConfidenceClusters(
           cds,
           localHits,
+          metersPerLocalUnit: mpu,
+        );
+        final glyphHits = VectorGlyphOcr.mapLocalHitsToResults(
+          cds,
+          verifiedHits,
           localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),
         );
-        _appendOcrHitsDeduplicated(layer, glyphHits, rawItems, startIdx);
+        for (final gh in glyphHits) {
+          rawItems.add((
+            layer: layer,
+            text: gh.rawDigits ?? gh.digits,
+            plotNum: gh.digits,
+            latLng: gh.latLng,
+            confidence: gh.confidence,
+          ));
+        }
+      }
+
+      // Engine 4: Multi-Zoom Pyramid OCR for PDF, Raster Images & MBTiles.
+      if (layer.kind == LayerKind.image || layer.kind == LayerKind.tiles) {
+        final hybridHits =
+            await HybridKhesraOcr.extractFromImageOrTileLayer(layer);
+        for (final hh in hybridHits) {
+          rawItems.add((
+            layer: layer,
+            text: hh.rawText,
+            plotNum: hh.normalizedDigits,
+            latLng: hh.latLng,
+            confidence: hh.confidence,
+          ));
+        }
       }
     }
 
+    final deduped = _deduplicateRawItems(rawItems, radiusMeters: 6.0);
     return _buildClusteredMatches(
-      rawItems,
+      deduped,
       mauzaHeaders,
       currentGps: currentGps,
     );
   }
 
-  /// Automatically separates a multi-Mauza CAD file (e.g. 5 Mauzas in one DXF)
-  /// into distinct spatial Mauza clusters based on coordinate gaps & headers.
+  /// Synchronous fallback (Engines 1 + 2).
   static List<KhesraMatch> indexAllKhesras(
     List<MapLayer> layers, {
     LatLng? currentGps,
@@ -340,7 +475,6 @@ class KhesraSearchEngine {
 
     for (final layer in layers) {
       if (!layer.visible) continue;
-      final startIdx = rawItems.length;
       _collectExplicitTextItems(layer, rawItems, mauzaHeaders);
 
       final cds = layer.compactDataset;
@@ -351,12 +485,21 @@ class KhesraSearchEngine {
           localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),
           metersPerLocalUnit: mpu,
         );
-        _appendOcrHitsDeduplicated(layer, glyphHits, rawItems, startIdx);
+        for (final gh in glyphHits) {
+          rawItems.add((
+            layer: layer,
+            text: gh.rawDigits ?? gh.digits,
+            plotNum: gh.digits,
+            latLng: gh.latLng,
+            confidence: gh.confidence,
+          ));
+        }
       }
     }
 
+    final deduped = _deduplicateRawItems(rawItems, radiusMeters: 6.0);
     return _buildClusteredMatches(
-      rawItems,
+      deduped,
       mauzaHeaders,
       currentGps: currentGps,
     );
@@ -369,7 +512,6 @@ class KhesraSearchEngine {
   }) {
     if (rawItems.isEmpty) return const <KhesraMatch>[];
 
-    // Group item indices by layer so distinct layers never merge into one Mauza.
     final byLayer = <MapLayer, List<int>>{};
     for (var i = 0; i < rawItems.length; i++) {
       (byLayer[rawItems[i].layer] ??= []).add(i);
@@ -398,7 +540,6 @@ class KhesraSearchEngine {
       nextCluster += maxLocal + 1;
     }
 
-    // Assign human-readable Mauza label to each cluster.
     final clusterNames = <int, String>{};
     for (var cid = 0; cid < nextCluster; cid++) {
       String? headerMatch;
@@ -437,8 +578,6 @@ class KhesraSearchEngine {
     return results;
   }
 
-  /// O(N) metric spatial-grid clustering that separates multi-Mauza sheets
-  /// without fragmenting single Mauzas.
   static List<int> _clusterLayerPoints(
     List<LatLng> points,
     List<_MauzaHeader> headers,
@@ -489,11 +628,13 @@ class KhesraSearchEngine {
     );
     var majorCount = _countClusters(bestLabels);
 
-    // If all points fell into 1 cluster across a multi-km sheet, try tighter gaps.
-    final spanM = math.max(maxMx - minMx, maxMy - minMy);
     if (majorCount == 1 && headers.length >= 2) {
-      final hMx = [for (final h in headers) (h.latLng.longitude - refLon) * mPerDegLon];
-      final hMy = [for (final h in headers) (h.latLng.latitude - refLat) * mPerDegLat];
+      final hMx = [
+        for (final h in headers) (h.latLng.longitude - refLon) * mPerDegLon
+      ];
+      final hMy = [
+        for (final h in headers) (h.latLng.latitude - refLat) * mPerDegLat
+      ];
       final out = List<int>.filled(n, 0);
       for (var i = 0; i < n; i++) {
         var bestH = 0;
@@ -512,6 +653,7 @@ class KhesraSearchEngine {
       return _renumberDense(out);
     }
 
+    final spanM = math.max(maxMx - minMx, maxMy - minMy);
     if (majorCount == 1 && n >= 80 && spanM > 1400.0) {
       for (final tryEps in [
         math.max(115.0, dMed * 3.0),
@@ -527,12 +669,124 @@ class KhesraSearchEngine {
         final cnt = _countClusters(candidate);
         if (cnt >= 2 && cnt <= 16) {
           bestLabels = candidate;
+          majorCount = cnt;
           break;
         }
       }
     }
 
+    // For contiguous dense multi-Mauza CAD sheets (> 1500 plots), split along
+    // low-density boundary valleys between sheet interiors.
+    if (majorCount == 1 && n > 1500) {
+      final valleySplit = _splitContiguousByDensityValleys(mx, my);
+      if (valleySplit != null) {
+        bestLabels = valleySplit;
+      }
+    }
+
     return bestLabels;
+  }
+
+  static List<int>? _splitContiguousByDensityValleys(
+    List<double> mx,
+    List<double> my,
+  ) {
+    final n = mx.length;
+    for (final cellM in const [180.0, 140.0]) {
+      final cellCounts = <int, int>{};
+      final cellCoords = <int, (int, int)>{};
+      final itemCells = List<int>.filled(n, 0);
+
+      for (var i = 0; i < n; i++) {
+        final gx = (mx[i] / cellM).floor();
+        final gy = (my[i] / cellM).floor();
+        final key = Object.hash(gx, gy);
+        itemCells[i] = key;
+        cellCounts[key] = (cellCounts[key] ?? 0) + 1;
+        cellCoords[key] = (gx, gy);
+      }
+
+      final countsList = cellCounts.values.toList()..sort();
+      if (countsList.length < 12) continue;
+      final medCell = countsList[countsList.length ~/ 2];
+      final coreMin = math.max(3, (medCell * 0.45).ceil());
+
+      final coreCells = <int>{
+        for (final e in cellCounts.entries)
+          if (e.value >= coreMin) e.key,
+      };
+      if (coreCells.length < 6) continue;
+
+      final cellCluster = <int, int>{};
+      var nextCid = 0;
+      final queue = <int>[];
+      for (final startKey in coreCells) {
+        if (cellCluster.containsKey(startKey)) continue;
+        final cid = nextCid++;
+        cellCluster[startKey] = cid;
+        queue.add(startKey);
+        while (queue.isNotEmpty) {
+          final curr = queue.removeLast();
+          final (gx, gy) = cellCoords[curr]!;
+          for (var dx = -1; dx <= 1; dx++) {
+            for (var dy = -1; dy <= 1; dy++) {
+              final nb = Object.hash(gx + dx, gy + dy);
+              if (!coreCells.contains(nb) || cellCluster.containsKey(nb)) {
+                continue;
+              }
+              cellCluster[nb] = cid;
+              queue.add(nb);
+            }
+          }
+        }
+      }
+
+      if (nextCid < 2 || nextCid > 12) continue;
+
+      // Measure cluster sizes and assign sparse boundary cells to nearest core.
+      final clusterSizes = List<int>.filled(nextCid, 0);
+      final sumX = List<double>.filled(nextCid, 0.0);
+      final sumY = List<double>.filled(nextCid, 0.0);
+      for (var i = 0; i < n; i++) {
+        final cid = cellCluster[itemCells[i]];
+        if (cid == null) continue;
+        clusterSizes[cid]++;
+        sumX[cid] += mx[i];
+        sumY[cid] += my[i];
+      }
+
+      final minValid = math.max(40, n ~/ 25);
+      final validCids = <int>[
+        for (var c = 0; c < nextCid; c++)
+          if (clusterSizes[c] >= minValid) c,
+      ];
+      if (validCids.length < 2) continue;
+
+      final out = List<int>.filled(n, 0);
+      for (var i = 0; i < n; i++) {
+        final cid = cellCluster[itemCells[i]];
+        if (cid != null && clusterSizes[cid] >= minValid) {
+          out[i] = cid;
+          continue;
+        }
+        var bestC = validCids.first;
+        var bestD2 = double.infinity;
+        for (final vc in validCids) {
+          final cx = sumX[vc] / clusterSizes[vc];
+          final cy = sumY[vc] / clusterSizes[vc];
+          final dx = mx[i] - cx;
+          final dy = my[i] - cy;
+          final d2 = dx * dx + dy * dy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestC = vc;
+          }
+        }
+        out[i] = bestC;
+      }
+      return _renumberDense(out);
+    }
+    return null;
   }
 
   static double _medianNearestNeighborM(List<double> mx, List<double> my) {
@@ -595,7 +849,6 @@ class KhesraSearchEngine {
     };
     if (majorIds.isEmpty) return _renumberDense(raw);
 
-    // Compute centroids of major clusters and absorb tiny outlier fragments.
     final sumX = <int, double>{};
     final sumY = <int, double>{};
     for (var i = 0; i < n; i++) {

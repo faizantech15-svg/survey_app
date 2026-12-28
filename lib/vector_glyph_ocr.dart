@@ -12,11 +12,23 @@ class VectorGlyphDigitResult {
     required this.digits,
     required this.latLng,
     this.rawDigits,
+    this.confidence = 1.0,
+    this.angleRad = 0.0,
+    this.boundsMinX = 0.0,
+    this.boundsMinY = 0.0,
+    this.boundsMaxX = 0.0,
+    this.boundsMaxY = 0.0,
   });
 
   final String digits;
   final LatLng latLng;
   final String? rawDigits;
+  final double confidence;
+  final double angleRad;
+  final double boundsMinX;
+  final double boundsMinY;
+  final double boundsMaxX;
+  final double boundsMaxY;
 }
 
 class VectorGlyphLocalHit {
@@ -25,12 +37,24 @@ class VectorGlyphLocalHit {
     required this.rawDigits,
     required this.cx,
     required this.cy,
+    required this.confidence,
+    required this.angleRad,
+    required this.minX,
+    required this.minY,
+    required this.maxX,
+    required this.maxY,
   });
 
   final String digits;
   final String rawDigits;
   final double cx;
   final double cy;
+  final double confidence;
+  final double angleRad;
+  final double minX;
+  final double minY;
+  final double maxX;
+  final double maxY;
 }
 
 class _CachedOcrResult {
@@ -159,6 +183,12 @@ class VectorGlyphOcr {
           digits: h.digits,
           rawDigits: h.rawDigits,
           latLng: ll,
+          confidence: h.confidence,
+          angleRad: h.angleRad,
+          boundsMinX: h.minX,
+          boundsMinY: h.minY,
+          boundsMaxX: h.maxX,
+          boundsMaxY: h.maxY,
         ));
       }
     }
@@ -231,7 +261,7 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
       : (mPerDegLat * math.cos(midLat * math.pi / 180.0).abs().clamp(0.1, 1.0));
   final yScale = input.isLocal ? localToMeters : mPerDegLat;
 
-  // 1. Collect small stroke polylines without dropping 0-height/0-width bars.
+  // 1. Collect stroke polylines (retaining horizontal, vertical, and rotated strokes).
   final strokes = <_StrokeBox>[];
   for (var i = 0; i < lineCount; i++) {
     final bIdx = i * 4;
@@ -284,10 +314,10 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
 
   if (strokes.isEmpty) return const [];
 
-  // Process largest strokes first so small bars/hooks merge into their main body.
+  // Process largest strokes first so small bars/loops attach to main digit bodies.
   strokes.sort((a, b) => (b.wM + b.hM).compareTo(a.wM + a.hM));
 
-  // 2. Merge strokes belonging to the same digit using X-overlap & aspect guards.
+  // 2. Orientation-invariant stroke merging into single-digit _GlyphBoxes.
   const cellMeters = 24.0;
   final cellX = cellMeters / mPerDegLon;
   final cellY = cellMeters / yScale;
@@ -309,21 +339,26 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
         if (bucket == null) continue;
         for (final g in bucket) {
           if (g.styleId != st.styleId) continue;
-          final refH = math.max(0.25, math.max(g.hM, st.hM));
-          final yPad = (refH * 0.24) / yScale;
-          if (st.minY > g.maxY + yPad || st.maxY < g.minY - yPad) continue;
-
-          final xOverlapM =
-              (math.min(g.maxX, st.maxX) - math.max(g.minX, st.minX)) *
-                  mPerDegLon;
-          if (xOverlapM < -refH * 0.06) continue;
+          final refSize = math.max(0.25, math.max(g.maxDimM, st.maxDimM));
+          final gapXM = math.max(
+            0.0,
+            math.max(st.minX - g.maxX, g.minX - st.maxX) * mPerDegLon,
+          );
+          final gapYM = math.max(
+            0.0,
+            math.max(st.minY - g.maxY, g.minY - st.maxY) * yScale,
+          );
+          // Strokes of the same digit must touch/overlap tightly in BOTH axes
+          // so rotated/vertical stacked digits never merge together.
+          if (gapXM > refSize * 0.08 || gapYM > refSize * 0.08) continue;
 
           final combW =
               (math.max(g.maxX, st.maxX) - math.min(g.minX, st.minX)) *
                   mPerDegLon;
           final combH =
               (math.max(g.maxY, st.maxY) - math.min(g.minY, st.minY)) * yScale;
-          if (combH > 24.0 || combW > math.max(combH, refH) * 1.28) continue;
+          final combMax = math.max(combW, combH);
+          if (combMax > 24.0 || combMax > refSize * 1.32) continue;
 
           g.add(st, mPerDegLon, yScale);
           merged = g;
@@ -339,22 +374,22 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
     }
   }
 
-  // Filter assembled glyphs to reject ticks, slashes, and plot boundary stubs.
+  // Reject single-segment diagonal/horizontal noise while keeping valid digits.
   final glyphs = <_GlyphBox>[];
   for (final g in rawGlyphs) {
-    if (g.hM < 0.18 || g.hM > 24.0 || g.wM > 24.0) continue;
-    final aspect = g.wM / g.hM;
-    if (aspect > 1.45) continue;
-    if (g.strokes.length == 1 &&
-        (g.strokes[0].endV - g.strokes[0].startV) == 2 &&
-        aspect >= 0.34) {
-      continue;
+    if (g.maxDimM < 0.18 || g.wM > 24.0 || g.hM > 24.0) continue;
+    final minDim = math.min(g.wM, g.hM);
+    final maxDim = math.max(g.wM, g.hM);
+    if (g.strokes.length == 1 && (g.strokes[0].endV - g.strokes[0].startV) == 2) {
+      // Allow 2-point straight stems (vertical or rotated '1') only if narrow.
+      final ratio = minDim / math.max(1e-6, maxDim);
+      if (ratio >= 0.34) continue;
     }
     glyphs.add(g);
   }
   if (glyphs.isEmpty) return const [];
 
-  // 3. Index valid glyphs into 2D grid & chain horizontal 1..6 digit numbers.
+  // 3. Index glyphs into 2D grid & perform Multi-Angle Collinear + PCA chaining.
   final gGrid = <int, List<_GlyphBox>>{};
   for (final g in glyphs) {
     final k = cellKey((g.midX / cellX).floor(), (g.midY / cellY).floor());
@@ -364,76 +399,257 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
   glyphs.sort((a, b) => a.minX.compareTo(b.minX));
   final results = <VectorGlyphLocalHit>[];
 
+  List<_GlyphBox> findCandidatesNear(_GlyphBox g, double radiusM) {
+    final rx = radiusM / mPerDegLon;
+    final ry = radiusM / yScale;
+    final gx0 = ((g.midX - rx) / cellX).floor();
+    final gx1 = ((g.midX + rx) / cellX).floor();
+    final gy0 = ((g.midY - ry) / cellY).floor();
+    final gy1 = ((g.midY + ry) / cellY).floor();
+    final out = <_GlyphBox>[];
+    for (var gx = gx0; gx <= gx1; gx++) {
+      for (var gy = gy0; gy <= gy1; gy++) {
+        final bucket = gGrid[cellKey(gx, gy)];
+        if (bucket == null) continue;
+        for (final cand in bucket) {
+          if (cand.visited || identical(cand, g)) continue;
+          if (cand.styleId != g.styleId) continue;
+          final sizeRatio = cand.maxDimM / math.max(1e-6, g.maxDimM);
+          if (sizeRatio < 0.42 || sizeRatio > 2.35) continue;
+          out.add(cand);
+        }
+      }
+    }
+    return out;
+  }
+
   for (final head in glyphs) {
     if (head.visited) continue;
     head.visited = true;
-    final row = <_GlyphBox>[head];
+    final chain = <_GlyphBox>[head];
 
-    while (row.length < 6) {
-      final tail = row.last;
-      final maxReachX = (tail.hM * 1.8) / mPerDegLon;
-      final maxReachY = (tail.hM * 1.1) / yScale;
+    // Pick closest compatible neighbor at ANY angle (0..360 deg) to seed baseline.
+    final seedRadius = head.maxDimM * 1.85;
+    _GlyphBox? firstPartner;
+    var bestPartnerDist = double.infinity;
+    for (final cand in findCandidatesNear(head, seedRadius)) {
+      final dxM = (cand.midX - head.midX) * mPerDegLon;
+      final dyM = (cand.midY - head.midY) * yScale;
+      final d = math.sqrt(dxM * dxM + dyM * dyM);
+      final avgS = (head.maxDimM + cand.maxDimM) * 0.5;
+      if (d < avgS * 0.25 || d > avgS * 1.75) continue;
+      if (d < bestPartnerDist) {
+        bestPartnerDist = d;
+        firstPartner = cand;
+      }
+    }
 
-      _GlyphBox? bestNext;
-      var bestScore = double.infinity;
+    var ux = 1.0;
+    var uy = 0.0;
+    if (firstPartner != null) {
+      firstPartner.visited = true;
+      chain.add(firstPartner);
+      final dxM = (firstPartner.midX - head.midX) * mPerDegLon;
+      final dyM = (firstPartner.midY - head.midY) * yScale;
+      final len = math.sqrt(dxM * dxM + dyM * dyM);
+      if (len > 1e-9) {
+        ux = dxM / len;
+        uy = dyM / len;
+      }
 
-      final gx0 = ((tail.minX - maxReachX * 0.25) / cellX).floor();
-      final gx1 = ((tail.maxX + maxReachX) / cellX).floor();
-      final gy0 = ((tail.minY - maxReachY) / cellY).floor();
-      final gy1 = ((tail.maxY + maxReachY) / cellY).floor();
+      // Extend forward (+u) and backward (-u) along the collinear baseline up to 6 digits.
+      for (final dir in const [1.0, -1.0]) {
+        while (chain.length < 6) {
+          final anchor = dir > 0 ? chain.last : chain.first;
+          final vx = ux * dir;
+          final vy = uy * dir;
+          _GlyphBox? bestNext;
+          var bestScore = double.infinity;
 
-      for (var gx = gx0; gx <= gx1; gx++) {
-        for (var gy = gy0; gy <= gy1; gy++) {
-          final bucket = gGrid[cellKey(gx, gy)];
-          if (bucket == null) continue;
-          for (final cand in bucket) {
-            if (cand.visited) continue;
-            if (cand.styleId != tail.styleId) continue;
-            if (cand.hM < tail.hM * 0.52 || cand.hM > tail.hM * 1.90) continue;
-
-            final avgH = (tail.hM + cand.hM) * 0.5;
-            final dxEdgeM = (cand.minX - tail.maxX) * mPerDegLon;
-            final dxCenterM = (cand.midX - tail.midX) * mPerDegLon;
-            final dyCenterM = (cand.midY - tail.midY).abs() * yScale;
-
-            if (dxEdgeM < -avgH * 0.18 || dxEdgeM > avgH * 0.92) continue;
-            if (dxCenterM < avgH * 0.16 || dxCenterM > avgH * 1.55) continue;
-            if (dyCenterM > avgH * 0.55) continue;
-
-            final score = dxEdgeM.abs() + dyCenterM * 2.2;
+          for (final cand in findCandidatesNear(anchor, anchor.maxDimM * 1.85)) {
+            final avgS = (anchor.maxDimM + cand.maxDimM) * 0.5;
+            final dxM = (cand.midX - anchor.midX) * mPerDegLon;
+            final dyM = (cand.midY - anchor.midY) * yScale;
+            final proj = dxM * vx + dyM * vy;
+            final perp = (dxM * vy - dyM * vx).abs();
+            if (proj < avgS * 0.28 || proj > avgS * 1.72) continue;
+            if (perp > avgS * 0.45) continue;
+            final score = proj + perp * 2.4;
             if (score < bestScore) {
               bestScore = score;
               bestNext = cand;
             }
           }
+          if (bestNext == null) break;
+          bestNext.visited = true;
+          if (dir > 0) {
+            chain.add(bestNext);
+          } else {
+            chain.insert(0, bestNext);
+          }
         }
       }
 
-      if (bestNext == null) break;
-      bestNext.visited = true;
-      row.add(bestNext);
+      // Compute exact 2D PCA baseline axis across all glyphs in the chain.
+      if (chain.length >= 2) {
+        final pca = _computeBaselinePca(chain, mPerDegLon, yScale);
+        ux = pca.ux;
+        uy = pca.uy;
+      }
+      // Standard CAD reading direction: left-to-right if non-vertical,
+      // or bottom-to-top if vertical (90 deg).
+      if (ux < -0.18 || (ux.abs() <= 0.18 && uy < 0)) {
+        ux = -ux;
+        uy = -uy;
+        chain.setAll(0, chain.reversed.toList(growable: false));
+      }
     }
 
-    final asciiBuf = StringBuffer();
-    final rawBuf = StringBuffer();
-    for (final g in row) {
-      final cls = _DigitClassifier.classify(g, verts);
-      asciiBuf.write(cls.ascii);
-      rawBuf.write(cls.display);
-    }
-    final digits = asciiBuf.toString();
-    if (digits.isEmpty) continue;
+    var angleRad = math.atan2(uy, ux);
+    // Classify chain upright at (ux, uy); if rotated near vertical or upside down,
+    // also compare rotated orientation if initial confidence is weak.
+    var eval = _evaluateChain(
+      chain,
+      verts,
+      ux,
+      uy,
+      mPerDegLon,
+      yScale,
+    );
 
-    final cx = (row.first.minX + row.last.maxX) * 0.5;
-    final cy = (row.first.minY + row.last.maxY) * 0.5;
+    if (chain.length >= 2 && eval.confidence < 0.72) {
+      final revChain = chain.reversed.toList(growable: false);
+      final revEval = _evaluateChain(
+        revChain,
+        verts,
+        -ux,
+        -uy,
+        mPerDegLon,
+        yScale,
+      );
+      if (revEval.confidence > eval.confidence + 0.08) {
+        eval = revEval;
+        angleRad = math.atan2(-uy, -ux);
+      }
+    } else if (chain.length == 1 && eval.confidence < 0.65) {
+      // Single rotated glyph: check 90-deg and -90-deg upright hypotheses.
+      for (final alt in const [(0.0, 1.0), (0.0, -1.0)]) {
+        final altEval = _evaluateChain(
+          chain,
+          verts,
+          alt.$1,
+          alt.$2,
+          mPerDegLon,
+          yScale,
+        );
+        if (altEval.confidence > eval.confidence + 0.12) {
+          eval = altEval;
+          angleRad = math.atan2(alt.$2, alt.$1);
+        }
+      }
+    }
+
+    if (eval.ascii.isEmpty) continue;
+
+    var minX = double.infinity;
+    var minY = double.infinity;
+    var maxX = double.negativeInfinity;
+    var maxY = double.negativeInfinity;
+    for (final g in chain) {
+      if (g.minX < minX) minX = g.minX;
+      if (g.minY < minY) minY = g.minY;
+      if (g.maxX > maxX) maxX = g.maxX;
+      if (g.maxY > maxY) maxY = g.maxY;
+    }
+
     results.add(VectorGlyphLocalHit(
-      digits: digits,
-      rawDigits: rawBuf.toString(),
-      cx: cx,
-      cy: cy,
+      digits: eval.ascii,
+      rawDigits: eval.display,
+      cx: (minX + maxX) * 0.5,
+      cy: (minY + maxY) * 0.5,
+      confidence: eval.confidence,
+      angleRad: angleRad,
+      minX: minX,
+      minY: minY,
+      maxX: maxX,
+      maxY: maxY,
     ));
   }
   return results;
+}
+
+({double ux, double uy}) _computeBaselinePca(
+  List<_GlyphBox> chain,
+  double mPerDegLon,
+  double yScale,
+) {
+  var mx = 0.0;
+  var my = 0.0;
+  for (final g in chain) {
+    mx += g.midX * mPerDegLon;
+    my += g.midY * yScale;
+  }
+  mx /= chain.length;
+  my /= chain.length;
+
+  var sxx = 0.0;
+  var syy = 0.0;
+  var sxy = 0.0;
+  for (final g in chain) {
+    final dx = g.midX * mPerDegLon - mx;
+    final dy = g.midY * yScale - my;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+  final theta = 0.5 * math.atan2(2.0 * sxy, sxx - syy);
+  var ux = math.cos(theta);
+  var uy = math.sin(theta);
+
+  // Align PCA vector with chain start->end direction.
+  final endDx = (chain.last.midX - chain.first.midX) * mPerDegLon;
+  final endDy = (chain.last.midY - chain.first.midY) * yScale;
+  if (endDx * ux + endDy * uy < 0) {
+    ux = -ux;
+    uy = -uy;
+  }
+  return (ux: ux, uy: uy);
+}
+
+({String ascii, String display, double confidence}) _evaluateChain(
+  List<_GlyphBox> chain,
+  Float64List verts,
+  double ux,
+  double uy,
+  double mPerDegLon,
+  double yScale,
+) {
+  final asciiBuf = StringBuffer();
+  final rawBuf = StringBuffer();
+  var sumConf = 0.0;
+  var minConf = 1.0;
+
+  for (final g in chain) {
+    final cls = _DigitClassifier.classify(
+      g,
+      verts,
+      ux: ux,
+      uy: uy,
+      mPerDegLon: mPerDegLon,
+      yScale: yScale,
+    );
+    asciiBuf.write(cls.ascii);
+    rawBuf.write(cls.display);
+    sumConf += cls.confidence;
+    if (cls.confidence < minConf) minConf = cls.confidence;
+  }
+  final meanConf = chain.isEmpty ? 0.0 : sumConf / chain.length;
+  final overall = (0.55 * minConf + 0.45 * meanConf).clamp(0.05, 0.99);
+  return (
+    ascii: asciiBuf.toString(),
+    display: rawBuf.toString(),
+    confidence: overall,
+  );
 }
 
 class _StrokeBox {
@@ -453,6 +669,8 @@ class _StrokeBox {
   final int endV;
   final double minX, minY, maxX, maxY, wM, hM;
   final int styleId;
+
+  double get maxDimM => math.max(wM, hM);
 }
 
 class _GlyphBox {
@@ -485,6 +703,7 @@ class _GlyphBox {
 
   double get midX => (minX + maxX) * 0.5;
   double get midY => (minY + maxY) * 0.5;
+  double get maxDimM => math.max(wM, hM);
 
   void add(_StrokeBox s, double mPerDegLon, double yScale) {
     if (s.minX < minX) minX = s.minX;
@@ -518,17 +737,41 @@ class _DigitProto {
 class _DigitClassifier {
   static final List<_DigitProto> _protos = _buildProtos();
 
-  static ({String ascii, String display}) classify(
+  static ({String ascii, String display, double confidence}) classify(
     _GlyphBox g,
-    Float64List verts,
-  ) {
-    final aspect = g.hM > 0 ? (g.wM / g.hM) : 0.5;
-    if (aspect < 0.27) {
-      return (ascii: '1', display: '1');
+    Float64List verts, {
+    required double ux,
+    required double uy,
+    required double mPerDegLon,
+    required double yScale,
+  }) {
+    // Rotate glyph points into upright baseline-aligned local meter coords (rx, ry).
+    final cx = g.midX;
+    final cy = g.midY;
+    var rMinX = double.infinity;
+    var rMinY = double.infinity;
+    var rMaxX = double.negativeInfinity;
+    var rMaxY = double.negativeInfinity;
+
+    for (final st in g.strokes) {
+      for (var v = st.startV; v < st.endV; v++) {
+        final dx = (verts[v * 2] - cx) * mPerDegLon;
+        final dy = (verts[v * 2 + 1] - cy) * yScale;
+        final rx = dx * ux + dy * uy;
+        final ry = -dx * uy + dy * ux;
+        if (rx < rMinX) rMinX = rx;
+        if (rx > rMaxX) rMaxX = rx;
+        if (ry < rMinY) rMinY = ry;
+        if (ry > rMaxY) rMaxY = ry;
+      }
     }
 
-    final dxSpan = math.max(1e-12, g.maxX - g.minX);
-    final dySpan = math.max(1e-12, g.maxY - g.minY);
+    final rotW = math.max(1e-6, rMaxX - rMinX);
+    final rotH = math.max(1e-6, rMaxY - rMinY);
+    final aspect = rotW / rotH;
+    if (aspect < 0.27) {
+      return (ascii: '1', display: '1', confidence: 0.90);
+    }
 
     final g9 = Uint8List(81);
     final g15 = Uint8List(225);
@@ -538,20 +781,27 @@ class _DigitClassifier {
     var botLen = 0.0;
     var leftLen = 0.0;
     var rightLen = 0.0;
+    var tlLen = 0.0;
     var trLen = 0.0;
     var blLen = 0.0;
     var brLen = 0.0;
     var flatBotLen = 0.0;
     var flatTopLen = 0.0;
 
+    (double, double) toNorm(int v) {
+      final dx = (verts[v * 2] - cx) * mPerDegLon;
+      final dy = (verts[v * 2 + 1] - cy) * yScale;
+      final rx = dx * ux + dy * uy;
+      final ry = -dx * uy + dy * ux;
+      return ((rx - rMinX) / rotW, (ry - rMinY) / rotH);
+    }
+
     for (final st in g.strokes) {
       final s = st.startV;
       final e = st.endV;
       for (var v = s + 1; v < e; v++) {
-        final ax = (verts[(v - 1) * 2] - g.minX) / dxSpan;
-        final ay = (verts[(v - 1) * 2 + 1] - g.minY) / dySpan;
-        final bx = (verts[v * 2] - g.minX) / dxSpan;
-        final by = (verts[v * 2 + 1] - g.minY) / dySpan;
+        final (ax, ay) = toNorm(v - 1);
+        final (bx, by) = toNorm(v);
 
         final segLen = math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
         if (segLen > 0) {
@@ -562,6 +812,7 @@ class _DigitClassifier {
           if (my < 0.38) botLen += segLen;
           if (mx < 0.38) leftLen += segLen;
           if (mx > 0.62) rightLen += segLen;
+          if (mx < 0.45 && my > 0.55) tlLen += segLen;
           if (mx > 0.55 && my > 0.55) trLen += segLen;
           if (mx < 0.45 && my < 0.45) blLen += segLen;
           if (mx > 0.55 && my < 0.45) brLen += segLen;
@@ -569,24 +820,31 @@ class _DigitClassifier {
           if (ay > 0.84 && by > 0.84) flatTopLen += segLen;
         }
 
-        final x0_9 = (ax * 8.0).round().clamp(0, 8);
-        final y0_9 = ((1.0 - ay) * 8.0).round().clamp(0, 8);
-        final x1_9 = (bx * 8.0).round().clamp(0, 8);
-        final y1_9 = ((1.0 - by) * 8.0).round().clamp(0, 8);
-        _drawSeg(g9, 9, 0, x0_9, y0_9, x1_9, y1_9, bridgeDiagonals: false);
-
-        final x0_13 = (ax * 12.0).round().clamp(0, 12);
-        final y0_13 = ((1.0 - ay) * 12.0).round().clamp(0, 12);
-        final x1_13 = (bx * 12.0).round().clamp(0, 12);
-        final y1_13 = ((1.0 - by) * 12.0).round().clamp(0, 12);
-        _drawSeg(g15, 15, 1, x0_13, y0_13, x1_13, y1_13, bridgeDiagonals: true);
+        _drawSeg(
+          g9,
+          9,
+          0,
+          (ax * 8.0).round().clamp(0, 8),
+          ((1.0 - ay) * 8.0).round().clamp(0, 8),
+          (bx * 8.0).round().clamp(0, 8),
+          ((1.0 - by) * 8.0).round().clamp(0, 8),
+          bridgeDiagonals: false,
+        );
+        _drawSeg(
+          g15,
+          15,
+          1,
+          (ax * 12.0).round().clamp(0, 12),
+          ((1.0 - ay) * 12.0).round().clamp(0, 12),
+          (bx * 12.0).round().clamp(0, 12),
+          ((1.0 - by) * 12.0).round().clamp(0, 12),
+          bridgeDiagonals: true,
+        );
       }
 
       if (e - s >= 4) {
-        final fx = (verts[s * 2] - g.minX) / dxSpan;
-        final fy = (verts[s * 2 + 1] - g.minY) / dySpan;
-        final lx = (verts[(e - 1) * 2] - g.minX) / dxSpan;
-        final ly = (verts[(e - 1) * 2 + 1] - g.minY) / dySpan;
+        final (fx, fy) = toNorm(s);
+        final (lx, ly) = toNorm(e - 1);
         final gapSq = (fx - lx) * (fx - lx) + (fy - ly) * (fy - ly);
         if (gapSq > 0 && gapSq <= 0.012) {
           _drawSeg(
@@ -607,13 +865,15 @@ class _DigitClassifier {
     for (var i = 0; i < 81; i++) {
       if (g9[i] != 0) gPixels++;
     }
-    if (gPixels == 0) return (ascii: '1', display: '1');
+    if (gPixels == 0) {
+      return (ascii: '1', display: '1', confidence: 0.45);
+    }
 
     final gDt = _distanceTransform9(g9);
     final holeCys = _findHoleCys15(g15);
     final holeCount = holeCys.length;
-    final topHole = holeCys.any((cy) => cy > 0.52);
-    final botHole = holeCys.any((cy) => cy < 0.48);
+    final topHole = holeCys.any((hcy) => hcy > 0.52);
+    final botHole = holeCys.any((hcy) => hcy < 0.48);
     final centerHole =
         holeCount == 1 && holeCys.first >= 0.30 && holeCys.first <= 0.72;
 
@@ -622,12 +882,16 @@ class _DigitClassifier {
     final botFrac = botLen * invTotal;
     final leftFrac = leftLen * invTotal;
     final rightFrac = rightLen * invTotal;
+    final tlFrac = tlLen * invTotal;
     final trFrac = trLen * invTotal;
-    final brFrac = brLen * invTotal;
     final blFrac = blLen * invTotal;
+    final brFrac = brLen * invTotal;
     final flatBotFrac = flatBotLen * invTotal;
     final flatTopFrac = flatTopLen * invTotal;
+    final quadBalanced =
+        tlFrac >= 0.14 && trFrac >= 0.14 && blFrac >= 0.14 && brFrac >= 0.14;
 
+    final bestPerDigit = <String, double>{};
     _DigitProto best = _protos.first;
     var bestCost = double.infinity;
 
@@ -644,19 +908,28 @@ class _DigitClassifier {
 
       switch (p.ascii) {
         case '0':
-          if (holeCount == 1 && centerHole) {
-            cost -= 0.42;
-          } else if (holeCount == 0) {
-            cost += 0.65;
-          } else if (holeCount >= 2) {
-            cost += 0.55;
+          if (holeCount == 1 && centerHole && quadBalanced) {
+            cost -= 0.45;
+          } else {
+            if (holeCount == 0) cost += 0.75;
+            if (!quadBalanced) cost += 0.55; // Open-tail digits (like ८) are asymmetric.
+            if (holeCount >= 2) cost += 0.55;
           }
           break;
         case '1':
-          if (aspect < 0.42) cost -= 0.30;
-          if (aspect > 0.78) cost += 0.45;
+          if (p.isDevanagari) {
+            // Bihar cadastral १ has an upper-left loop/hook + descending stem.
+            if (topHole && botFrac < topFrac * 1.1 && blFrac < 0.15) {
+              cost -= 0.35;
+            }
+            if (aspect >= 0.30 && aspect <= 0.68 && blFrac < 0.18) {
+              cost -= 0.15;
+            }
+          } else if (aspect < 0.42) {
+            cost -= 0.30;
+          }
+          if (aspect > 0.82) cost += 0.48;
           if (holeCount >= 2) cost += 0.70;
-          if (blFrac > 0.25 && !p.isDevanagari) cost += 0.20;
           break;
         case '2':
           if (p.isDevanagari) {
@@ -677,7 +950,7 @@ class _DigitClassifier {
           if (holeCount >= 2) cost += 0.55;
           break;
         case '4':
-          if (holeCount == 1 && holeCys.first <= 0.58) cost -= 0.18;
+          if (holeCount == 1 && holeCys.first <= 0.58) cost -= 0.22;
           if (holeCount >= 2) cost += 0.45;
           break;
         case '5':
@@ -705,20 +978,25 @@ class _DigitClassifier {
             }
             if (holeCount >= 1) cost += 0.55;
           } else {
-            if (botFrac > topFrac * 1.05) cost -= 0.18;
+            if (botFrac > topFrac * 1.05) cost -= 0.20;
             if (flatTopFrac > 0.26) cost += 0.40;
           }
           break;
         case '8':
           if (p.isDevanagari) {
-            if (holeCount == 0 && trFrac < 0.20 && leftFrac > 0.28) {
+            // Devanagari ८: open curved hook OR top-curl with open tail (sparse top-right/quad asymmetric).
+            if (!quadBalanced && (trFrac < 0.22 || brFrac < 0.18) && leftFrac > 0.24) {
               cost -= 0.35;
-            } else if (holeCount >= 1 || trFrac > 0.28) {
-              cost += 0.55;
+            }
+            if (holeCount == 0 && leftFrac > 0.26 && botFrac > 0.24) {
+              cost -= 0.22;
+            }
+            if (quadBalanced && holeCount == 1 && centerHole) {
+              cost += 0.45;
             }
           } else {
             if (holeCount >= 2) {
-              cost -= 0.50;
+              cost -= 0.52;
             } else if (holeCount == 0) {
               cost += 0.70;
             }
@@ -726,21 +1004,35 @@ class _DigitClassifier {
           break;
         case '9':
           if (holeCount == 1 && topHole && !botHole) {
-            cost -= 0.35;
+            cost -= 0.32;
           } else if (botHole && !topHole) {
             cost += 0.50;
           }
-          if (topFrac > botFrac * 1.15) cost -= 0.12;
+          if (topFrac > botFrac * 1.15) cost -= 0.10;
           break;
       }
 
+      final prevBest = bestPerDigit[p.ascii];
+      if (prevBest == null || cost < prevBest) {
+        bestPerDigit[p.ascii] = cost;
+      }
       if (cost < bestCost) {
         bestCost = cost;
         best = p;
       }
     }
 
-    return (ascii: best.ascii, display: best.display);
+    var secondCost = double.infinity;
+    for (final entry in bestPerDigit.entries) {
+      if (entry.key == best.ascii) continue;
+      if (entry.value < secondCost) secondCost = entry.value;
+    }
+    final margin = (secondCost - bestCost).clamp(0.0, 2.0);
+    final fitScore = (1.0 - (bestCost / 2.2)).clamp(0.0, 1.0);
+    final marginScore = (margin / 0.65).clamp(0.0, 1.0);
+    final confidence = (0.65 * fitScore + 0.35 * marginScore).clamp(0.05, 0.99);
+
+    return (ascii: best.ascii, display: best.display, confidence: confidence);
   }
 
   static void _drawSeg(
@@ -941,13 +1233,16 @@ class _DigitClassifier {
         _makeProto('0', '०', true, [
           [0.5, 0.92, 0.15, 0.78, 0.08, 0.50, 0.15, 0.22, 0.50, 0.08, 0.85, 0.22, 0.92, 0.50, 0.85, 0.78, 0.50, 0.92]
         ]),
-        // 1 & १
+        // 1 & १ (Bihar cadastral loop+stem & open hook+stem)
         _makeProto('1', '1', false, [
           [0.25, 0.78, 0.55, 0.95, 0.55, 0.05],
           [0.20, 0.05, 0.85, 0.05],
         ]),
         _makeProto('1', '१', true, [
-          [0.65, 0.78, 0.45, 0.95, 0.18, 0.80, 0.35, 0.58, 0.65, 0.78, 0.72, 0.45, 0.72, 0.05]
+          [0.65, 0.76, 0.42, 0.95, 0.16, 0.78, 0.36, 0.56, 0.65, 0.76, 0.74, 0.42, 0.74, 0.05]
+        ]),
+        _makeProto('1', '१', true, [
+          [0.56, 0.72, 0.32, 0.94, 0.14, 0.74, 0.34, 0.52, 0.60, 0.68, 0.72, 0.34, 0.86, 0.06]
         ]),
         _makeProto('1', '१', true, [
           [0.18, 0.62, 0.38, 0.92, 0.68, 0.78, 0.68, 0.05]
@@ -1004,22 +1299,25 @@ class _DigitClassifier {
         _makeProto('7', '७', true, [
           [0.38, 0.36, 0.18, 0.20, 0.48, 0.06, 0.74, 0.28, 0.52, 0.42, 0.26, 0.32, 0.50, 0.55, 0.84, 0.92]
         ]),
-        // 8 & ८
+        // 8 & ८ (closed figure-8 + Bihar open hook & top-loop open-tail ८)
         _makeProto('8', '8', false, [
           [0.50, 0.52, 0.20, 0.74, 0.50, 0.95, 0.80, 0.74, 0.50, 0.52, 0.16, 0.26, 0.50, 0.05, 0.84, 0.26, 0.50, 0.52]
         ]),
         _makeProto('8', '८', true, [
-          [0.36, 0.92, 0.18, 0.62, 0.18, 0.24, 0.48, 0.06, 0.84, 0.22, 0.78, 0.46]
+         [0.36, 0.92, 0.18, 0.62, 0.18, 0.24, 0.48, 0.06, 0.84, 0.22, 0.78, 0.46]
         ]),
         _makeProto('8', '८', true, [
-          [0.65, 0.92, 0.28, 0.66, 0.18, 0.34, 0.36, 0.08, 0.72, 0.12, 0.86, 0.34]
+         [0.65, 0.92, 0.28, 0.66, 0.18, 0.34, 0.36, 0.08, 0.72, 0.12, 0.86, 0.34]
+        ]),
+        _makeProto('8', '८', true, [
+         [0.54, 0.68, 0.38, 0.92, 0.18, 0.76, 0.36, 0.58, 0.54, 0.68, 0.20, 0.36, 0.36, 0.08, 0.78, 0.14, 0.88, 0.36]
         ]),
         // 9 & ९
         _makeProto('9', '9', false, [
-          [0.82, 0.68, 0.50, 0.95, 0.16, 0.76, 0.50, 0.50, 0.84, 0.70, 0.82, 0.22, 0.46, 0.05, 0.18, 0.16]
+         [0.82, 0.68, 0.50, 0.95, 0.16, 0.76, 0.50, 0.50, 0.84, 0.70, 0.82, 0.22, 0.46, 0.05, 0.18, 0.16]
         ]),
         _makeProto('9', '९', true, [
-          [0.42, 0.68, 0.66, 0.84, 0.36, 0.95, 0.16, 0.72, 0.44, 0.50, 0.78, 0.64, 0.72, 0.26, 0.56, 0.05]
+         [0.42, 0.68, 0.66, 0.84, 0.36, 0.95, 0.16, 0.72, 0.44, 0.50, 0.78, 0.64, 0.72, 0.26, 0.56, 0.05]
         ]),
       ];
 }
