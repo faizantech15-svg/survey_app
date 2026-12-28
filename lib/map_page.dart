@@ -1756,15 +1756,6 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       _pendingSource = srcPt;
       _sourceSnapNorm = snapNorm;
       _error = null;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        duration: const Duration(seconds: 5),
-        content: Text(
-          'local=${local.dx.toStringAsFixed(1)},${local.dy.toStringAsFixed(1)} '
-          'nx=${nx.toStringAsFixed(3)} nyTopDown=${nyTopDown.toStringAsFixed(3)} '
-          'box=${rb.size.width.toStringAsFixed(0)}x${rb.size.height.toStringAsFixed(0)} '
-          'scale=${_sourceCtrl.value.getMaxScaleOnAxis().toStringAsFixed(2)}',
-        ),
-      ));
       // FIX68: Stay on 1. Plan so user inspects/fine-tunes with loupe; advance only on OK.
     });
   }
@@ -2249,7 +2240,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       widget.layer.dxfExtraRotationDeg = _extraRotationDeg; // FIX66
       // Save the model that was actually used, also in Automatic mode, so
       // reopening the project rebuilds exactly the same fit.
-      widget.layer.dxfTransformModel = fit.model!.model;
+      final fitted = fit.model;
+      if (fitted == null) return;
+      widget.layer.dxfTransformModel = fitted.model;
       Navigator.of(context).pop(true);
     } catch (e) {
       setState(() => _error = 'Could not apply georeference: $e');
@@ -2737,7 +2730,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                               child: Text(
                                 '  ${fit.modelName}'
                                 '  RMS: ${_rmsOf(fit).toStringAsFixed(2)} m  ('
-                                '${fit.residuals(_pairs, _extraRotationDeg * math.pi / 180.0).asMap().entries.map((e) => 'P${e.key + 1} ${e.value.toStringAsFixed(2)}').join(', ')})',
+                                '${fit.residuals(_activePairs, _extraRotationDeg * math.pi / 180.0).asMap().entries.map((e) => 'P${e.key + 1} ${e.value.toStringAsFixed(2)}').join(', ')})',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: SurveyTheme.fixedGreen,
@@ -4045,6 +4038,7 @@ class MapPageState extends State<MapPage> {
     }
     List<LatLng>? chosen;
     String? chosenPlotNo;
+    String? firstWarning;
     var bestArea = double.infinity;
 
     for (final l in widget.layers.layers) {
@@ -4052,11 +4046,7 @@ class MapPageState extends State<MapPage> {
       final ds = l.compactDataset;
       if (ds != null && !ds.isLocal) {
         final hit = ds.findClosedPlotWithLabel(tap);
-        final warning = ds.plotWarning;
-        if (warning != null && mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(warning)));
-        }
+        firstWarning ??= ds.plotWarning;
         if (hit != null) {
           final a = _polygonAreaSqM(hit.ring);
           if (a > 0 && a < bestArea) {
@@ -4080,6 +4070,10 @@ class MapPageState extends State<MapPage> {
     }
 
     if (chosen == null) {
+      if (firstWarning != null && mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(firstWarning)));
+      }
       if (fromIdleMap) return;
       _safeSetState(() {
         _plotRing = const [];
@@ -6071,9 +6065,13 @@ class MapPageState extends State<MapPage> {
         pts
           ..clear()
           ..addAll(before);
-      _areaEditPts
-        ..clear()
-        ..addAll(pts);
+      if (_tool == 'plot' || (_tool == '' && _plotRing.length >= 3)) {
+        _plotRing = List<LatLng>.of(pts);
+      } else {
+        _measurePts
+          ..clear()
+          ..addAll(pts);
+      }
     });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: const Text('Corner updated'),

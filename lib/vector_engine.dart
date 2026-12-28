@@ -347,7 +347,8 @@ class CompactVectorDataset {
     const nodeCell = 1.6;
     const nodeCellInv = 1.0 / nodeCell;
     int cellKey(int cx, int cy) => ((cx + 32768) * 65536) + (cy + 32768);
-    int edgeKey(int a, int b) => (a < b ? a : b) * 1000000 + (a < b ? b : a);
+    int edgeKey(int a, int b) =>
+        (a < b ? a : b) * 0x100000000 + (a < b ? b : a);
 
     final nodeX = <double>[], nodeY = <double>[];
     final nodeGrid = <int, List<int>>{};
@@ -536,7 +537,7 @@ class CompactVectorDataset {
       final startU = cross >= 0 ? c.u : c.v;
       final startV = cross >= 0 ? c.v : c.u;
       final ringNodes = <int>[startU];
-      final dirSeen = <int>{startU * 1000000 + startV};
+      final dirSeen = <int>{startU * 0x100000000 + startV};
       var prev = startU, curr = startV, closed = false;
 
       for (var step = 0; step < 5000; step++) {
@@ -561,7 +562,8 @@ class CompactVectorDataset {
             nextNode = cand;
           }
         }
-        if (nextNode == null || !dirSeen.add(curr * 1000000 + nextNode)) break;
+        if (nextNode == null || !dirSeen.add(curr * 0x100000000 + nextNode))
+          break;
         prev = curr;
         curr = nextNode;
       }
