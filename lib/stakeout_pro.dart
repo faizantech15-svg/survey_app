@@ -202,7 +202,7 @@ class _BullseyePainter extends CustomPainter {
             ..color = Colors.white);
       return;
     }
-    var p = Offset(-dE, dN) * (r / 0.50);
+    var p = Offset(dE, -dN) * (r / 0.50);
     if (p.distance > r) p = p * (r / p.distance);
     canvas.drawCircle(c + p, 11, Paint()..color = Colors.white);
     canvas.drawCircle(c + p, 6, Paint()..color = SurveyTheme.cyan);
