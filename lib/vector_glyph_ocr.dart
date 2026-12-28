@@ -388,7 +388,7 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
   for (final g in rawGlyphs) {
     if (g.maxDimM < 0.20 || g.wM > 16.0 || g.hM > 16.0) continue;
     if (medDigitSize != null &&
-        (g.maxDimM < medDigitSize * 0.42 || g.maxDimM > medDigitSize * 2.25)) {
+        (g.maxDimM < medDigitSize * 0.35 || g.maxDimM > medDigitSize * 2.15)) {
       continue;
     }
     final minDim = math.min(g.wM, g.hM);
@@ -426,7 +426,7 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
           if (cand.visited || identical(cand, g)) continue;
           if (cand.styleId != g.styleId) continue;
           final sizeRatio = cand.maxDimM / math.max(1e-6, g.maxDimM);
-          if (sizeRatio < 0.55 || sizeRatio > 1.82) continue;
+          if (sizeRatio < 0.35 || sizeRatio > 2.45) continue;
           out.add(cand);
         }
       }
@@ -860,6 +860,7 @@ class _DigitClassifier {
     var blLen = 0.0;
     var brLen = 0.0;
     var topMidLen = 0.0;
+    var centerLen = 0.0;
     var flatBotLen = 0.0;
     var flatTopLen = 0.0;
 
@@ -925,6 +926,7 @@ class _DigitClassifier {
         if (nx < 0.42 && ny < 0.38) blLen += 1.0;
         if (nx > 0.55 && ny < 0.38) brLen += 1.0;
         if (nx >= 0.36 && nx <= 0.64 && ny > 0.78) topMidLen += 1.0;
+        if (nx >= 0.36 && nx <= 0.64 && ny >= 0.36 && ny <= 0.64) centerLen += 1.0;
         if (ny < 0.16) flatBotLen += 1.0;
         if (ny > 0.84) flatTopLen += 1.0;
       }
@@ -957,6 +959,7 @@ class _DigitClassifier {
     final blFrac = blLen * invTotal;
     final brFrac = brLen * invTotal;
     final topMidFrac = topMidLen * invTotal;
+    final centerFrac = centerLen * invTotal;
     final flatBotFrac = flatBotLen * invTotal;
     final flatTopFrac = flatTopLen * invTotal;
     final quadBalanced =
@@ -979,9 +982,10 @@ class _DigitClassifier {
 
       switch (p.ascii) {
         case '0':
-          if (holeCount == 1 && centerHole && quadBalanced) {
+          if (holeCount == 1 && centerHole && quadBalanced && centerFrac <= 0.04) {
             cost -= 0.45;
           } else {
+            if (centerFrac > 0.05) cost += 0.75; // Spiral-center ७ is never '0'.
             if (holeCount == 0) cost += 0.85;
             if (!quadBalanced) cost += 0.65;
             if (holeCount >= 2) cost += 0.55;
@@ -989,16 +993,18 @@ class _DigitClassifier {
           break;
         case '1':
           if (p.isDevanagari) {
-            if (topHole && botFrac < topFrac * 1.15 && blFrac < 0.16) {
-              cost -= 0.35;
+            if (aspect <= 0.46 && blFrac < 0.16) {
+              cost -= 0.42;
+            } else if (topHole && botFrac < topFrac * 1.15 && blFrac < 0.16) {
+              cost -= 0.30;
             }
-            if (aspect >= 0.30 && aspect <= 0.70 && blFrac < 0.18) {
+            if (aspect >= 0.28 && aspect <= 0.62 && blFrac < 0.18) {
               cost -= 0.16;
             }
           } else if (aspect < 0.42) {
-            cost -= 0.30;
+            cost -= 0.34;
           }
-          if (aspect > 0.85) cost += 0.50;
+          if (aspect > 0.80) cost += 0.55;
           if (holeCount >= 2) cost += 0.70;
           break;
         case '2':
@@ -1047,7 +1053,14 @@ class _DigitClassifier {
           break;
         case '6':
           if (p.isDevanagari) {
-            if (leftFrac > rightFrac * 1.15 && trFrac < 0.14) cost -= 0.22;
+            // Bihar ६ is taller with upper-left loop mass; wide bottom-heavy hooks are ८.
+            if (leftFrac > rightFrac * 1.10 &&
+                topFrac >= botFrac * 0.80 &&
+                tlFrac >= 0.16 &&
+                aspect <= 0.88) {
+              cost -= 0.24;
+            }
+            if (botFrac > topFrac * 1.18 || aspect > 0.92) cost += 0.32;
             if (rightFrac > leftFrac * 1.2) cost += 0.45;
           } else {
             if (holeCount == 1 && botHole && !topHole) {
@@ -1066,22 +1079,21 @@ class _DigitClassifier {
             }
             if (holeCount >= 1) cost += 0.55;
           } else {
-            if (holeCount == 0 && !quadBalanced) cost -= 0.22;
-            if (botFrac > topFrac * 1.05) cost -= 0.14;
+            if (centerFrac > 0.04) cost -= 0.28;
+            if (holeCount == 0 && !quadBalanced) cost -= 0.20;
             if (flatTopFrac > 0.28) cost += 0.40;
           }
           break;
         case '8':
           if (p.isDevanagari) {
-            if (!quadBalanced &&
-                (trFrac < 0.22 || brFrac < 0.18) &&
-                leftFrac > 0.24) {
-              cost -= 0.32;
+            // Bihar ८: bottom-heavy wide curved hook (open top-right, low top-left vs bottom).
+            if (botFrac >= topFrac * 1.10 && trFrac < 0.22 && leftFrac >= 0.22) {
+              cost -= 0.40;
             }
-            if (holeCount == 0 && leftFrac > 0.26 && botFrac > 0.24) {
+            if (aspect >= 0.78 && holeCount == 0 && trFrac < 0.22) {
               cost -= 0.20;
             }
-            if (quadBalanced && holeCount == 1 && centerHole) {
+            if (quadBalanced && holeCount == 1 && centerHole && centerFrac <= 0.04) {
               cost += 0.45;
             }
           } else {
@@ -1093,12 +1105,13 @@ class _DigitClassifier {
           }
           break;
         case '9':
-          if (holeCount == 1 && topHole && !botHole) {
+          if (aspect < 0.44 && blFrac < 0.16) cost += 0.35; // Narrow stem is '१'.
+          if (holeCount == 1 && topHole && !botHole && aspect >= 0.46) {
             cost -= 0.32;
           } else if (botHole && !topHole) {
             cost += 0.50;
           }
-          if (topFrac > botFrac * 1.15) cost -= 0.10;
+          if (topFrac > botFrac * 1.15 && aspect >= 0.46) cost -= 0.10;
           break;
       }
 
@@ -1436,6 +1449,9 @@ class _DigitClassifier {
         ]),
         _makeProto('8', '८', true, [
           [0.36, 0.92, 0.16, 0.54, 0.22, 0.16, 0.54, 0.06, 0.86, 0.26, 0.76, 0.48]
+        ]),
+        _makeProto('8', '८', true, [
+          [0.54, 0.88, 0.22, 0.62, 0.14, 0.26, 0.44, 0.06, 0.88, 0.22, 0.76, 0.44]
         ]),
         _makeProto('8', '८', true, [
           [0.54, 0.68, 0.38, 0.92, 0.18, 0.76, 0.36, 0.58, 0.54, 0.68, 0.20, 0.36, 0.36, 0.08, 0.78, 0.14, 0.88, 0.36]

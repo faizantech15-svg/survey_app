@@ -682,23 +682,53 @@ class KhesraSearchEngine {
           mx,
           my,
           eps: tryEps,
-          minMajorSize: math.max(20, n ~/ 30),
+          minMajorSize: math.max(25, n ~/ 25),
         );
         final cnt = _countClusters(candidate);
-        if (cnt >= 2 && cnt <= 16) {
+        if (cnt >= 2 && cnt <= 12 && cnt > majorCount) {
           bestLabels = candidate;
           majorCount = cnt;
-          break;
+          if (cnt >= 5) break;
         }
       }
     }
 
-    // Level 4: Seamless mosaic fallback using low-number (1..65) Mauza reset anchors.
-    if (majorCount == 1 && n > 1200 && spanM > 1800.0) {
-      final seedSplit = _clusterByLowNumberSeeds(items, mx, my);
-      if (seedSplit != null) {
-        bestLabels = seedSplit;
+    // Level 4: Sub-split any oversized contiguous cluster (> 400 plots & > 1.4 km)
+    // using low-number (1..65) Mauza reset anchor seeds.
+    if (n >= 900 && spanM > 1400.0 && majorCount < 5) {
+      final finalOut = List<int>.from(bestLabels);
+      var nextCid = majorCount;
+      for (var cid = 0; cid < majorCount; cid++) {
+        final subIdx = <int>[
+          for (var i = 0; i < n; i++)
+            if (bestLabels[i] == cid) i,
+        ];
+        if (subIdx.length < 400) continue;
+        var sMinX = double.infinity;
+        var sMaxX = double.negativeInfinity;
+        var sMinY = double.infinity;
+        var sMaxY = double.negativeInfinity;
+        for (final i in subIdx) {
+          if (mx[i] < sMinX) sMinX = mx[i];
+          if (mx[i] > sMaxX) sMaxX = mx[i];
+          if (my[i] < sMinY) sMinY = my[i];
+          if (my[i] > sMaxY) sMaxY = my[i];
+        }
+        if (math.max(sMaxX - sMinX, sMaxY - sMinY) < 1200.0) continue;
+
+        final subItems = [for (final i in subIdx) items[i]];
+        final subMx = [for (final i in subIdx) mx[i]];
+        final subMy = [for (final i in subIdx) my[i]];
+        final subSplit = _clusterByLowNumberSeeds(subItems, subMx, subMy);
+        if (subSplit != null && _countClusters(subSplit) >= 2) {
+          for (var k = 0; k < subIdx.length; k++) {
+            final localC = subSplit[k];
+            finalOut[subIdx[k]] = localC == 0 ? cid : (nextCid + localC - 1);
+          }
+          nextCid += _countClusters(subSplit) - 1;
+        }
       }
+      bestLabels = _renumberDense(finalOut);
     }
 
     return bestLabels;
