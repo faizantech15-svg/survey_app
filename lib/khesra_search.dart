@@ -528,7 +528,8 @@ class KhesraSearchEngine {
           if (h.layer == layer) h,
       ];
       final localCids = _clusterLayerPoints(
-        [for (final idx in indices) rawItems[idx].latLng],
+        layer,
+        [for (final idx in indices) rawItems[idx]],
         layerHeaders,
       );
       var maxLocal = -1;
@@ -579,18 +580,19 @@ class KhesraSearchEngine {
   }
 
   static List<int> _clusterLayerPoints(
-    List<LatLng> points,
+    MapLayer layer,
+    List<_RawKhesraItem> items,
     List<_MauzaHeader> headers,
   ) {
-    final n = points.length;
+    final n = items.length;
     if (n == 0) return const [];
     if (n == 1) return const [0];
 
     var sumLat = 0.0;
     var sumLon = 0.0;
-    for (final p in points) {
-      sumLat += p.latitude;
-      sumLon += p.longitude;
+    for (final it in items) {
+      sumLat += it.latLng.latitude;
+      sumLon += it.latLng.longitude;
     }
     final refLat = sumLat / n;
     final refLon = sumLon / n;
@@ -606,8 +608,9 @@ class KhesraSearchEngine {
     var maxMy = double.negativeInfinity;
 
     for (var i = 0; i < n; i++) {
-      final x = (points[i].longitude - refLon) * mPerDegLon;
-      final y = (points[i].latitude - refLat) * mPerDegLat;
+      final p = items[i].latLng;
+      final x = (p.longitude - refLon) * mPerDegLon;
+      final y = (p.latitude - refLat) * mPerDegLat;
       mx[i] = x;
       my[i] = y;
       if (x < minMx) minMx = x;
@@ -616,19 +619,8 @@ class KhesraSearchEngine {
       if (y > maxMy) maxMy = y;
     }
 
-    final dMed = _medianNearestNeighborM(mx, my);
-    final minMajorSize = (n * 0.015).round().clamp(5, 25);
-
-    final baseEps = (dMed * 4.2).clamp(160.0, 280.0);
-    var bestLabels = _clusterWithMajorFilter(
-      mx,
-      my,
-      eps: baseEps,
-      minMajorSize: minMajorSize,
-    );
-    var majorCount = _countClusters(bestLabels);
-
-    if (majorCount == 1 && headers.length >= 2) {
+    // Level 1: Explicit Mauza text headers.
+    if (headers.length >= 2) {
       final hMx = [
         for (final h in headers) (h.latLng.longitude - refLon) * mPerDegLon
       ];
@@ -653,18 +645,44 @@ class KhesraSearchEngine {
       return _renumberDense(out);
     }
 
+    // Level 2: Enclosing village-scale closed polygons inside the CAD dataset.
+    final polySplit = _clusterByEnclosingVillagePolygons(
+      layer,
+      items,
+      mx,
+      my,
+      refLat,
+      refLon,
+      mPerDegLat,
+      mPerDegLon,
+    );
+    if (polySplit != null) return polySplit;
+
+    // Level 3: Spatial gap & fine density-valley clustering.
+    final dMed = _medianNearestNeighborM(mx, my);
+    final minMajorSize = (n * 0.015).round().clamp(5, 25);
+    final baseEps = (dMed * 4.2).clamp(140.0, 260.0);
+    var bestLabels = _clusterWithMajorFilter(
+      mx,
+      my,
+      eps: baseEps,
+      minMajorSize: minMajorSize,
+    );
+    var majorCount = _countClusters(bestLabels);
+
     final spanM = math.max(maxMx - minMx, maxMy - minMy);
-    if (majorCount == 1 && n >= 80 && spanM > 1400.0) {
+    if (majorCount == 1 && n >= 80 && spanM > 1000.0) {
       for (final tryEps in [
-        math.max(115.0, dMed * 3.0),
-        math.max(95.0, dMed * 2.3),
+        math.max(95.0, dMed * 3.0),
+        math.max(70.0, dMed * 2.4),
+        math.max(55.0, dMed * 2.0),
       ]) {
-        if (tryEps >= baseEps - 10.0) continue;
+        if (tryEps >= baseEps - 8.0) continue;
         final candidate = _clusterWithMajorFilter(
           mx,
           my,
           eps: tryEps,
-          minMajorSize: math.max(12, minMajorSize),
+          minMajorSize: math.max(20, n ~/ 30),
         );
         final cnt = _countClusters(candidate);
         if (cnt >= 2 && cnt <= 16) {
@@ -675,120 +693,260 @@ class KhesraSearchEngine {
       }
     }
 
-    // For contiguous dense multi-Mauza CAD sheets (> 1500 plots), split along
-    // low-density boundary valleys between sheet interiors.
-    if (majorCount == 1 && n > 1500) {
-      final valleySplit = _splitContiguousByDensityValleys(mx, my);
-      if (valleySplit != null) {
-        bestLabels = valleySplit;
+    // Level 4: Seamless mosaic fallback using low-number (1..65) Mauza reset anchors.
+    if (majorCount == 1 && n > 1200 && spanM > 1800.0) {
+      final seedSplit = _clusterByLowNumberSeeds(items, mx, my);
+      if (seedSplit != null) {
+        bestLabels = seedSplit;
       }
     }
 
     return bestLabels;
   }
 
-  static List<int>? _splitContiguousByDensityValleys(
+  static List<int>? _clusterByEnclosingVillagePolygons(
+    MapLayer layer,
+    List<_RawKhesraItem> items,
+    List<double> mx,
+    List<double> my,
+    double refLat,
+    double refLon,
+    double mPerDegLat,
+    double mPerDegLon,
+  ) {
+    final cds = layer.compactDataset;
+    if (cds == null || cds.lod0.lineCount == 0) return null;
+    final n = items.length;
+    final lineCount = cds.lod0.lineCount;
+    final verts = cds.lod0.vertices;
+    final starts = cds.lod0.lineStarts;
+    final bounds = cds.lineBounds;
+    final closedFlags = cds.closedFlags;
+
+    final polys = <({
+      double minX,
+      double minY,
+      double maxX,
+      double maxY,
+      double areaSqM,
+      List<double> pts,
+    })>[];
+
+    for (var id = 0; id < lineCount; id++) {
+      final s = starts[id];
+      final e = starts[id + 1];
+      if (e - s < 4) continue;
+      final isClosed = (id < closedFlags.length && closedFlags[id] == 1) ||
+          ((verts[s * 2] - verts[(e - 1) * 2]).abs() < 1e-4 &&
+              (verts[s * 2 + 1] - verts[(e - 1) * 2 + 1]).abs() < 1e-4);
+      if (!isClosed) continue;
+
+      final bo = id * 4;
+      var minPx = double.infinity;
+      var minPy = double.infinity;
+      var maxPx = double.negativeInfinity;
+      var maxPy = double.negativeInfinity;
+      final pts = <double>[];
+
+      if (!cds.isLocal) {
+        final wM = (bounds[bo + 2] - bounds[bo]) * mPerDegLon;
+        final hM = (bounds[bo + 3] - bounds[bo + 1]) * mPerDegLat;
+        if (wM < 120.0 || hM < 120.0 || wM > 8000.0 || hM > 8000.0) continue;
+        for (var v = s; v < e; v++) {
+          final x = (verts[v * 2] - refLon) * mPerDegLon;
+          final y = (verts[v * 2 + 1] - refLat) * mPerDegLat;
+          pts.add(x);
+          pts.add(y);
+          if (x < minPx) minPx = x;
+          if (x > maxPx) maxPx = x;
+          if (y < minPy) minPy = y;
+          if (y > maxPy) maxPy = y;
+        }
+      } else {
+        for (var v = s; v < e; v++) {
+          final ll = _previewDxfToLatLng(
+            layer,
+            Offset(verts[v * 2], verts[v * 2 + 1]),
+          );
+          if (ll == null) continue;
+          final x = (ll.longitude - refLon) * mPerDegLon;
+          final y = (ll.latitude - refLat) * mPerDegLat;
+          pts.add(x);
+          pts.add(y);
+          if (x < minPx) minPx = x;
+          if (x > maxPx) maxPx = x;
+          if (y < minPy) minPy = y;
+          if (y > maxPy) maxPy = y;
+        }
+        final wM = maxPx - minPx;
+        final hM = maxPy - minPy;
+        if (wM < 120.0 || hM < 120.0 || wM > 8000.0 || hM > 8000.0) continue;
+      }
+
+      if (pts.length < 8) continue;
+      var area2 = 0.0;
+      final cnt = pts.length ~/ 2;
+      for (var i = 0; i < cnt; i++) {
+        final j = (i + 1) % cnt;
+        area2 += pts[i * 2] * pts[j * 2 + 1] - pts[j * 2] * pts[i * 2 + 1];
+      }
+      final areaSqM = area2.abs() * 0.5;
+      if (areaSqM < 15000.0 || areaSqM > 40000000.0) continue;
+      polys.add((
+        minX: minPx,
+        minY: minPy,
+        maxX: maxPx,
+        maxY: maxPy,
+        areaSqM: areaSqM,
+        pts: pts,
+      ));
+      if (polys.length >= 64) break;
+    }
+
+    if (polys.length < 2) return null;
+    polys.sort((a, b) => a.areaSqM.compareTo(b.areaSqM));
+
+    bool pointInPoly(double px, double py, List<double> pts) {
+      var inside = false;
+      final cnt = pts.length ~/ 2;
+      for (var i = 0, j = cnt - 1; i < cnt; j = i++) {
+        final ax = pts[i * 2];
+        final ay = pts[i * 2 + 1];
+        final bx = pts[j * 2];
+        final by = pts[j * 2 + 1];
+        if ((ay > py) != (by > py) &&
+            px < (bx - ax) * (py - ay) / (by - ay) + ax) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    }
+
+    final owners = List<int>.filled(n, -1);
+    final counts = List<int>.filled(polys.length, 0);
+    for (var i = 0; i < n; i++) {
+      final px = mx[i];
+      final py = my[i];
+      for (var p = 0; p < polys.length; p++) {
+        final poly = polys[p];
+        if (px < poly.minX ||
+            px > poly.maxX ||
+            py < poly.minY ||
+            py > poly.maxY) {
+          continue;
+        }
+        if (pointInPoly(px, py, poly.pts)) {
+          owners[i] = p;
+          counts[p]++;
+          break;
+        }
+      }
+    }
+
+    final minOwn = math.max(25, n ~/ 30);
+    final validPolys = <int>[
+      for (var p = 0; p < polys.length; p++)
+        if (counts[p] >= minOwn) p,
+    ];
+    if (validPolys.length < 2 || validPolys.length > 16) return null;
+
+    var covered = 0;
+    for (final p in validPolys) {
+      covered += counts[p];
+    }
+    if (covered < n * 0.40) return null;
+
+    final validSet = validPolys.toSet();
+    final out = List<int>.filled(n, 0);
+    for (var i = 0; i < n; i++) {
+      final o = owners[i];
+      if (o >= 0 && validSet.contains(o)) {
+        out[i] = o;
+        continue;
+      }
+      var bestP = validPolys.first;
+      var bestD2 = double.infinity;
+      for (final p in validPolys) {
+        final poly = polys[p];
+        final cx = (poly.minX + poly.maxX) * 0.5;
+        final cy = (poly.minY + poly.maxY) * 0.5;
+        final dx = mx[i] - cx;
+        final dy = my[i] - cy;
+        final d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestP = p;
+        }
+      }
+      out[i] = bestP;
+    }
+    return _renumberDense(out);
+  }
+
+  static List<int>? _clusterByLowNumberSeeds(
+    List<_RawKhesraItem> items,
     List<double> mx,
     List<double> my,
   ) {
-    final n = mx.length;
-    for (final cellM in const [180.0, 140.0]) {
-      final cellCounts = <int, int>{};
-      final cellCoords = <int, (int, int)>{};
-      final itemCells = List<int>.filled(n, 0);
-
-      for (var i = 0; i < n; i++) {
-        final gx = (mx[i] / cellM).floor();
-        final gy = (my[i] / cellM).floor();
-        final key = Object.hash(gx, gy);
-        itemCells[i] = key;
-        cellCounts[key] = (cellCounts[key] ?? 0) + 1;
-        cellCoords[key] = (gx, gy);
+    final n = items.length;
+    final lowIndices = <int>[];
+    for (var i = 0; i < n; i++) {
+      final numVal = int.tryParse(items[i].plotNum);
+      if (numVal != null && numVal >= 1 && numVal <= 65) {
+        lowIndices.add(i);
       }
-
-      final countsList = cellCounts.values.toList()..sort();
-      if (countsList.length < 12) continue;
-      final medCell = countsList[countsList.length ~/ 2];
-      final coreMin = math.max(3, (medCell * 0.45).ceil());
-
-      final coreCells = <int>{
-        for (final e in cellCounts.entries)
-          if (e.value >= coreMin) e.key,
-      };
-      if (coreCells.length < 6) continue;
-
-      final cellCluster = <int, int>{};
-      var nextCid = 0;
-      final queue = <int>[];
-      for (final startKey in coreCells) {
-        if (cellCluster.containsKey(startKey)) continue;
-        final cid = nextCid++;
-        cellCluster[startKey] = cid;
-        queue.add(startKey);
-        while (queue.isNotEmpty) {
-          final curr = queue.removeLast();
-          final (gx, gy) = cellCoords[curr]!;
-          for (var dx = -1; dx <= 1; dx++) {
-            for (var dy = -1; dy <= 1; dy++) {
-              final nb = Object.hash(gx + dx, gy + dy);
-              if (!coreCells.contains(nb) || cellCluster.containsKey(nb)) {
-                continue;
-              }
-              cellCluster[nb] = cid;
-              queue.add(nb);
-            }
-          }
-        }
-      }
-
-      if (nextCid < 2 || nextCid > 12) continue;
-
-      // Measure cluster sizes and assign sparse boundary cells to nearest core.
-      final clusterSizes = List<int>.filled(nextCid, 0);
-      final sumX = List<double>.filled(nextCid, 0.0);
-      final sumY = List<double>.filled(nextCid, 0.0);
-      for (var i = 0; i < n; i++) {
-        final cid = cellCluster[itemCells[i]];
-        if (cid == null) continue;
-        clusterSizes[cid]++;
-        sumX[cid] += mx[i];
-        sumY[cid] += my[i];
-      }
-
-      final minValid = math.max(40, n ~/ 25);
-      final validCids = <int>[
-        for (var c = 0; c < nextCid; c++)
-          if (clusterSizes[c] >= minValid) c,
-      ];
-      if (validCids.length < 2) continue;
-
-      final out = List<int>.filled(n, 0);
-      for (var i = 0; i < n; i++) {
-        final cid = cellCluster[itemCells[i]];
-        if (cid != null && clusterSizes[cid] >= minValid) {
-          out[i] = cid;
-          continue;
-        }
-        var bestC = validCids.first;
-        var bestD2 = double.infinity;
-        for (final vc in validCids) {
-          final cx = sumX[vc] / clusterSizes[vc];
-          final cy = sumY[vc] / clusterSizes[vc];
-          final dx = mx[i] - cx;
-          final dy = my[i] - cy;
-          final d2 = dx * dx + dy * dy;
-          if (d2 < bestD2) {
-            bestD2 = d2;
-            bestC = vc;
-          }
-        }
-        out[i] = bestC;
-      }
-      return _renumberDense(out);
     }
-    return null;
-  }
+    if (lowIndices.length < 8) return null;
 
+    final lMx = [for (final i in lowIndices) mx[i]];
+    final lMy = [for (final i in lowIndices) my[i]];
+    final raw = _connectedComponentsGrid(lMx, lMy, 320.0);
+    final groups = <int, List<int>>{};
+    for (var k = 0; k < raw.length; k++) {
+      (groups[raw[k]] ??= []).add(k);
+    }
+
+    final anchors = <({double x, double y})>[];
+    for (final g in groups.values) {
+      if (g.length < 3) continue;
+      var sx = 0.0;
+      var sy = 0.0;
+      for (final k in g) {
+        sx += lMx[k];
+        sy += lMy[k];
+      }
+      final cx = sx / g.length;
+      final cy = sy / g.length;
+      var tooClose = false;
+      for (final a in anchors) {
+        final dx = a.x - cx;
+        final dy = a.y - cy;
+        if (dx * dx + dy * dy < 450.0 * 450.0) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (!tooClose) anchors.add((x: cx, y: cy));
+    }
+
+    if (anchors.length < 2 || anchors.length > 12) return null;
+    final out = List<int>.filled(n, 0);
+    for (var i = 0; i < n; i++) {
+      var bestA = 0;
+      var bestD2 = double.infinity;
+      for (var a = 0; a < anchors.length; a++) {
+        final dx = mx[i] - anchors[a].x;
+        final dy = my[i] - anchors[a].y;
+        final d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestA = a;
+        }
+      }
+      out[i] = bestA;
+    }
+    return _renumberDense(out);
+  }
   static double _medianNearestNeighborM(List<double> mx, List<double> my) {
     final n = mx.length;
     if (n < 2) return 35.0;

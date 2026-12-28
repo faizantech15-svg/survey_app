@@ -77,7 +77,7 @@ class HybridKhesraOcr {
     CompactVectorDataset ds,
     List<VectorGlyphLocalHit> hits, {
     double? metersPerLocalUnit,
-    int maxPatches = 90,
+    int maxPatches = 180,
   }) async {
     final cached = _verifiedVectorCache[ds];
     if (cached != null) return cached;
@@ -212,15 +212,22 @@ class HybridKhesraOcr {
     final spanY = math.max(bh, bw * 0.6) + queryPad * 1.2;
     final scale = math.min((width * 0.72) / spanX, (height * 0.68) / spanY);
 
-    final paint = ui.Paint()
+    final strokePaint = ui.Paint()
       ..color = const ui.Color(0xFF000000)
       ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 3.2
+      ..strokeWidth = 3.0
       ..strokeCap = ui.StrokeCap.round
       ..strokeJoin = ui.StrokeJoin.round;
+    final fillPaint = ui.Paint()
+      ..color = const ui.Color(0xFF000000)
+      ..style = ui.PaintingStyle.fill;
+    final fillPath = ui.Path()..fillType = ui.PathFillType.evenOdd;
+    final strokePath = ui.Path();
 
     final maxBoundaryAllowed = maxDim * 2.6;
     var drawn = 0;
+    var hasFilled = false;
+    var hasStroked = false;
     for (final id in ids) {
       if (id < 0 || id + 1 >= starts.length) continue;
       final bo = id * 4;
@@ -232,7 +239,19 @@ class HybridKhesraOcr {
       final e = starts[id + 1];
       if (e - s < 2) continue;
 
-      final path = ui.Path();
+      final fx = verts[s * 2];
+      final fy = verts[s * 2 + 1];
+      final lx = verts[(e - 1) * 2];
+      final ly = verts[(e - 1) * 2 + 1];
+      final isClosed = (id < ds.closedFlags.length && ds.closedFlags[id] == 1) ||
+          (e - s >= 6 && (fx - lx).abs() < maxDim * 0.08 && (fy - ly).abs() < maxDim * 0.08);
+      final target = isClosed ? fillPath : strokePath;
+      if (isClosed) {
+        hasFilled = true;
+      } else {
+        hasStroked = true;
+      }
+
       for (var v = s; v < e; v++) {
         final dx = verts[v * 2] - h.cx;
         final dy = verts[v * 2 + 1] - h.cy;
@@ -241,14 +260,16 @@ class HybridKhesraOcr {
         final sx = width * 0.5 + rx * scale;
         final sy = height * 0.5 - ry * scale;
         if (v == s) {
-          path.moveTo(sx, sy);
+          target.moveTo(sx, sy);
         } else {
-          path.lineTo(sx, sy);
+          target.lineTo(sx, sy);
         }
       }
-      canvas.drawPath(path, paint);
+      if (isClosed) target.close();
       drawn++;
     }
+    if (hasFilled) canvas.drawPath(fillPath, fillPaint);
+    if (hasStroked) canvas.drawPath(strokePath, strokePaint);
 
     if (drawn == 0) {
       rec.endRecording().dispose();
