@@ -4084,10 +4084,11 @@ class MapPageState extends State<MapPage> {
       return;
     }
     final cleanRing = SurveyAI.cleanJitterVertices(_normalizeRing(chosen));
-    SurveyAI.validateAndReportPlot(cleanRing, bestArea, plotNo: chosenPlotNo);
+    final cleanArea = _polygonAreaSqM(cleanRing);
+    SurveyAI.validateAndReportPlot(cleanRing, cleanArea, plotNo: chosenPlotNo);
     _safeSetState(() {
       _plotRing = cleanRing;
-      _plotSqM = bestArea;
+      _plotSqM = cleanArea;
       _plotNumber = chosenPlotNo;
     });
   }

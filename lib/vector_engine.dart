@@ -280,7 +280,7 @@ class CompactVectorDataset {
       if (id < 0 || id + 1 >= starts.length) continue;
       final s = starts[id], e = starts[id + 1];
       if (e - s < 3) continue;
-      final isClosed = closedFlags[id] == 1 ||
+      final isClosed = (id < closedFlags.length && closedFlags[id] == 1) ||
           _approxSame(verts[s * 2], verts[s * 2 + 1], verts[(e - 1) * 2],
               verts[(e - 1) * 2 + 1]);
       if (!isClosed) continue;
@@ -823,6 +823,7 @@ class CompactVectorDataset {
       styles: styles,
       styleIds: styleIds,
       closedFlags: closedFlags,
+      importWarnings: importWarnings,
       lod0: newLod0,
       lod1: newLod1,
       lod2: newLod2,
