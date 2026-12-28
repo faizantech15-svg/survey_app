@@ -548,7 +548,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         if (path.isEmpty) continue;
         final file = File(path);
         if (!await file.exists()) {
-          continue;
+          throw StateError('Missing layer file for backup: $path');
         }
         final attachmentId = 'layers/$i/${p.basename(path)}';
         item['archiveAttachment'] = attachmentId;
@@ -556,6 +556,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
     }
     final photoRaw = prefs.getString('photo_records_$project') ?? '[]';
+    var serializedPhotos = photoRaw;
     try {
       final photoRows = jsonDecode(photoRaw);
       if (photoRows is List) {
@@ -568,7 +569,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           if (path.isEmpty) continue;
           final file = File(path);
           if (!await file.exists()) {
-            continue;
+            throw StateError('Missing photo file for backup: $path');
           }
           final attachmentId = 'photos/$i/${p.basename(path)}';
           row['archiveAttachment'] = attachmentId;
@@ -580,7 +581,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             attachments[sidecarId] = sidecar.path;
           }
         }
+        serializedPhotos = jsonEncode(photoRows);
       }
+    } on StateError {
+      rethrow;
     } catch (_) {
       throw FormatException('Photo records are invalid for project $project');
     }
@@ -599,7 +603,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       },
       'layers': layerRecords,
       'recordedFeatures': prefs.getString('recorded_features_$project') ?? '[]',
-      'photos': prefs.getString('photo_records_$project') ?? '[]',
+      'photos': serializedPhotos,
       'calibration': {
         for (final key in [
           'cal_de_$project',
@@ -3210,7 +3214,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               Navigator.pop(ctx);
               final prefs = await SharedPreferences.getInstance();
               final exists = prefs.containsKey('pts_$name');
-              ctrl.dispose();
               await _openSurvey(name);
               _toast(
                 exists
@@ -3223,7 +3226,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ),
         ],
       ),
-    );
+    ).then((_) => ctrl.dispose());
   }
 
   // Each survey keeps its own points.
@@ -5769,7 +5772,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   _mapTool = 'stakeout';
                   _tabIndex = 2;
                 });
-                sideDistCtrl.dispose();
                 Navigator.pop(ctx);
                 _speak('COGO target set.');
               },
@@ -5778,7 +5780,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ],
         ),
       ),
-    );
+    ).then((_) => sideDistCtrl.dispose());
   }
 
   void _openImportSheet() {
