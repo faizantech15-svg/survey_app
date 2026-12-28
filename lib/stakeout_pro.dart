@@ -68,8 +68,8 @@ class _StakeoutProState extends State<StakeoutPro> {
         : (d < 72 ? '< 1 min' : '${(d / 72).ceil()} min');
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 6, 14, 6),
-      decoration: SurveyTheme.glassPanel(
-          color: const Color(0xF2090E16), radius: 32),
+      decoration:
+          SurveyTheme.glassPanel(color: const Color(0xF2090E16), radius: 32),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -85,8 +85,8 @@ class _StakeoutProState extends State<StakeoutPro> {
           if (_dE != null && _dN != null) ...[
             Transform.rotate(
               angle: math.atan2(_dE!, _dN!),
-              child: const Icon(Icons.arrow_upward,
-                  size: 28, color: Colors.white),
+              child:
+                  const Icon(Icons.arrow_upward, size: 28, color: Colors.white),
             ),
             const SizedBox(width: 8),
           ],
@@ -107,8 +107,7 @@ class _StakeoutProState extends State<StakeoutPro> {
                         '${(d * 3.280839895).toStringAsFixed(1)} ft  •  '
                         '${SurveyUnits.jaribKadi(d)}',
                         style: const TextStyle(
-                            fontSize: 12.5,
-                            color: SurveyTheme.textSecondary)),
+                            fontSize: 12.5, color: SurveyTheme.textSecondary)),
                   ),
               ],
             ),

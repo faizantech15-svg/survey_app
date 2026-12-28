@@ -185,7 +185,8 @@ class CompactVectorDataset {
       final hash = (qx * 73856093) ^ (qy * 19349663);
       if (!seen.add(hash)) return;
       // Planar UTM meters (Bihar Zone 45N) for exact survey-distance parity.
-      final d = SurveySettings.utmDistanceMeters(from.latitude, from.longitude, lat, lon);
+      final d = SurveySettings.utmDistanceMeters(
+          from.latitude, from.longitude, lat, lon);
       if (!d.isFinite || d > limitM) return;
       if (bestDist.length == count && d >= bestDist.last) return;
       var pos = bestDist.length;
@@ -1016,8 +1017,8 @@ Future<CompactVectorDataset> parseVectorPathIsolate({
   });
   final ds = CompactVectorDataset.fromTransfer(transfer);
   if (File(path).lengthSync() > ProjectArchive.maxSingleAttachmentBytes) {
-    SurveyAI.warn('Backup Warning',
-        'File is over 128 MB: this project backup will fail.',
+    SurveyAI.warn(
+        'Backup Warning', 'File is over 128 MB: this project backup will fail.',
         source: 'Import');
   }
   for (final w in ds.importWarnings) {
@@ -2605,7 +2606,7 @@ CompactVectorDataset _finalizeCompactDataset({
   required List<String> labelTexts,
   required _I32Buf labelColors,
 }) {
-bool nearOrigin(double x, double y) => x.abs() <= 1000.0 && y.abs() <= 1000.0;
+  bool nearOrigin(double x, double y) => x.abs() <= 1000.0 && y.abs() <= 1000.0;
   bool midBand(double x, double y) =>
       !nearOrigin(x, y) && x.abs() <= 10000.0 && y.abs() <= 10000.0;
   bool farFromOrigin(double x, double y) =>
@@ -2639,8 +2640,10 @@ bool nearOrigin(double x, double y) => x.abs() <= 1000.0 && y.abs() <= 1000.0;
 
   // Only drop near-(0,0) CAD artifacts when there is an empty gap between
   // (0,0) and far projected coordinates (midCount < 8).
-  final dropNearOrigin =
-      midCount < 8 && farCount >= 8 && origCount > 0 && farCount >= origCount * 3;
+  final dropNearOrigin = midCount < 8 &&
+      farCount >= 8 &&
+      origCount > 0 &&
+      farCount >= origCount * 3;
   var minX = double.infinity, minY = double.infinity;
   var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
   void visit(double x, double y) {
@@ -5277,13 +5280,12 @@ class _CompactVectorPainter extends CustomPainter {
       final pxH = (by1 - by0) * scale360;
       final isMoving = SurveyPerfGuardian.labelsDeferred.value;
       final effectiveSkip = isMoving
-        ? 8.0
-        : (zoom < 14.0
-            ? 6.0
-            : (zoom < 16.0
-                ? 3.0
-                : (zoom < 17.5 ? 1.5 : 0.0)));
-      if (effectiveSkip > 0.0 && pxW < effectiveSkip && pxH < effectiveSkip) continue;
+          ? 8.0
+          : (zoom < 14.0
+              ? 6.0
+              : (zoom < 16.0 ? 3.0 : (zoom < 17.5 ? 1.5 : 0.0)));
+      if (effectiveSkip > 0.0 && pxW < effectiveSkip && pxH < effectiveSkip)
+        continue;
 
       final styleIdx = id < styleIds.length ? styleIds[id] : 0;
       final style = styleIdx < styles.length ? styles[styleIdx] : styles.first;

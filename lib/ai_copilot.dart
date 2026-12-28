@@ -241,7 +241,8 @@ class Geometry {
 class Reply {
   Reply(this.text, [this.action]);
   final String text;
-  final String? action; // cogo | cal | dxf | ntrip | khesra:<num> | stakeout | export_report
+  final String?
+      action; // cogo | cal | dxf | ntrip | khesra:<num> | stakeout | export_report
 }
 
 class CopilotAlert {
@@ -652,7 +653,8 @@ class CloudAnswerResult {
 List<String> _geminiModelCandidates() {
   final configured = SurveySettings.aiCloudModel.trim();
   final list = <String>[
-    if (configured.startsWith('gemini-') && configured != 'gemini-3.5-flash-lite')
+    if (configured.startsWith('gemini-') &&
+        configured != 'gemini-3.5-flash-lite')
       configured,
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
@@ -785,10 +787,10 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
           );
         }
         final j = jsonDecode(utf8.decode(bodyBytes.takeBytes()));
-        final text = ((j['candidates']?[0]?['content']?['parts'] as List?) ??
-                const [])
-            .map((part) => part['text'] ?? '')
-            .join();
+        final text =
+            ((j['candidates']?[0]?['content']?['parts'] as List?) ?? const [])
+                .map((part) => part['text'] ?? '')
+                .join();
         if (text.trim().isEmpty) {
           return CloudAnswerResult(
             errorReason: hi
@@ -1180,10 +1182,9 @@ class _CopilotSheetState extends State<CopilotSheet> {
                             ? null
                             : TextButton(
                                 onPressed: () => widget.onAction(m.action!),
-                                child: Text(
-                                    m.action!.startsWith('khesra:')
-                                        ? 'ज़ूम करें'
-                                        : 'Open')),
+                                child: Text(m.action!.startsWith('khesra:')
+                                    ? 'ज़ूम करें'
+                                    : 'Open')),
                       ),
                     ),
                 ]),

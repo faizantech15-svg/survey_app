@@ -823,7 +823,8 @@ class VectorSegmentIndex {
             final cx = (x1 + x2) / 2 - dy * h, cy = (y1 + y2) / 2 + dx * h;
             final r = math.sqrt((x1 - cx) * (x1 - cx) + (y1 - cy) * (y1 - cy));
             final a0 = atan2(y1 - cy, x1 - cx);
-            final steps = math.max(2, math.min(144, (theta.abs() / (math.pi / 24)).ceil()));
+            final steps = math.max(
+                2, math.min(144, (theta.abs() / (math.pi / 24)).ceil()));
             for (var t = 1; t < steps; t++) {
               final angle = a0 + theta * t / steps;
               recordPoint(cx + r * cos(angle), cy + r * sin(angle));

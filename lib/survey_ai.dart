@@ -1523,7 +1523,8 @@ class SurveyCloudAi {
 
   static Future<String> explain(SurveyDiagnostic d) async {
     if (!enabled) {
-      return SurveyCoPilot.t('Cloud AI अभी बंद है (Settings में जाकर चालू करें)',
+      return SurveyCoPilot.t(
+          'Cloud AI अभी बंद है (Settings में जाकर चालू करें)',
           'Cloud AI is off (Settings → AI Co-Pilot)');
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
@@ -1576,7 +1577,8 @@ class SurveyCloudAi {
       }
       return SurveyCoPilot.t('कोई जवाब नहीं मिला', 'No answer received');
     } catch (_) {
-      return SurveyCoPilot.t('Cloud AI से संपर्क नहीं हो पा रहा, कृपया इंटरनेट जाँचें',
+      return SurveyCoPilot.t(
+          'Cloud AI से संपर्क नहीं हो पा रहा, कृपया इंटरनेट जाँचें',
           'Cloud AI unavailable (check internet)');
     } finally {
       client.close(force: true);

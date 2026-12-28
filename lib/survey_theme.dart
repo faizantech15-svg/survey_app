@@ -147,7 +147,8 @@ class SurveyTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: day ? dayBg : bgElevated,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: day ? dayBorder : border),
@@ -167,7 +168,8 @@ class SurveyTheme {
           foregroundColor: day ? Colors.white : const Color(0xFF061019),
           minimumSize: const Size(48, 46),
           textStyle: const TextStyle(fontWeight: FontWeight.w700),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -176,7 +178,8 @@ class SurveyTheme {
           foregroundColor: day ? Colors.white : const Color(0xFF061019),
           minimumSize: const Size(48, 46),
           textStyle: const TextStyle(fontWeight: FontWeight.w700),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -184,7 +187,8 @@ class SurveyTheme {
           foregroundColor: day ? dayTextPrimary : textPrimary,
           minimumSize: const Size(48, 46),
           side: BorderSide(color: day ? dayBorderStrong : borderStrong),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
       snackBarTheme: SnackBarThemeData(

@@ -151,11 +151,12 @@ class KhesraSearchEngine {
     if (!hasKrutiSignature) {
       // Detect KrutiDev glyph markers such as '[' + consonant, 'f' matra before letter,
       // or trailing 'k'/'s'/'S' vowel marks alongside lowercase ASCII letters.
-      hasKrutiSignature = RegExp(r'(?:^|\s)\[?[a-zA-Z]{2,}[ksShqwa~]').hasMatch(out) &&
-          !RegExp(
-            r'\b(?:khesra|khasra|plot|mauza|village|road|canal|river|pond|school)\b',
-            caseSensitive: false,
-          ).hasMatch(out);
+      hasKrutiSignature =
+          RegExp(r'(?:^|\s)\[?[a-zA-Z]{2,}[ksShqwa~]').hasMatch(out) &&
+              !RegExp(
+                r'\b(?:khesra|khasra|plot|mauza|village|road|canal|river|pond|school)\b',
+                caseSensitive: false,
+              ).hasMatch(out);
     }
     if (!hasKrutiSignature) return trimmed;
 
@@ -259,8 +260,10 @@ class KhesraSearchEngine {
       final cosLat = math.cos(center.latitude * math.pi / 180.0).abs();
       final metersPerDegLon = metersPerDegLat * (cosLat < 0.1 ? 0.1 : cosLat);
       final scale = layer.dxfPreviewMetersPerUnit;
-      final dLat = ((pt.dy - layer.dxfSourceCenter.dy) * scale) / metersPerDegLat;
-      final dLon = ((pt.dx - layer.dxfSourceCenter.dx) * scale) / metersPerDegLon;
+      final dLat =
+          ((pt.dy - layer.dxfSourceCenter.dy) * scale) / metersPerDegLat;
+      final dLon =
+          ((pt.dx - layer.dxfSourceCenter.dx) * scale) / metersPerDegLon;
       final lat = center.latitude + dLat;
       final lon = center.longitude + dLon;
       if (lat.abs() <= 90 && lon.abs() <= 180) return LatLng(lat, lon);
@@ -939,7 +942,8 @@ class KhesraSearchEngine {
         if ((int.tryParse(items[i].plotNum) ?? 9999) <= 45) i,
     ];
     final density = <int, int>{
-      for (final i in low) i: low.where((j) => d2(i, j) <= 200.0 * 200.0).length,
+      for (final i in low)
+        i: low.where((j) => d2(i, j) <= 200.0 * 200.0).length,
     };
     low.sort((a, b) => density[b]!.compareTo(density[a]!));
 
@@ -1060,6 +1064,7 @@ class KhesraSearchEngine {
     }
     return _renumberDense(out);
   }
+
   static double _medianNearestNeighborM(List<double> mx, List<double> my) {
     final n = mx.length;
     if (n < 2) return 35.0;
@@ -1264,4 +1269,3 @@ class KhesraSearchEngine {
     return 2 * r * math.atan2(math.sqrt(h), math.sqrt(1 - h));
   }
 }
-

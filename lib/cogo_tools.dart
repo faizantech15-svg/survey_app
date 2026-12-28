@@ -103,7 +103,11 @@ List<LatLng>? traceParcel(LatLng at, List<List<LatLng>> lines) {
         for (final k in grid[math.Point(gx, gy)] ?? const <int>[]) {
           final r = nodes[k] - a;
           final t = (r.x * d.x + r.y * d.y) / len2;
-          if (k != i && k != j && t > 0 && t < 1 && (d * t).distanceTo(r) <= tol) {
+          if (k != i &&
+              k != j &&
+              t > 0 &&
+              t < 1 &&
+              (d * t).distanceTo(r) <= tol) {
             cuts[k] = t;
           }
         }
@@ -187,7 +191,8 @@ List<LatLng>? traceParcel(LatLng at, List<List<LatLng>> lines) {
       final base = p.distanceTo(r);
       final off = base == 0
           ? 1.0
-          : ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)).abs() / base;
+          : ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)).abs() /
+              base;
       if (off > 0.15) corners.add(src[clean[i]]);
     }
     return corners.length >= 3 ? corners : null;
@@ -214,10 +219,19 @@ class CogoSession {
     polyCorners.clear();
     preview.value = null;
   }
+
   static void updatePolyCornerPreview() {
-    if (polyCorners.isEmpty) { preview.value = null; return; }
-    final closed = polyCorners.length >= 3 ? [...polyCorners, polyCorners.first] : List<LatLng>.from(polyCorners);
-    preview.value = (marks: List<LatLng>.from(polyCorners), lines: closed.length >= 2 ? [closed] : const []);
+    if (polyCorners.isEmpty) {
+      preview.value = null;
+      return;
+    }
+    final closed = polyCorners.length >= 3
+        ? [...polyCorners, polyCorners.first]
+        : List<LatLng>.from(polyCorners);
+    preview.value = (
+      marks: List<LatLng>.from(polyCorners),
+      lines: closed.length >= 2 ? [closed] : const []
+    );
   }
 }
 
@@ -349,11 +363,16 @@ class _CogoPageState extends State<CogoPage> {
       messenger?.hideCurrentSnackBar();
       messenger?.showSnackBar(SnackBar(
         duration: const Duration(minutes: 10),
-        content: Text("Corners: ${CogoSession.polyCorners.length} selected - Tap next corner on map"),
-        action: SnackBarAction(label: "Done", onPressed: () {
-          messenger.hideCurrentSnackBar();
-          if (nav.mounted) nav.push(MaterialPageRoute<void>(builder: (_) => CogoPage(host: h)));
-        }),
+        content: Text(
+            "Corners: ${CogoSession.polyCorners.length} selected - Tap next corner on map"),
+        action: SnackBarAction(
+            label: "Done",
+            onPressed: () {
+              messenger.hideCurrentSnackBar();
+              if (nav.mounted)
+                nav.push(
+                    MaterialPageRoute<void>(builder: (_) => CogoPage(host: h)));
+            }),
       ));
       h.pickOnMap((pt) {
         CogoSession.polyCorners.add(pt);
@@ -361,8 +380,10 @@ class _CogoPageState extends State<CogoPage> {
         pickNext();
       });
     }
+
     pickNext();
   }
+
   void _usePlotAt(LatLng at, String label, ScaffoldMessengerState? messenger,
       {VoidCallback? open}) {
     final ring = traceParcel(at, widget.host.parcelLines(at));
@@ -404,14 +425,14 @@ class _CogoPageState extends State<CogoPage> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Khesra number'),
-        content: TextField(
-            autofocus: true, onSubmitted: (v) => Navigator.pop(c, v)),
+        content:
+            TextField(autofocus: true, onSubmitted: (v) => Navigator.pop(c, v)),
       ),
     );
     if (query == null || query.trim().isEmpty || !mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.showSnackBar(
-        const SnackBar(content: Text('Searching Khesra...')));
+    messenger
+        ?.showSnackBar(const SnackBar(content: Text('Searching Khesra...')));
     final hit = await widget.host.findKhesra(query.trim());
     if (!mounted) return;
     messenger?.hideCurrentSnackBar();
@@ -424,16 +445,34 @@ class _CogoPageState extends State<CogoPage> {
 
   Future<void> _addCornerSavedOrRtk() async {
     final h = widget.host;
-    final v = await showModalBottomSheet<int>(context: context, builder: (c) => SafeArea(child: ListView(children: [
-      ListTile(leading: const Icon(Icons.gps_fixed), title: const Text("Live RTK position"), onTap: () => Navigator.pop(c, -1)),
-      for (var i = 0; i < math.min(h.names.length, h.points.length); i++)
-        ListTile(leading: const Icon(Icons.place), title: Text(h.names[i]), onTap: () => Navigator.pop(c, i)),
-    ])));
+    final v = await showModalBottomSheet<int>(
+        context: context,
+        builder: (c) => SafeArea(
+                child: ListView(children: [
+              ListTile(
+                  leading: const Icon(Icons.gps_fixed),
+                  title: const Text("Live RTK position"),
+                  onTap: () => Navigator.pop(c, -1)),
+              for (var i = 0;
+                  i < math.min(h.names.length, h.points.length);
+                  i++)
+                ListTile(
+                    leading: const Icon(Icons.place),
+                    title: Text(h.names[i]),
+                    onTap: () => Navigator.pop(c, i)),
+            ])));
     if (v == null || !mounted) return;
     final pt = v == -1 ? h.rtk() : h.points[v];
-    if (pt == null) { _msg("RTK position unavailable"); return; }
-    setState(() { CogoSession.polyCorners.add(pt); CogoSession.updatePolyCornerPreview(); });
+    if (pt == null) {
+      _msg("RTK position unavailable");
+      return;
+    }
+    setState(() {
+      CogoSession.polyCorners.add(pt);
+      CogoSession.updatePolyCornerPreview();
+    });
   }
+
   static double _polyArea(List<En> poly) {
     if (poly.length < 3) return 0;
     double sum = 0;
@@ -443,6 +482,7 @@ class _CogoPageState extends State<CogoPage> {
     }
     return sum.abs() * 0.5;
   }
+
   static List<En> _clipHalf(List<En> poly, int axis, double cut) {
     final out = <En>[];
     double val(En q) => axis == 0 ? q.e : q.n;
@@ -458,6 +498,7 @@ class _CogoPageState extends State<CogoPage> {
     }
     return out;
   }
+
   static List<(En, En)> _cutSegs(List<En> poly, int axis, double cut) {
     final hits = <En>[];
     double val(En q) => axis == 0 ? q.e : q.n;
@@ -475,11 +516,14 @@ class _CogoPageState extends State<CogoPage> {
     }
     return segs;
   }
+
   Object _computePlot() {
     final raw = CogoSession.polyCorners;
-    if (raw.length < 3) return "Tap Corners on Map (min 3 corners for Star/Polygon plot)";
+    if (raw.length < 3)
+      return "Tap Corners on Map (min 3 corners for Star/Polygon plot)";
     final parts = int.tryParse(_polyN.text.trim());
-    if (parts == null || parts < 2 || parts > 50) return "Parts must be 2 to 50";
+    if (parts == null || parts < 2 || parts > 50)
+      return "Parts must be 2 to 50";
     final poly = [for (final q in raw) En.of(q)];
     final utmArea = _polyArea(poly);
     if (utmArea < 0.05) return "Polygon area too small";
@@ -487,7 +531,8 @@ class _CogoPageState extends State<CogoPage> {
     for (var i = 0; i < poly.length; i++) {
       final j = (i + 1) % poly.length;
       utmPerim += (poly[j] - poly[i]).len;
-      gPerim += SurveyUnits.utmDistanceMeters(raw[i].latitude, raw[i].longitude, raw[j].latitude, raw[j].longitude);
+      gPerim += SurveyUnits.utmDistanceMeters(
+          raw[i].latitude, raw[i].longitude, raw[j].latitude, raw[j].longitude);
     }
     final k = utmPerim > 0.001 ? (gPerim / utmPerim) : 1.0;
     final areaM2 = utmArea * k * k;
@@ -500,16 +545,24 @@ class _CogoPageState extends State<CogoPage> {
       if (c > hi) hi = c;
     }
     final pegs = <En>[];
-    final lines = <List<En>>[[...poly, poly.first]];
+    final lines = <List<En>>[
+      [...poly, poly.first]
+    ];
     for (var idx = 1; idx < parts; idx++) {
       final target = utmArea * (idx / parts);
       var a = lo, b = hi;
       for (var it = 0; it < 55; it++) {
         final mid = (a + b) * 0.5;
-        if (_polyArea(_clipHalf(poly, dir, mid)) < target) { a = mid; } else { b = mid; }
+        if (_polyArea(_clipHalf(poly, dir, mid)) < target) {
+          a = mid;
+        } else {
+          b = mid;
+        }
       }
       for (final seg in _cutSegs(poly, dir, (a + b) * 0.5)) {
-        pegs.add(seg.$1); pegs.add(seg.$2); lines.add([seg.$1, seg.$2]);
+        pegs.add(seg.$1);
+        pegs.add(seg.$2);
+        lines.add([seg.$1, seg.$2]);
       }
     }
     final dLabel = dir == 0 ? "North-South Line (N-S)" : "East-West Line (E-W)";
@@ -519,9 +572,11 @@ class _CogoPageState extends State<CogoPage> {
       "Total: ${areaM2.toStringAsFixed(2)} m² (${tDis.toStringAsFixed(3)} Dismil / ${(tDis / 4.366).toStringAsFixed(3)} Kattha)\n"
       "Each: ${eachM2.toStringAsFixed(2)} m² (${eDis.toStringAsFixed(3)} Dismil / ${(eDis / 4.366).toStringAsFixed(3)} Kattha)\n"
       "New Pegs: ${pegs.length}",
-      pegs, lines,
+      pegs,
+      lines,
     );
   }
+
   /// Returns a result, or a String explaining what is missing.
   Object _compute() {
     if (CogoSession.tool == 3) return _computePlot();
@@ -634,8 +689,7 @@ class _CogoPageState extends State<CogoPage> {
         title: Text(_p(k)?.text ?? label),
         trailing: k == 'P' && CogoSession.pts.containsKey('P')
             ? IconButton(
-                constraints:
-                    const BoxConstraints(minWidth: 48, minHeight: 48),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 padding: const EdgeInsets.all(12),
                 icon: const Icon(Icons.clear),
                 onPressed: () => setState(() => CogoSession.pts.remove('P')))
@@ -687,35 +741,63 @@ class _CogoPageState extends State<CogoPage> {
         ),
         if (tool == 3) ...[
           Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton.icon(icon: const Icon(Icons.touch_app), label: Text(CogoSession.polyCorners.isEmpty ? "Tap Corners on Map" : "Add Corners (${CogoSession.polyCorners.length})"), onPressed: _startTapPolygonCorners),
-            OutlinedButton.icon(icon: const Icon(Icons.format_shapes), label: const Text("Tap Inside Plot"), onPressed: _tapInsidePlot),
-            OutlinedButton.icon(icon: const Icon(Icons.search), label: const Text("By Khesra No."), onPressed: _plotByKhesra),
-            OutlinedButton.icon(icon: const Icon(Icons.add_location_alt), label: const Text("Saved / RTK"), onPressed: _addCornerSavedOrRtk),
-            if (CogoSession.polyCorners.isNotEmpty) OutlinedButton.icon(icon: const Icon(Icons.undo), label: const Text("Undo"), onPressed: () => setState(() { CogoSession.polyCorners.removeLast(); CogoSession.updatePolyCornerPreview(); })),
+            FilledButton.icon(
+                icon: const Icon(Icons.touch_app),
+                label: Text(CogoSession.polyCorners.isEmpty
+                    ? "Tap Corners on Map"
+                    : "Add Corners (${CogoSession.polyCorners.length})"),
+                onPressed: _startTapPolygonCorners),
+            OutlinedButton.icon(
+                icon: const Icon(Icons.format_shapes),
+                label: const Text("Tap Inside Plot"),
+                onPressed: _tapInsidePlot),
+            OutlinedButton.icon(
+                icon: const Icon(Icons.search),
+                label: const Text("By Khesra No."),
+                onPressed: _plotByKhesra),
+            OutlinedButton.icon(
+                icon: const Icon(Icons.add_location_alt),
+                label: const Text("Saved / RTK"),
+                onPressed: _addCornerSavedOrRtk),
+            if (CogoSession.polyCorners.isNotEmpty)
+              OutlinedButton.icon(
+                  icon: const Icon(Icons.undo),
+                  label: const Text("Undo"),
+                  onPressed: () => setState(() {
+                        CogoSession.polyCorners.removeLast();
+                        CogoSession.updatePolyCornerPreview();
+                      })),
           ]),
           const SizedBox(height: 8),
           _field(_polyN, "Parts (2, 3, 4...)"),
           const SizedBox(height: 8),
           SegmentedButton<int>(
             segments: const [
-              ButtonSegment(value: 0, icon: Icon(Icons.swap_vert), label: Text("North-South (N-S)")),
-              ButtonSegment(value: 1, icon: Icon(Icons.swap_horiz), label: Text("East-West (E-W)")),
+              ButtonSegment(
+                  value: 0,
+                  icon: Icon(Icons.swap_vert),
+                  label: Text("North-South (N-S)")),
+              ButtonSegment(
+                  value: 1,
+                  icon: Icon(Icons.swap_horiz),
+                  label: Text("East-West (E-W)")),
             ],
             selected: {CogoSession.polyDirection},
-            onSelectionChanged: (s) => setState(() => CogoSession.polyDirection = s.first),
+            onSelectionChanged: (s) =>
+                setState(() => CogoSession.polyDirection = s.first),
           ),
         ] else ...[
-        _slot('A', 'Start point A'),
-        _slot('B', 'End point B'),
-        if (tool == 0) _field(_n, 'Equal parts (N)'),
-        if (tool == 1) ...[_slot('C', 'Point C'), _slot('D', 'Point D')],
-        if (tool == 2) ...[
-          _slot('P', 'Point P (empty = create new point)'),
-          if (!CogoSession.pts.containsKey('P')) ...[
-            _field(_st, 'Station: distance from A (m)'),
-            _field(_off, 'Offset (m): + Left, − Right'),
+          _slot('A', 'Start point A'),
+          _slot('B', 'End point B'),
+          if (tool == 0) _field(_n, 'Equal parts (N)'),
+          if (tool == 1) ...[_slot('C', 'Point C'), _slot('D', 'Point D')],
+          if (tool == 2) ...[
+            _slot('P', 'Point P (empty = create new point)'),
+            if (!CogoSession.pts.containsKey('P')) ...[
+              _field(_st, 'Station: distance from A (m)'),
+              _field(_off, 'Offset (m): + Left, − Right'),
+            ],
           ],
-        ],
         ],
         const SizedBox(height: 12),
         SelectableText(ok?.info ?? r as String),

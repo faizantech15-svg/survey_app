@@ -5,7 +5,7 @@ void main() {
   test('NMEA parser derives horizontal accuracy from GST sigma values', () {
     final parser = NmeaParser();
     final fix = parser.parseLine(
-      r'$GNGST,123519,0,0,0,0,0.03,0.04,0.05',
+      r'$GNGST,123519,0,0,0,0,0.03,0.04,0.05*58',
     );
 
     expect(fix?.hasMeasuredAccuracy, isTrue);

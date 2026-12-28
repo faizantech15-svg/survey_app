@@ -3,9 +3,37 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:survey_app/rtk_core.dart';
 
-String gga(int quality, String age, {String talker = 'GN'}) =>
-    '\$${talker}GGA,123519.00,2559.0000,N,08627.0000,E,$quality,30,0.5,'
-    '50.0,M,-55.0,M,$age,0000*00';
+String withCs(String body) {
+  var xor = 0;
+  for (var i = 1; i < body.length; i++) {
+    xor ^= body.codeUnitAt(i);
+  }
+  return '$body*${xor.toRadixString(16).toUpperCase().padLeft(2, '0')}';
+}
+
+String gga(int quality, String age, {String talker = 'GN', int sats = 30}) =>
+    withCs(
+        '\$${talker}GGA,123519.00,2559.0000,N,08627.0000,E,$quality,$sats,0.5,'
+        '50.0,M,-55.0,M,$age,0000');
+
+Uint8List validRtcmFrame(List<int> payload) {
+  final frame = <int>[
+    0xD3,
+    (payload.length >> 8) & 0x03,
+    payload.length & 0xFF,
+    ...payload
+  ];
+  var crc = 0;
+  for (final b in frame) {
+    crc ^= b << 16;
+    for (var bit = 0; bit < 8; bit++) {
+      crc <<= 1;
+      if ((crc & 0x1000000) != 0) crc ^= 0x1864CFB;
+    }
+  }
+  frame.addAll([(crc >> 16) & 0xFF, (crc >> 8) & 0xFF, crc & 0xFF]);
+  return Uint8List.fromList(frame);
+}
 
 void main() {
   late DateTime now;
@@ -16,21 +44,30 @@ void main() {
     rtk = RtkMonitor(clock: () => now);
   });
 
-  test('one quality-4 GGA with age up to 10 s is Fixed at once', () {
+  test('quality-4 GGA requires 3 consecutive valid epochs for Fixed', () {
+    rtk.onLine(gga(4, '1.0'));
+    expect(rtk.status, RtkStatus.float);
+    rtk.onLine(gga(4, '1.0'));
+    expect(rtk.status, RtkStatus.float);
     rtk.onLine(gga(4, '1.0'));
     expect(rtk.status, RtkStatus.fixed);
-    rtk.onLine(gga(4, '10.0', talker: 'GP'));
+    rtk.onLine(gga(4, '6.0', talker: 'GP'));
     expect(rtk.status, RtkStatus.fixed);
   });
 
-  test('stale or missing correction age is Float', () {
-    rtk.onLine(gga(4, '10.1'));
-    expect(rtk.status, RtkStatus.float);
-    rtk.onLine(gga(4, ''));
+  test('stale correction age (>6s) or low sats (<12) drops Fixed', () {
+    for (var i = 0; i < 3; i++) {
+      rtk.onLine(gga(4, '1.0'));
+    }
+    expect(rtk.status, RtkStatus.fixed);
+    rtk.onLine(gga(4, '6.1'));
+    expect(rtk.status, RtkStatus.single);
+    rtk.onLine(gga(4, '1.0', sats: 8));
     expect(rtk.status, RtkStatus.float);
   });
 
-  test('other qualities map to their status', () {
+  test('other qualities map to their status and invalid checksum is ignored',
+      () {
     const expected = {
       0: RtkStatus.none,
       1: RtkStatus.single,
@@ -41,12 +78,17 @@ void main() {
       rtk.onLine(gga(quality, '1.0'));
       expect(rtk.status, status);
     });
+    rtk.onLine(
+        r'$GNGGA,123519.00,2559.0000,N,08627.0000,E,4,30,0.5,50.0,M,-55.0,M,1.0,0000*FF');
+    expect(rtk.status, RtkStatus.float);
   });
 
   test('Fixed expires after 3 s without GGA, and reset clears it', () {
-    rtk.onLine(gga(4, '1.0'));
+    for (var i = 0; i < 3; i++) {
+      rtk.onLine(gga(4, '1.0'));
+    }
     now = now.add(const Duration(milliseconds: 2999));
-    rtk.onLine(r'$GNRMC,123519.00,A,2559.0000,N,08627.0000,E*00');
+    rtk.onLine(withCs(r'$GNRMC,123519.00,A,2559.0000,N,08627.0000,E'));
     expect(rtk.isFixed, isTrue);
     now = now.add(const Duration(milliseconds: 1));
     expect(rtk.status, RtkStatus.none);
@@ -55,16 +97,19 @@ void main() {
     expect(rtk.status, RtkStatus.none);
   });
 
-  test('RtcmPump writes each chunk immediately and skips empty ones', () {
+  test(
+      'RtcmPump forwards only valid CRC24Q RTCM3 frames and skips empty/corrupt chunks',
+      () {
     final written = <List<int>>[];
     final pump = RtcmPump(written.add);
-    pump.add(Uint8List.fromList([0xD3, 0x00]));
-    expect(written, hasLength(1));
     pump.add(Uint8List(0));
-    pump.add(Uint8List.fromList([0x13]));
-    expect(written, [
-      [0xD3, 0x00],
-      [0x13],
-    ]);
+    pump.add(
+        Uint8List.fromList([0xD3, 0x00, 0x02, 0x12, 0x34, 0x00, 0x00, 0x00]));
+    expect(written, isEmpty);
+    final good = validRtcmFrame([0x3E, 0xD0, 0x00, 0x01]);
+    pump.add(Uint8List.fromList(good.sublist(0, 3)));
+    expect(written, isEmpty);
+    pump.add(Uint8List.fromList(good.sublist(3)));
+    expect(written, [good]);
   });
 }

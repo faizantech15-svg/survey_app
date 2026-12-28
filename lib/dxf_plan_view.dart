@@ -273,8 +273,8 @@ class _DxfPlanViewState extends State<DxfPlanView> {
     final scale = widget.controller.value.getMaxScaleOnAxis();
     final visible = Rect.fromPoints(
       widget.controller.toScene(Offset.zero),
-      widget.controller.toScene(
-          Offset(widget.viewport.width, widget.viewport.height)),
+      widget.controller
+          .toScene(Offset(widget.viewport.width, widget.viewport.height)),
     );
     final region = visible
         .inflate(visible.shortestSide * 0.12)

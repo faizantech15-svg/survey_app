@@ -47,7 +47,8 @@ class MapTextLabel {
 }
 
 class DxfControlPair {
-  const DxfControlPair({required this.source, required this.target, this.active = true});
+  const DxfControlPair(
+      {required this.source, required this.target, this.active = true});
 
   final Offset source;
   final LatLng target;
@@ -565,7 +566,8 @@ class _SimilarityFit {
   List<double> residuals(List<DxfControlPair> pairs, double rotationRad) => [
         for (final p in pairs)
           _latLngToLocalMeters(
-            transform(p.source, extraRotationRad: rotationRad), p.target,
+            transform(p.source, extraRotationRad: rotationRad),
+            p.target,
           ).distance,
       ];
 
@@ -630,7 +632,8 @@ _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
 
 /// New georeferences use the shared automatic Helmert/Affine/Polynomial/TPS
 /// engine. This is intentionally separate from the legacy restore path above.
-_SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs, {GeorefModel? model}) {
+_SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs,
+    {GeorefModel? model}) {
   if (pairs.length < 2) return null;
   final sx = _finiteMean(pairs.map((p) => p.source.dx));
   final sy = _finiteMean(pairs.map((p) => p.source.dy));
@@ -1146,8 +1149,9 @@ class _ImportSheet extends StatelessWidget {
       LatLng bottomRight,
     })? geoPdf;
     try {
-      final geoBytes =
-          pages.length > 1 && info != null ? latin1.encode(info.geoText) : bytes;
+      final geoBytes = pages.length > 1 && info != null
+          ? latin1.encode(info.geoText)
+          : bytes;
       geoPdf = await Isolate.run(() => detectGeoPdfBounds(geoBytes));
     } catch (_) {
       geoPdf = null;
@@ -1160,8 +1164,8 @@ class _ImportSheet extends StatelessWidget {
         nativeVec = await _busy<CompactVectorDataset?>(
           ctx,
           'Extracting vector CAD lines...',
-          () => _extractPageAsync(
-              bytes, pages.length > 1 ? info.streams : null),
+          () =>
+              _extractPageAsync(bytes, pages.length > 1 ? info.streams : null),
         );
       } catch (e) {
         nativeVec = null;
@@ -1628,7 +1632,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   bool _showAdjustPanel = false;
   bool _editingActive = true;
 
-  List<DxfControlPair> get _activePairs => _pairs.where((p) => p.active).toList(growable: false);
+  List<DxfControlPair> get _activePairs =>
+      _pairs.where((p) => p.active).toList(growable: false);
 
   int _tab = 0; // 0 = Pick on Plan, 1 = Align on Satellite
   Offset? _pendingSource;
@@ -1821,7 +1826,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
   double _rmsOf(_SimilarityFit fit) {
     final usedPairs = _activePairs;
-    final errors = fit.residuals(usedPairs, _extraRotationDeg * math.pi / 180.0);
+    final errors =
+        fit.residuals(usedPairs, _extraRotationDeg * math.pi / 180.0);
     return math
         .sqrt(errors.fold<double>(0, (a, e) => a + e * e) / errors.length);
   }
@@ -1836,7 +1842,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       final pair = _pairs.removeAt(index);
       _pendingSource = pair.source;
       _sourceSnapNorm = _sourceToNorm(pair.source);
-      _pendingTarget = null; // Re-pick target through any of the four target modes.
+      _pendingTarget =
+          null; // Re-pick target through any of the four target modes.
       _editingActive = pair.active;
       _snapBadge = null;
       _tab = 0;
@@ -1857,7 +1864,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     final dst = _pendingTarget;
     if (src == null || dst == null) return;
     setState(() {
-      _pairs.add(DxfControlPair(source: src, target: dst, active: _editingActive));
+      _pairs.add(
+          DxfControlPair(source: src, target: dst, active: _editingActive));
       _editingActive = true;
       _pendingSource = null;
       _sourceSnapNorm = null;
@@ -1873,9 +1881,12 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       return;
     }
     final fix = widget.fixListenable?.value ?? widget.fix;
-    if (fix.lat == null || fix.lon == null ||
-        !fix.lat!.isFinite || !fix.lon!.isFinite ||
-        fix.lat!.abs() > 90 || fix.lon!.abs() > 180) {
+    if (fix.lat == null ||
+        fix.lon == null ||
+        !fix.lat!.isFinite ||
+        !fix.lon!.isFinite ||
+        fix.lat!.abs() > 90 ||
+        fix.lon!.abs() > 180) {
       setState(() => _error = 'Live GNSS coordinate उपलब्ध नहीं है।');
       return;
     }
@@ -1891,8 +1902,12 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             'क्या आप फिर भी मौजूदा GNSS coordinate इस्तेमाल करना चाहते हैं?',
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Use Anyway')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Use Anyway')),
           ],
         ),
       );
@@ -1900,7 +1915,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     }
     setState(() {
       _pendingTarget = LatLng(fix.lat!, fix.lon!);
-      _snapBadge = widget.isRtkFixed() ? 'LIVE RTK FIXED' : 'LIVE GNSS (NOT FIXED)';
+      _snapBadge =
+          widget.isRtkFixed() ? 'LIVE RTK FIXED' : 'LIVE GNSS (NOT FIXED)';
       _tab = 1;
       _error = null;
     });
@@ -1928,23 +1944,33 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             itemCount: widget.savedPoints.length,
             itemBuilder: (_, i) {
               final point = widget.savedPoints[i];
-              final name = i < widget.savedNames.length ? widget.savedNames[i] : 'P${i + 1}';
+              final name = i < widget.savedNames.length
+                  ? widget.savedNames[i]
+                  : 'P${i + 1}';
               return ListTile(
                 dense: true,
                 leading: const Icon(Icons.gps_fixed, color: SurveyTheme.cyan),
                 title: Text(name),
-                subtitle: Text('${point.latitude.toStringAsFixed(7)}, ${point.longitude.toStringAsFixed(7)}'),
+                subtitle: Text(
+                    '${point.latitude.toStringAsFixed(7)}, ${point.longitude.toStringAsFixed(7)}'),
                 onTap: () => Navigator.pop(ctx, i),
               );
             },
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))],
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))
+        ],
       ),
     );
-    if (selected == null || !mounted || selected >= widget.savedPoints.length) return;
+    if (selected == null || !mounted || selected >= widget.savedPoints.length)
+      return;
     setState(() {
-      _pairs.add(DxfControlPair(source: source, target: widget.savedPoints[selected], active: _editingActive));
+      _pairs.add(DxfControlPair(
+          source: source,
+          target: widget.savedPoints[selected],
+          active: _editingActive));
       _editingActive = true;
       _pendingSource = null;
       _pendingTarget = null;
@@ -2137,7 +2163,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
     if (chosen == null || !mounted) return;
     setState(() {
-      _pairs.add(DxfControlPair(source: pending, target: chosen, active: _editingActive));
+      _pairs.add(DxfControlPair(
+          source: pending, target: chosen, active: _editingActive));
       _editingActive = true;
       _pendingSource = null;
       _sourceSnapNorm = null;
@@ -2155,7 +2182,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       return;
     }
     final usedPairs = _activePairs;
-    final errors = fit.residuals(usedPairs, _extraRotationDeg * math.pi / 180.0);
+    final errors =
+        fit.residuals(usedPairs, _extraRotationDeg * math.pi / 180.0);
     final rms =
         math.sqrt(errors.fold<double>(0, (a, e) => a + e * e) / errors.length);
     if (rms > 0.5) {
@@ -2229,7 +2257,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
   @override
   Widget build(BuildContext context) {
-    final fit = _activePairs.length >= 2 ? _fitAdvancedTransform(_activePairs, model: _chosenModel) : null;
+    final fit = _activePairs.length >= 2
+        ? _fitAdvancedTransform(_activePairs, model: _chosenModel)
+        : null;
     final extraRad = _extraRotationDeg * math.pi / 180.0;
     final canApply = fit != null;
 
@@ -2260,8 +2290,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             tooltip: _snapEnabled ? '15 ft Snap ON' : '15 ft Snap OFF',
             icon: Icon(
               Icons.attractions,
-              color:
-                  _snapEnabled ? SurveyTheme.cyan : SurveyTheme.textMuted,
+              color: _snapEnabled ? SurveyTheme.cyan : SurveyTheme.textMuted,
             ),
             onPressed: () => setState(() => _snapEnabled = !_snapEnabled),
           ),
@@ -2353,28 +2382,47 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                       scrollDirection: Axis.horizontal,
                       child: Row(children: [
                         TextButton.icon(
-                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
-                          onPressed: () => setState(() { _tab = 1; _error = null; }),
+                          style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 3),
+                              minimumSize: const Size(38, 44)),
+                          onPressed: () => setState(() {
+                            _tab = 1;
+                            _error = null;
+                          }),
                           icon: const Icon(Icons.satellite_alt, size: 16),
-                          label: const Text('Map', style: TextStyle(fontSize: 10)),
+                          label:
+                              const Text('Map', style: TextStyle(fontSize: 10)),
                         ),
                         TextButton.icon(
-                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                          style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 3),
+                              minimumSize: const Size(38, 44)),
                           onPressed: _captureLiveRtkTarget,
                           icon: const Icon(Icons.gps_fixed, size: 17),
-                          label: const Text('Live RTK', style: TextStyle(fontSize: 10)),
+                          label: const Text('Live RTK',
+                              style: TextStyle(fontSize: 10)),
                         ),
                         TextButton.icon(
-                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                          style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 3),
+                              minimumSize: const Size(38, 44)),
                           onPressed: _selectSavedRtkTarget,
                           icon: const Icon(Icons.bookmark, size: 16),
-                          label: const Text('Saved', style: TextStyle(fontSize: 10)),
+                          label: const Text('Saved',
+                              style: TextStyle(fontSize: 10)),
                         ),
                         TextButton.icon(
-                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3), minimumSize: const Size(38, 44)),
+                          style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 3),
+                              minimumSize: const Size(38, 44)),
                           onPressed: _enterTargetManually,
                           icon: const Icon(Icons.edit_location_alt, size: 16),
-                          label: const Text('Manual', style: TextStyle(fontSize: 10)),
+                          label: const Text('Manual',
+                              style: TextStyle(fontSize: 10)),
                         ),
                       ]),
                     ),
@@ -2421,21 +2469,41 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
             child: Row(children: [
               const Icon(Icons.transform, size: 16, color: SurveyTheme.cyan),
               const SizedBox(width: 8),
-              const Text('Transformation', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+              const Text('Transformation',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
               const SizedBox(width: 8),
-              Expanded(child: DropdownButtonHideUnderline(child: DropdownButton<GeorefModel?>(
+              Expanded(
+                  child: DropdownButtonHideUnderline(
+                      child: DropdownButton<GeorefModel?>(
                 isExpanded: true,
                 value: _chosenModel,
-                style: const TextStyle(fontSize: 11, color: SurveyTheme.textPrimary),
+                style: const TextStyle(
+                    fontSize: 11, color: SurveyTheme.textPrimary),
                 items: const [
-                  DropdownMenuItem(value: null, child: Text('Automatic (2 Helmert / 3–5 Affine / 6+ Polynomial 2)')),
-                  DropdownMenuItem(value: GeorefModel.helmert, child: Text('Helmert / Similarity (2+ GCP)')),
-                  DropdownMenuItem(value: GeorefModel.affine, child: Text('Affine (3+ GCP)')),
-                  DropdownMenuItem(value: GeorefModel.polynomial1, child: Text('Polynomial 1 (3+ GCP)')),
-                  DropdownMenuItem(value: GeorefModel.polynomial2, child: Text('Polynomial 2 (6+ GCP)')),
-                  DropdownMenuItem(value: GeorefModel.thinPlateSpline, child: Text('Thin Plate Spline (3+ GCP)')),
+                  DropdownMenuItem(
+                      value: null,
+                      child: Text(
+                          'Automatic (2 Helmert / 3–5 Affine / 6+ Polynomial 2)')),
+                  DropdownMenuItem(
+                      value: GeorefModel.helmert,
+                      child: Text('Helmert / Similarity (2+ GCP)')),
+                  DropdownMenuItem(
+                      value: GeorefModel.affine,
+                      child: Text('Affine (3+ GCP)')),
+                  DropdownMenuItem(
+                      value: GeorefModel.polynomial1,
+                      child: Text('Polynomial 1 (3+ GCP)')),
+                  DropdownMenuItem(
+                      value: GeorefModel.polynomial2,
+                      child: Text('Polynomial 2 (6+ GCP)')),
+                  DropdownMenuItem(
+                      value: GeorefModel.thinPlateSpline,
+                      child: Text('Thin Plate Spline (3+ GCP)')),
                 ],
-                onChanged: (v) => setState(() { _chosenModel = v; _error = null; }),
+                onChanged: (v) => setState(() {
+                  _chosenModel = v;
+                  _error = null;
+                }),
               ))),
             ]),
           ),
@@ -2447,13 +2515,23 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 InkWell(
                   onTap: () => setState(() => _showGcpTable = !_showGcpTable),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                     child: Row(children: [
-                      Icon(_showGcpTable ? Icons.expand_less : Icons.expand_more, size: 18),
+                      Icon(
+                          _showGcpTable ? Icons.expand_less : Icons.expand_more,
+                          size: 18),
                       const SizedBox(width: 6),
-                      Text('GCP TABLE  •  ${_pairs.length} points  •  ${_activePairs.length} active', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                      Text(
+                          'GCP TABLE  •  ${_pairs.length} points  •  ${_activePairs.length} active',
+                          style: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800)),
                       const Spacer(),
-                      if (fit != null) Text('RMS ${fit.rmsErrorMeters.toStringAsFixed(3)} m${fit.rmsErrorMeters < 0.001 ? ' (check point se jaanchein)' : ''}', style: const TextStyle(fontSize: 10, color: SurveyTheme.fixedGreen)),
+                      if (fit != null)
+                        Text(
+                            'RMS ${fit.rmsErrorMeters.toStringAsFixed(3)} m${fit.rmsErrorMeters < 0.001 ? ' (check point se jaanchein)' : ''}',
+                            style: const TextStyle(
+                                fontSize: 10, color: SurveyTheme.fixedGreen)),
                     ]),
                   ),
                 ),
@@ -2481,19 +2559,48 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                             for (var i = 0; i < _pairs.length; i++)
                               DataRow(cells: [
                                 DataCell(Text('P${i + 1}')),
-                                DataCell(Text('${_pairs[i].source.dx.toStringAsFixed(3)}, ${_pairs[i].source.dy.toStringAsFixed(3)}')),
-                                DataCell(Text('${toUtm(_pairs[i].target.latitude, _pairs[i].target.longitude, SurveySettings.zone, north: SurveySettings.north).dx.toStringAsFixed(3)}, ${toUtm(_pairs[i].target.latitude, _pairs[i].target.longitude, SurveySettings.zone, north: SurveySettings.north).dy.toStringAsFixed(3)}')),
+                                DataCell(Text(
+                                    '${_pairs[i].source.dx.toStringAsFixed(3)}, ${_pairs[i].source.dy.toStringAsFixed(3)}')),
+                                DataCell(Text(
+                                    '${toUtm(_pairs[i].target.latitude, _pairs[i].target.longitude, SurveySettings.zone, north: SurveySettings.north).dx.toStringAsFixed(3)}, ${toUtm(_pairs[i].target.latitude, _pairs[i].target.longitude, SurveySettings.zone, north: SurveySettings.north).dy.toStringAsFixed(3)}')),
                                 DataCell(Text(() {
                                   if (fit == null) return 'N/A';
-                                  final predicted = fit.transform(_pairs[i].source, extraRotationRad: _extraRotationDeg * math.pi / 180.0);
-                                  final d = _latLngToLocalMeters(predicted, _pairs[i].target);
+                                  final predicted = fit.transform(
+                                      _pairs[i].source,
+                                      extraRotationRad:
+                                          _extraRotationDeg * math.pi / 180.0);
+                                  final d = _latLngToLocalMeters(
+                                      predicted, _pairs[i].target);
                                   return '${d.dx.toStringAsFixed(3)} / ${d.dy.toStringAsFixed(3)}';
                                 }())),
-                                DataCell(Checkbox(value: _pairs[i].active, onChanged: (v) => setState(() { final p = _pairs[i]; _pairs[i] = DxfControlPair(source: p.source, target: p.target, active: v ?? true); }))),
-                                DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
-                                  IconButton(tooltip: 'Edit GCP', visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _editPair(i)),
-                                  IconButton(tooltip: 'Delete GCP', visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, size: 17), onPressed: () => setState(() { _pairs.removeAt(i); _error = null; })),
-                                ])),
+                                DataCell(Checkbox(
+                                    value: _pairs[i].active,
+                                    onChanged: (v) => setState(() {
+                                          final p = _pairs[i];
+                                          _pairs[i] = DxfControlPair(
+                                              source: p.source,
+                                              target: p.target,
+                                              active: v ?? true);
+                                        }))),
+                                DataCell(Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                          tooltip: 'Edit GCP',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(Icons.edit_outlined,
+                                              size: 17),
+                                          onPressed: () => _editPair(i)),
+                                      IconButton(
+                                          tooltip: 'Delete GCP',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(Icons.delete_outline,
+                                              size: 17),
+                                          onPressed: () => setState(() {
+                                                _pairs.removeAt(i);
+                                                _error = null;
+                                              })),
+                                    ])),
                               ]),
                           ],
                         ),
@@ -2515,12 +2622,14 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   InkWell(
-                    onTap: () => setState(() => _showAdjustPanel = !_showAdjustPanel),
+                    onTap: () =>
+                        setState(() => _showAdjustPanel = !_showAdjustPanel),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Row(
                         children: [
-                          const Icon(Icons.tune, size: 16, color: SurveyTheme.cyan),
+                          const Icon(Icons.tune,
+                              size: 16, color: SurveyTheme.cyan),
                           const SizedBox(width: 6),
                           const Text('Adjust opacity / rotation',
                               style: TextStyle(
@@ -2559,45 +2668,45 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                         ),
                       ],
                     ),
-                  if (fit != null)
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.rotate_right,
-                          size: 16,
-                          color: SurveyTheme.cyan,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Rot ${_extraRotationDeg.toStringAsFixed(1)}°',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
+                    if (fit != null)
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.rotate_right,
+                            size: 16,
+                            color: SurveyTheme.cyan,
                           ),
-                        ),
-                        Expanded(
-                          child: Slider(
-                            value: _extraRotationDeg,
-                            min: -45.0,
-                            max: 45.0,
-                            onChanged: (v) =>
-                                setState(() => _extraRotationDeg = v),
-                          ),
-                        ),
-                        if (_extraRotationDeg.abs() > 0.05)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                              minimumSize: const Size(48, 48),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Rot ${_extraRotationDeg.toStringAsFixed(1)}°',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
                             ),
-                            onPressed: () =>
-                                setState(() => _extraRotationDeg = 0.0),
-                            child: const Text('0°',
-                                style: TextStyle(fontSize: 12)),
                           ),
-                      ],
-                    ),
+                          Expanded(
+                            child: Slider(
+                              value: _extraRotationDeg,
+                              min: -45.0,
+                              max: 45.0,
+                              onChanged: (v) =>
+                                  setState(() => _extraRotationDeg = v),
+                            ),
+                          ),
+                          if (_extraRotationDeg.abs() > 0.05)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: () =>
+                                  setState(() => _extraRotationDeg = 0.0),
+                              child: const Text('0°',
+                                  style: TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                      ),
                   ],
                   if (_pairs.isNotEmpty)
                     SizedBox(
@@ -2649,7 +2758,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                       Expanded(
                         child: FilledButton.icon(
                           onPressed: canApply ? _apply : null,
-                          icon: const Icon(Icons.check_circle_outlined, size: 18),
+                          icon:
+                              const Icon(Icons.check_circle_outlined, size: 18),
                           label: Text(
                             canApply
                                 ? 'Apply & View on Map'
@@ -2681,9 +2791,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 tapToPick: false,
                 fixedCenterPick: true,
                 onPick: (p, size) {
-              _commitSourceAt(_sourceCtrl.toScene(p));
-            },
-            child: InteractiveViewer(
+                  _commitSourceAt(_sourceCtrl.toScene(p));
+                },
+                child: InteractiveViewer(
                   transformationController: _sourceCtrl,
                   minScale: 0.5,
                   // High zoom is required to pick cadastral corners precisely on
@@ -2691,8 +2801,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                   maxScale: 500.0,
                   child: GestureDetector(
                     child: Align(
-                alignment: Alignment.topLeft,
-                child: AspectRatio(
+                      alignment: Alignment.topLeft,
+                      child: AspectRatio(
                         key: _sourceKey,
                         aspectRatio: _sourceAspect,
                         child: Stack(
@@ -2839,7 +2949,6 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
               ),
-
               onPositionChanged: (cam, _) {
                 _center = cam.center;
                 _zoom = cam.zoom;
@@ -3016,7 +3125,8 @@ class _ImageGeorefPinPainter extends CustomPainter {
   final Offset? pendingNorm;
   const _ImageGeorefPinPainter({required this.pins, this.pendingNorm});
 
-  void _drawQgisCross(Canvas canvas, Offset c, Color color, String label, double invScale) {
+  void _drawQgisCross(
+      Canvas canvas, Offset c, Color color, String label, double invScale) {
     final arm = 10.0 * invScale;
     final r = 4.0 * invScale;
     final sw = (1.6 * invScale).clamp(0.02, 3.0);
@@ -3030,10 +3140,14 @@ class _ImageGeorefPinPainter extends CustomPainter {
       ..strokeWidth = sw
       ..style = PaintingStyle.stroke;
 
-    canvas.drawLine(Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), bgPaint);
-    canvas.drawLine(Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), bgPaint);
-    canvas.drawLine(Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), fgPaint);
-    canvas.drawLine(Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), fgPaint);
+    canvas.drawLine(
+        Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), bgPaint);
+    canvas.drawLine(
+        Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), bgPaint);
+    canvas.drawLine(
+        Offset(c.dx - arm, c.dy), Offset(c.dx + arm, c.dy), fgPaint);
+    canvas.drawLine(
+        Offset(c.dx, c.dy - arm), Offset(c.dx, c.dy + arm), fgPaint);
 
     canvas.drawCircle(c, r, bgPaint);
     canvas.drawCircle(c, r, fgPaint);
@@ -3064,7 +3178,8 @@ class _ImageGeorefPinPainter extends CustomPainter {
       _drawQgisCross(canvas, p, const Color(0xFF00E676), '#${i + 1}', invScale);
     }
     if (pendingNorm != null) {
-      final p = Offset(pendingNorm!.dx * size.width, pendingNorm!.dy * size.height);
+      final p =
+          Offset(pendingNorm!.dx * size.width, pendingNorm!.dy * size.height);
       _drawQgisCross(canvas, p, const Color(0xFFFFD600), 'GCP', invScale);
     }
   }
@@ -4208,9 +4323,31 @@ class MapPageState extends State<MapPage> {
     return out;
   }
 
-  List<Marker> _ringSideLabels(List<LatLng> ring, Color color) { final out = <Marker>[]; for (var i = 0; i < ring.length && i < 120; i++) { final a = ring[i]; final b = ring[(i + 1) % ring.length]; final d = SurveyUnits.utmDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude); if (d < 0.45) continue; out.add(Marker(point: _visibleEdgeAnchor(a, b), width: d >= 1000.0 ? 156 : 96, height: 22, child: IgnorePointer(child: Center(child: Text(SurveySettings.formatSmartDistance(d), maxLines: 1, style: const TextStyle(fontSize: 12.5, color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 0.2, shadows: _crispLabelShadows)))))); } return out;
+  List<Marker> _ringSideLabels(List<LatLng> ring, Color color) {
+    final out = <Marker>[];
+    for (var i = 0; i < ring.length && i < 120; i++) {
+      final a = ring[i];
+      final b = ring[(i + 1) % ring.length];
+      final d = SurveyUnits.utmDistanceMeters(
+          a.latitude, a.longitude, b.latitude, b.longitude);
+      if (d < 0.45) continue;
+      out.add(Marker(
+          point: _visibleEdgeAnchor(a, b),
+          width: d >= 1000.0 ? 156 : 96,
+          height: 22,
+          child: IgnorePointer(
+              child: Center(
+                  child: Text(SurveySettings.formatSmartDistance(d),
+                      maxLines: 1,
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.2,
+                          shadows: _crispLabelShadows))))));
+    }
+    return out;
   }
-  
 
   Widget _measureModeToggle() {
     final auto = _tool == 'plot';
@@ -4260,7 +4397,6 @@ class MapPageState extends State<MapPage> {
     );
   }
 
-  
   Widget _measureCard() {
     // FIX66: ultra-compact [Manual | Auto] pill + tiny Dismil/Katha pill
     if (_tool != 'area' || _drawingFeatureName != null) {
@@ -4343,39 +4479,40 @@ class MapPageState extends State<MapPage> {
             ),
           ],
           Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      SurveySettings.formatKathaDhur(sqM)
-                          .replaceAll(' Katha ', 'k ')
-                          .replaceAll(' Katha', 'k')
-                          .replaceAll(' Dhur', 'd'),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w900,
-                        color: SurveyTheme.fixedGreen,
-                      ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    SurveySettings.formatKathaDhur(sqM)
+                        .replaceAll(' Katha ', 'k ')
+                        .replaceAll(' Katha', 'k')
+                        .replaceAll(' Dhur', 'd'),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                      color: SurveyTheme.fixedGreen,
                     ),
-                    const Text(
-                      ' | ',
-                      style: TextStyle(fontSize: 12, color: SurveyTheme.textMuted),
+                  ),
+                  const Text(
+                    ' | ',
+                    style:
+                        TextStyle(fontSize: 12, color: SurveyTheme.textMuted),
+                  ),
+                  Text(
+                    '${dismil.toStringAsFixed(2)} Dismil',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: SurveyTheme.textPrimary,
                     ),
-                    Text(
-                      '${dismil.toStringAsFixed(2)} Dismil',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: SurveyTheme.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
+          ),
           const SizedBox(width: 3),
           if (onUndo != null) icon(Icons.undo, SurveyTheme.cyan, onUndo),
           icon(Icons.close, SurveyTheme.textPrimary, onClose),
@@ -4398,10 +4535,6 @@ class MapPageState extends State<MapPage> {
       ],
     );
   }
-
-  
-
-  
 
   // ---- Rubber-Band Tool ----
 
@@ -4716,8 +4849,6 @@ class MapPageState extends State<MapPage> {
 
   // ---- Camera Controls ----
 
-
-
   void _centerOnRover() {
     final r = _roverLatLng;
     if (r == null) {
@@ -4794,28 +4925,28 @@ class MapPageState extends State<MapPage> {
                     ),
                     const SizedBox(height: 12),
                     SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(
-                    value: 3,
-                    icon: Icon(Icons.map, size: 15),
-                    label: Text('Google'),
-                  ),
-                  ButtonSegment(
-                    value: 2,
-                    icon: Icon(Icons.public, size: 15),
-                    label: Text('Bing'),
-                  ),
-                  ButtonSegment(
-                    value: 0,
-                    icon: Icon(Icons.satellite_alt, size: 15),
-                    label: Text('Esri'),
-                  ),
-                ],
-                selected: {
-                  widget.layers.baseMapMode == 2
-                      ? 2
-                      : (widget.layers.baseMapMode == 0 ? 0 : 3)
-                },
+                      segments: const [
+                        ButtonSegment(
+                          value: 3,
+                          icon: Icon(Icons.map, size: 15),
+                          label: Text('Google'),
+                        ),
+                        ButtonSegment(
+                          value: 2,
+                          icon: Icon(Icons.public, size: 15),
+                          label: Text('Bing'),
+                        ),
+                        ButtonSegment(
+                          value: 0,
+                          icon: Icon(Icons.satellite_alt, size: 15),
+                          label: Text('Esri'),
+                        ),
+                      ],
+                      selected: {
+                        widget.layers.baseMapMode == 2
+                            ? 2
+                            : (widget.layers.baseMapMode == 0 ? 0 : 3)
+                      },
                       onSelectionChanged: (s) {
                         widget.layers.baseMapMode = s.first;
                         widget.layers.changed();
@@ -4921,7 +5052,8 @@ class MapPageState extends State<MapPage> {
                                             IconButton(
                                               tooltip: 'Zoom to layer',
                                               icon: const Icon(
-                                                Icons.center_focus_strong_outlined,
+                                                Icons
+                                                    .center_focus_strong_outlined,
                                                 color: SurveyTheme.cyan,
                                                 size: 21,
                                               ),
@@ -5098,10 +5230,8 @@ class MapPageState extends State<MapPage> {
             : 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
         userAgentPackageName: 'com.mfplus.survey',
         maxNativeZoom: widget.layers.baseMapMode == 0 ? 18 : 19,
-                maxZoom: _maxMapZoom,
-                tileProvider: widget.layers.baseMapMode == 2
-                    ? _bingTiles
-                    : _baseTiles,
+        maxZoom: _maxMapZoom,
+        tileProvider: widget.layers.baseMapMode == 2 ? _bingTiles : _baseTiles,
       ),
 
       // Offline MBTiles
@@ -5217,50 +5347,75 @@ class MapPageState extends State<MapPage> {
 
       // Plot Area highlight (Dismil / Katha mode only — never in Rubber-Band!)
       if (_selVertex != null)
-            Builder(builder: (context) {
-              final isPlot = _tool == 'plot' && _plotRing.length >= 3;
-              final ring = isPlot ? _plotRing : _areaEditPts;
-              final closed = isPlot || (_tool == 'area' && _areaEditPts.length >= 3);
-              final tc = _computeTrueCorner(ring, _selVertex!, closed: closed);
-              if (tc == null) return const SizedBox.shrink();
-              final leftStart = ring[tc.leftIdx];
-              final rightStart = ring[tc.rightIdx];
-              final lFt = _utmDistPts(leftStart, tc.corner) * 3.280839895;
-              final rFt = _utmDistPts(rightStart, tc.corner) * 3.280839895;
-              return Stack(
-                children: [
-                  PolylineLayer(
-                    polylines: [
-                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 4.5, color: Colors.black.withOpacity(0.85)),
-                      Polyline(points: [leftStart, tc.corner, rightStart], strokeWidth: 2.6, color: SurveyTheme.cyan, pattern: StrokePattern.dashed(segments: const [10, 6])),
-                    ],
-                  ),
-                  CircleLayer(
-                    circles: [
-                      CircleMarker(point: tc.corner, radius: 8, color: SurveyTheme.cyan, borderColor: Colors.black, borderStrokeWidth: 2.2),
-                    ],
-                  ),
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: tc.corner,
-                        width: 152,
-                        height: 36,
-                        alignment: Alignment.topCenter,
-                        child: IgnorePointer(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(color: Colors.black.withOpacity(0.88), borderRadius: BorderRadius.circular(6), border: Border.all(color: SurveyTheme.cyan, width: 1.2)),
-                            child: Text('CORNER +${tc.offsetFt.toStringAsFixed(2)} ft\nL:${lFt.toStringAsFixed(1)} | R:${rFt.toStringAsFixed(1)} ft', textAlign: TextAlign.center, style: const TextStyle(color: SurveyTheme.cyan, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.15)),
-                          ),
-                        ),
+        Builder(builder: (context) {
+          final isPlot = _tool == 'plot' && _plotRing.length >= 3;
+          final ring = isPlot ? _plotRing : _areaEditPts;
+          final closed =
+              isPlot || (_tool == 'area' && _areaEditPts.length >= 3);
+          final tc = _computeTrueCorner(ring, _selVertex!, closed: closed);
+          if (tc == null) return const SizedBox.shrink();
+          final leftStart = ring[tc.leftIdx];
+          final rightStart = ring[tc.rightIdx];
+          final lFt = _utmDistPts(leftStart, tc.corner) * 3.280839895;
+          final rFt = _utmDistPts(rightStart, tc.corner) * 3.280839895;
+          return Stack(
+            children: [
+              PolylineLayer(
+                polylines: [
+                  Polyline(
+                      points: [leftStart, tc.corner, rightStart],
+                      strokeWidth: 4.5,
+                      color: Colors.black.withOpacity(0.85)),
+                  Polyline(
+                      points: [leftStart, tc.corner, rightStart],
+                      strokeWidth: 2.6,
+                      color: SurveyTheme.cyan,
+                      pattern: StrokePattern.dashed(segments: const [10, 6])),
+                ],
+              ),
+              CircleLayer(
+                circles: [
+                  CircleMarker(
+                      point: tc.corner,
+                      radius: 8,
+                      color: SurveyTheme.cyan,
+                      borderColor: Colors.black,
+                      borderStrokeWidth: 2.2),
+                ],
+              ),
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    point: tc.corner,
+                    width: 152,
+                    height: 36,
+                    alignment: Alignment.topCenter,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.88),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                                color: SurveyTheme.cyan, width: 1.2)),
+                        child: Text(
+                            'CORNER +${tc.offsetFt.toStringAsFixed(2)} ft\nL:${lFt.toStringAsFixed(1)} | R:${rFt.toStringAsFixed(1)} ft',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: SurveyTheme.cyan,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                height: 1.15)),
                       ),
-                    ],
+                    ),
                   ),
                 ],
-              );
-            }),
-          if (_tool == 'plot' && _plotRing.length >= 3) ...[
+              ),
+            ],
+          );
+        }),
+      if (_tool == 'plot' && _plotRing.length >= 3) ...[
         PolygonLayer(
           polygons: [
             Polygon(
@@ -5533,31 +5688,35 @@ class MapPageState extends State<MapPage> {
                               ? widget.savedMarkerIcons[i]
                               : 'flag';
                           final mColor = _stakeIdx == i
-                    ? const Color(0xFF00E5FF)
-                    : (cIdx == 0 ? const Color(0xFFFF1744) : palette[cIdx]);
-                return Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: const Color(0xFF10141A).withOpacity(0.92),
-                    border: Border.all(
-                      color: _stakeIdx == i ? const Color(0xFF00E5FF) : Colors.white,
-                      width: 1.6,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.55),
-                        blurRadius: 4,
-                      ),
-                    ],
-                  ),
-                  child: Icon(
-                    iconMap[iKey] ?? Icons.flag,
-                    color: mColor,
-                    size: 15,
-                  ),
-                );
+                              ? const Color(0xFF00E5FF)
+                              : (cIdx == 0
+                                  ? const Color(0xFFFF1744)
+                                  : palette[cIdx]);
+                          return Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: const Color(0xFF10141A).withOpacity(0.92),
+                              border: Border.all(
+                                color: _stakeIdx == i
+                                    ? const Color(0xFF00E5FF)
+                                    : Colors.white,
+                                width: 1.6,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.55),
+                                  blurRadius: 4,
+                                ),
+                              ],
+                            ),
+                            child: Icon(
+                              iconMap[iKey] ?? Icons.flag,
+                              color: mColor,
+                              size: 15,
+                            ),
+                          );
                         }),
                       ],
                     ),
@@ -5598,11 +5757,8 @@ class MapPageState extends State<MapPage> {
               height: 40,
               child: IgnorePointer(
                 child: Transform.rotate(
-                  angle: SurveyUnits.bearingDeg(
-                          rover.latitude,
-                          rover.longitude,
-                          stakeTarget.latitude,
-                          stakeTarget.longitude) *
+                  angle: SurveyUnits.bearingDeg(rover.latitude, rover.longitude,
+                          stakeTarget.latitude, stakeTarget.longitude) *
                       math.pi /
                       180,
                   child: const Icon(Icons.navigation,
@@ -5761,12 +5917,12 @@ class MapPageState extends State<MapPage> {
 
   // ---- HUD Overlays ----
 
+  double _utmDistPts(LatLng a, LatLng b) => SurveyUnits.utmDistanceMeters(
+      a.latitude, a.longitude, b.latitude, b.longitude);
 
-  double _utmDistPts(LatLng a, LatLng b) =>
-      SurveyUnits.utmDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude);
-
-  ({LatLng corner, int leftIdx, int rightIdx, double offsetFt})? _computeTrueCorner(
-      List<LatLng> ring, int selIdx, {required bool closed}) {
+  ({LatLng corner, int leftIdx, int rightIdx, double offsetFt})?
+      _computeTrueCorner(List<LatLng> ring, int selIdx,
+          {required bool closed}) {
     final n = ring.length;
     if (n < 3 || selIdx < 0 || selIdx >= n) return null;
     if (!closed && (selIdx == 0 || selIdx == n - 1)) return null;
@@ -5799,14 +5955,18 @@ class MapPageState extends State<MapPage> {
 
     if (stepsR == 0 && (closed || nextIdx(r2) > r2)) {
       final afterR2 = nextIdx(r2);
-      if (afterR2 != l1 && _utmDistPts(ring[r1], ring[r2]) < 2.2 && _utmDistPts(ring[r2], ring[afterR2]) >= 2.2) {
+      if (afterR2 != l1 &&
+          _utmDistPts(ring[r1], ring[r2]) < 2.2 &&
+          _utmDistPts(ring[r2], ring[afterR2]) >= 2.2) {
         r1 = r2;
         r2 = afterR2;
       }
     }
     if (stepsL == 0 && (closed || prevIdx(l1) < l1)) {
       final beforeL1 = prevIdx(l1);
-      if (beforeL1 != r2 && _utmDistPts(ring[l1], ring[l2]) < 2.2 && _utmDistPts(ring[beforeL1], ring[l1]) >= 2.2) {
+      if (beforeL1 != r2 &&
+          _utmDistPts(ring[l1], ring[l2]) < 2.2 &&
+          _utmDistPts(ring[beforeL1], ring[l1]) >= 2.2) {
         l2 = l1;
         l1 = beforeL1;
       }
@@ -5827,7 +5987,8 @@ class MapPageState extends State<MapPage> {
     final t = ((uR2[0] - uL1[0]) * dy2 - (uR2[1] - uL1[1]) * dx2) / denom;
     final intN = uL1[0] + t * dx1;
     final intE = uL1[1] + t * dy1;
-    if (intE < 100000 || intE > 900000 || intN < 0 || intN > 10000000) return null;
+    if (intE < 100000 || intE > 900000 || intN < 0 || intN > 10000000)
+      return null;
     final ll = SurveyUnits.utmToLatLon(intN, intE);
     final corner = LatLng(ll[0], ll[1]);
     final offM = _utmDistPts(ring[selIdx], corner);
@@ -5893,10 +6054,17 @@ class MapPageState extends State<MapPage> {
             next.add(pts[idx]);
           }
         }
-        pts..clear()..addAll(next);
+        pts
+          ..clear()
+          ..addAll(next);
       }
-      if (pts.length < 3) pts..clear()..addAll(before);
-      _areaEditPts..clear()..addAll(pts);
+      if (pts.length < 3)
+        pts
+          ..clear()
+          ..addAll(before);
+      _areaEditPts
+        ..clear()
+        ..addAll(pts);
     });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: const Text('Corner updated'),
@@ -5905,7 +6073,9 @@ class MapPageState extends State<MapPage> {
         onPressed: () {
           if (!mounted || _tool != tool) return;
           _safeSetState(() {
-            _areaEditPts..clear()..addAll(before);
+            _areaEditPts
+              ..clear()
+              ..addAll(before);
             _selVertex = null;
           });
         },
@@ -5946,54 +6116,97 @@ class MapPageState extends State<MapPage> {
                       ),
                     ),
                   if (!_vertexDragging)
-            Builder(builder: (context) {
-              final isPlot = _tool == 'plot' && _plotRing.length >= 3;
-              final ring = isPlot ? _plotRing : _areaEditPts;
-              final closed = isPlot || (_tool == 'area' && _areaEditPts.length >= 3);
-              final tc = _computeTrueCorner(ring, i, closed: closed);
-              if (tc == null) return const SizedBox.shrink();
-              final csp = _map.camera.latLngToScreenPoint(tc.corner);
-              final cv = Offset(csp.x.toDouble(), csp.y.toDouble());
-              return Positioned(
-                left: cv.dx - 78,
-                top: cv.dy + 14,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!isPlot)
-                      GestureDetector(
-                        onTap: _applyTrueCornerSnap,
-                        child: Container(
-                          height: 48,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(color: SurveyTheme.fixedGreen, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
-                          child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.crop_square, size: 15, color: Colors.white), SizedBox(width: 4), Text('Fix Corner', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800))]),
+                    Builder(builder: (context) {
+                      final isPlot = _tool == 'plot' && _plotRing.length >= 3;
+                      final ring = isPlot ? _plotRing : _areaEditPts;
+                      final closed = isPlot ||
+                          (_tool == 'area' && _areaEditPts.length >= 3);
+                      final tc = _computeTrueCorner(ring, i, closed: closed);
+                      if (tc == null) return const SizedBox.shrink();
+                      final csp = _map.camera.latLngToScreenPoint(tc.corner);
+                      final cv = Offset(csp.x.toDouble(), csp.y.toDouble());
+                      return Positioned(
+                        left: cv.dx - 78,
+                        top: cv.dy + 14,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!isPlot)
+                              GestureDetector(
+                                onTap: _applyTrueCornerSnap,
+                                child: Container(
+                                  height: 48,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10),
+                                  decoration: BoxDecoration(
+                                      color: SurveyTheme.fixedGreen,
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                          color: Colors.white, width: 1.5),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                            blurRadius: 4,
+                                            color: Colors.black54)
+                                      ]),
+                                  child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.crop_square,
+                                            size: 15, color: Colors.white),
+                                        SizedBox(width: 4),
+                                        Text('Fix Corner',
+                                            style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w800))
+                                      ]),
+                                ),
+                              ),
+                            if (!isPlot) const SizedBox(width: 6),
+                            GestureDetector(
+                              onTap: () {
+                                _safeSetState(() {
+                                  _cogoTarget = tc.corner;
+                                  _cogoLabel = 'TRUE CORNER';
+                                  _stakeIdx = null;
+                                  _selVertex = null;
+                                  _tool = 'stakeout';
+                                });
+                                _showMsg(
+                                    'Stakeout set to True Corner (+${tc.offsetFt.toStringAsFixed(2)} ft).');
+                              },
+                              child: Container(
+                                height: 48,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(
+                                    color: SurveyTheme.cyan,
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                        color: Colors.white, width: 1.5),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                          blurRadius: 4, color: Colors.black54)
+                                    ]),
+                                child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.near_me,
+                                          size: 15, color: Colors.black),
+                                      SizedBox(width: 4),
+                                      Text('Navigate',
+                                          style: TextStyle(
+                                              color: Colors.black,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800))
+                                    ]),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    if (!isPlot) const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: () {
-                        _safeSetState(() {
-                          _cogoTarget = tc.corner;
-                          _cogoLabel = 'TRUE CORNER';
-                          _stakeIdx = null;
-                          _selVertex = null;
-                          _tool = 'stakeout';
-                        });
-                        _showMsg('Stakeout set to True Corner (+${tc.offsetFt.toStringAsFixed(2)} ft).');
-                      },
-                      child: Container(
-                        height: 48,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(color: SurveyTheme.cyan, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)]),
-                        child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.near_me, size: 15, color: Colors.black), SizedBox(width: 4), Text('Navigate', style: TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800))]),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-          if (!_vertexDragging)
+                      );
+                    }),
+                  if (!_vertexDragging)
                     Positioned(
                       left: v.dx - 24,
                       top: v.dy - 24 - 38,
@@ -6299,10 +6512,10 @@ class MapPageState extends State<MapPage> {
       } else {
         final sqM = _polygonAreaSqM(_measurePts);
         final kdShort = SurveySettings.formatKathaDhur(sqM)
-          .replaceAll(' Katha ', 'k ')
-          .replaceAll(' Katha', 'k')
-          .replaceAll(' Dhur', 'd');
-      text = '$kdShort | ${(sqM / 40.468564224).toStringAsFixed(2)} Dismil';
+            .replaceAll(' Katha ', 'k ')
+            .replaceAll(' Katha', 'k')
+            .replaceAll(' Dhur', 'd');
+        text = '$kdShort | ${(sqM / 40.468564224).toStringAsFixed(2)} Dismil';
       }
     } else if (_measurePts.length < 2) {
       text = SurveySettings.formatSmartDistance(0);
@@ -6346,8 +6559,7 @@ class MapPageState extends State<MapPage> {
               child: const SizedBox(
                 width: 48,
                 height: 48,
-                child:
-                    Icon(Icons.undo, size: 19, color: SurveyTheme.cyan),
+                child: Icon(Icons.undo, size: 19, color: SurveyTheme.cyan),
               ),
             ),
           if (_drawingFeatureName != null &&
@@ -6517,60 +6729,60 @@ class MapPageState extends State<MapPage> {
             key: _mapCaptureKey,
             child: FlutterMap(
               mapController: _map,
-            options: MapOptions(
-              initialCenter: _currentCenter,
-              initialZoom: _currentZoom,
-              minZoom: _minMapZoom,
-              maxZoom: _maxMapZoom,
-              backgroundColor: SurveyTheme.bg,
-              interactionOptions: const InteractionOptions(
-                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
-              ),
-              onMapReady: () {
-                _ready = true;
-                if (widget.layers.focus != null) {
-                  _lastFocusNonce = widget.layers.focusNonce;
-                  _fitBoundsSafe(widget.layers.focus!);
-                } else if (_roverLatLng != null) {
-                  _map.move(_roverLatLng!, _currentZoom);
-                  _currentCenter = _roverLatLng!;
-                }
-                _safeSetState(() {});
-              },
-              onPositionChanged: (camera, hasGesture) {
-                if (hasGesture) SurveyPerfGuardian.markMotion(); // FIX70
-                _currentCenter = camera.center;
-                _currentZoom = camera.zoom;
-                _currentRotation = camera.rotation;
-                if (hasGesture && _followGps) {
-                  _followGps = false;
-                }
-                _notifyCameraHud();
-              },
-              onTap: (_, pt) {
-                // Normal view: one tap on a saved point or plot corner navigates.
-                if (_tool == '' &&
-                    _coordPick == null &&
-                    !_addingPoint &&
-                    !_pickingMovePoint &&
-                    !_pickingDeletePoint &&
-                    _movingPointIdx == null) {
-                  final corner = _snapTapPoint(pt, px: 24);
-                  if (corner != pt) {
-                    _safeSetState(() {
-                      _tool = 'stakeout';
-                      _stakeIdx = null;
-                      _cogoTarget = corner;
-                      _cogoLabel = 'Plot Corner';
-                    });
-                    widget.onSpeak('Navigation started');
-                    return;
+              options: MapOptions(
+                initialCenter: _currentCenter,
+                initialZoom: _currentZoom,
+                minZoom: _minMapZoom,
+                maxZoom: _maxMapZoom,
+                backgroundColor: SurveyTheme.bg,
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                ),
+                onMapReady: () {
+                  _ready = true;
+                  if (widget.layers.focus != null) {
+                    _lastFocusNonce = widget.layers.focusNonce;
+                    _fitBoundsSafe(widget.layers.focus!);
+                  } else if (_roverLatLng != null) {
+                    _map.move(_roverLatLng!, _currentZoom);
+                    _currentCenter = _roverLatLng!;
                   }
-                }
-                _handleMapTap(pt);
-              },
-            ),
-            children: _buildMapLayers(),
+                  _safeSetState(() {});
+                },
+                onPositionChanged: (camera, hasGesture) {
+                  if (hasGesture) SurveyPerfGuardian.markMotion(); // FIX70
+                  _currentCenter = camera.center;
+                  _currentZoom = camera.zoom;
+                  _currentRotation = camera.rotation;
+                  if (hasGesture && _followGps) {
+                    _followGps = false;
+                  }
+                  _notifyCameraHud();
+                },
+                onTap: (_, pt) {
+                  // Normal view: one tap on a saved point or plot corner navigates.
+                  if (_tool == '' &&
+                      _coordPick == null &&
+                      !_addingPoint &&
+                      !_pickingMovePoint &&
+                      !_pickingDeletePoint &&
+                      _movingPointIdx == null) {
+                    final corner = _snapTapPoint(pt, px: 24);
+                    if (corner != pt) {
+                      _safeSetState(() {
+                        _tool = 'stakeout';
+                        _stakeIdx = null;
+                        _cogoTarget = corner;
+                        _cogoLabel = 'Plot Corner';
+                      });
+                      widget.onSpeak('Navigation started');
+                      return;
+                    }
+                  }
+                  _handleMapTap(pt);
+                },
+              ),
+              children: _buildMapLayers(),
             ),
           ),
         ),
@@ -6598,7 +6810,8 @@ class MapPageState extends State<MapPage> {
                   dE = uT[1] - uR[1];
                   dist = math.sqrt(dE * dE + dN * dN);
                 }
-                final locked = dist != null && dist <= 0.03 && widget.isRtkFixed();
+                final locked =
+                    dist != null && dist <= 0.03 && widget.isRtkFixed();
                 return StakeoutPro(
                   label: _stakeLabel,
                   dist: dist,
@@ -6651,7 +6864,7 @@ class MapPageState extends State<MapPage> {
         ),
       ],
     );
-    }
+  }
 }
 
 /// FIX70: Compact bottom AI diagnostic bar. Auto-hides after 3 s
@@ -6671,10 +6884,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
               SurveyTheme.alertRed,
               Icons.error_outline
             ),
-          DiagnosticSeverity.warning => (
-              SurveyTheme.cyan,
-              Icons.error_outline
-            ),
+          DiagnosticSeverity.warning => (SurveyTheme.cyan, Icons.error_outline),
           DiagnosticSeverity.info => (
               SurveyTheme.fixedGreen,
               Icons.auto_awesome
@@ -6980,7 +7190,8 @@ class _LoupePickerState extends State<_LoupePicker> {
         !_tapMoved &&
         !_multiPointerGesture &&
         !_longPressTriggered;
-    final position = widget.fixedCenterPick ? size.center(Offset.zero) : event.localPosition;
+    final position =
+        widget.fixedCenterPick ? size.center(Offset.zero) : event.localPosition;
     _tapPointer = null;
     _tapDownPosition = null;
     _tapMoved = false;
@@ -7028,16 +7239,25 @@ class _LoupePickerState extends State<_LoupePicker> {
                 onLongPressStart: on
                     ? (d) {
                         _longPressTriggered = true;
-                        _finger.value = widget.fixedCenterPick ? size.center(Offset.zero) : d.localPosition;
+                        _finger.value = widget.fixedCenterPick
+                            ? size.center(Offset.zero)
+                            : d.localPosition;
                       }
                     : null,
-                onLongPressMoveUpdate:
-                    on ? (d) => _finger.value = widget.fixedCenterPick ? size.center(Offset.zero) : d.localPosition : null,
+                onLongPressMoveUpdate: on
+                    ? (d) => _finger.value = widget.fixedCenterPick
+                        ? size.center(Offset.zero)
+                        : d.localPosition
+                    : null,
                 onLongPressEnd: on
                     ? (d) {
                         _finger.value = null;
                         _longPressTriggered = true;
-                        widget.onPick(widget.fixedCenterPick ? size.center(Offset.zero) : d.localPosition, size);
+                        widget.onPick(
+                            widget.fixedCenterPick
+                                ? size.center(Offset.zero)
+                                : d.localPosition,
+                            size);
                       }
                     : null,
                 onLongPressCancel: on ? () => _finger.value = null : null,
@@ -7073,13 +7293,17 @@ class _FixedCenterReticlePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
-    final p = Paint()..color = const Color(0xFFFF1744)..strokeWidth = 1.6..style = PaintingStyle.stroke;
+    final p = Paint()
+      ..color = const Color(0xFFFF1744)
+      ..strokeWidth = 1.6
+      ..style = PaintingStyle.stroke;
     canvas.drawLine(Offset(c.dx - 15, c.dy), Offset(c.dx - 4, c.dy), p);
     canvas.drawLine(Offset(c.dx + 4, c.dy), Offset(c.dx + 15, c.dy), p);
     canvas.drawLine(Offset(c.dx, c.dy - 15), Offset(c.dx, c.dy - 4), p);
     canvas.drawLine(Offset(c.dx, c.dy + 4), Offset(c.dx, c.dy + 15), p);
     canvas.drawCircle(c, 2.0, p);
   }
+
   @override
   bool shouldRepaint(covariant _FixedCenterReticlePainter oldDelegate) => false;
 }
@@ -7183,7 +7407,10 @@ List<DxfControlPair> _fix66DecodePairs(Object? raw) {
     final lat = (it['lat'] as num?)?.toDouble();
     final lon = (it['lon'] as num?)?.toDouble();
     if (sx == null || sy == null || lat == null || lon == null) continue;
-    out.add(DxfControlPair(source: Offset(sx, sy), target: LatLng(lat, lon), active: it['active'] is bool ? it['active'] as bool : true));
+    out.add(DxfControlPair(
+        source: Offset(sx, sy),
+        target: LatLng(lat, lon),
+        active: it['active'] is bool ? it['active'] as bool : true));
   }
   return out;
 }

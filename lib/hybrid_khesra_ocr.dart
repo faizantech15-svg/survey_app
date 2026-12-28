@@ -102,7 +102,8 @@ class HybridKhesraOcr {
       const perSheet = _cols * _rows;
       for (var at = 0; at < ids.length; at += perSheet) {
         final batch = ids.sublist(at, math.min(at + perSheet, ids.length));
-        final png = await _renderSheet(ds, [for (final i in batch) hits[i]], flip);
+        final png =
+            await _renderSheet(ds, [for (final i in batch) hits[i]], flip);
         if (png == null) continue;
         await file.writeAsBytes(png, flush: true);
         final text = await rec.processImage(InputImage.fromFilePath(file.path));
@@ -126,8 +127,7 @@ class HybridKhesraOcr {
           if (entry.key >= batch.length) continue;
           final i = batch[entry.key];
           final parts = entry.value..sort((a, b) => a.x.compareTo(b.x));
-          final parsed =
-              _extractPlotFromMlText(parts.map((e) => e.t).join());
+          final parsed = _extractPlotFromMlText(parts.map((e) => e.t).join());
           if (parsed == null) continue;
           final old = hits[i];
           // A shorter reading must not replace a confident longer one.
@@ -135,8 +135,7 @@ class HybridKhesraOcr {
               old.confidence >= 0.85) {
             continue;
           }
-          final conf =
-              parts.map((e) => e.c).reduce(math.min).clamp(0.4, 0.99);
+          final conf = parts.map((e) => e.c).reduce(math.min).clamp(0.4, 0.99);
           done[i] = true;
           updated[i] = VectorGlyphLocalHit(
             digits: parsed.norm,
@@ -185,8 +184,7 @@ class HybridKhesraOcr {
     const width = _cols * _cellW;
     const height = _rows * _cellH;
     final rec = ui.PictureRecorder();
-    final canvas =
-        ui.Canvas(rec, const ui.Rect.fromLTWH(0, 0, width, height));
+    final canvas = ui.Canvas(rec, const ui.Rect.fromLTWH(0, 0, width, height));
     canvas.drawRect(
       const ui.Rect.fromLTWH(0, 0, width, height),
       ui.Paint()..color = const ui.Color(0xFFFFFFFF),
@@ -279,8 +277,8 @@ class HybridKhesraOcr {
 
       final scale = math.min((_cellW - 56) / math.max(1e-9, x1 - x0),
           (_cellH - 56) / math.max(1e-9, y1 - y0));
-      final centre = ui.Offset(
-          (n % _cols + 0.5) * _cellW, (n ~/ _cols + 0.5) * _cellH);
+      final centre =
+          ui.Offset((n % _cols + 0.5) * _cellW, (n ~/ _cols + 0.5) * _cellH);
       final mid = ui.Offset((x0 + x1) / 2, (y0 + y1) / 2);
       final filled = ui.Path()..fillType = ui.PathFillType.evenOdd;
       final outline = ui.Path();
@@ -497,8 +495,9 @@ class HybridKhesraOcr {
     if (tl != null && bl != null && br != null) {
       final trLat = tl.latitude + br.latitude - bl.latitude;
       final trLon = tl.longitude + br.longitude - bl.longitude;
-      final lat =
-          tl.latitude + u * (trLat - tl.latitude) + v * (bl.latitude - tl.latitude);
+      final lat = tl.latitude +
+          u * (trLat - tl.latitude) +
+          v * (bl.latitude - tl.latitude);
       final lon = tl.longitude +
           u * (trLon - tl.longitude) +
           v * (bl.longitude - tl.longitude);
@@ -622,8 +621,9 @@ class HybridKhesraOcr {
     final scale = 1 << z;
     final lon = ((tileX + u) / scale * 360.0 - 180.0).clamp(-180.0, 180.0);
     final n = math.pi - 2.0 * math.pi * (xyzY + v) / scale;
-    final lat = (180.0 / math.pi * math.atan(0.5 * (math.exp(n) - math.exp(-n))))
-        .clamp(-85.05, 85.05);
+    final lat =
+        (180.0 / math.pi * math.atan(0.5 * (math.exp(n) - math.exp(-n))))
+            .clamp(-85.05, 85.05);
     return LatLng(lat, lon);
   }
 
@@ -693,4 +693,3 @@ class HybridKhesraOcr {
     return 2 * r * math.atan2(math.sqrt(h), math.sqrt(1 - h));
   }
 }
-

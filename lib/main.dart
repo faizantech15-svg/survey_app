@@ -110,7 +110,8 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(seconds: 5), () => unawaited(_pruneStaleTempCache()));
+    Future<void>.delayed(
+        const Duration(seconds: 5), () => unawaited(_pruneStaleTempCache()));
     _loadCompanyName();
     _ctrl = AnimationController(
       vsync: this,
@@ -1379,8 +1380,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         await _tts.setSpeechRate(0.45);
         await _tts.setPitch(1.06);
       }
-      final spoken = text
-          .replaceAll('M.F Plus', 'M F Plus');
+      final spoken = text.replaceAll('M.F Plus', 'M F Plus');
       await _tts.speak(spoken);
     } catch (_) {}
   }
@@ -2043,9 +2043,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final usbLostEdge = snapshot.usbDisconnected && !_wasUsbDisconnected;
     final roverLostEdge =
         _wasRoverConnected && !snapshot.roverConnected && !_usingInternalGps;
-    final staleRoverEdge = snapshot.roverConnected &&
-        !snapshot.gnssFresh &&
-        !_usingInternalGps;
+    final staleRoverEdge =
+        snapshot.roverConnected && !snapshot.gnssFresh && !_usingInternalGps;
     if (usbLostEdge || roverLostEdge || staleRoverEdge) {
       _handleExternalRoverLost(
         _connMode == 'USB' ? 'Satellite' : 'Bluetooth Disconnected',
@@ -2099,7 +2098,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   /// Manual Phone GPS connect/disconnect. Never auto-starts on rover loss.
   Future<void> _togglePhoneGps() async {
-    if (_usingInternalGps || _phoneGpsSub != null || _phoneGnssStatusSub != null) {
+    if (_usingInternalGps ||
+        _phoneGpsSub != null ||
+        _phoneGnssStatusSub != null) {
       _stopPhoneGps();
       if (mounted) setState(() {});
       _syncPowerTimers();
@@ -2751,10 +2752,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _applyBackgroundService() async {
-    final want = _roverConnected ||
-        _ntripWanted ||
-        _trackRecord ||
-        _usingInternalGps;
+    final want =
+        _roverConnected || _ntripWanted || _trackRecord || _usingInternalGps;
     if (!want) {
       if (_bgServiceOn) {
         _bgServiceOn = false;
@@ -3548,7 +3547,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                               child: Text(active ? 'Reload' : 'Open'),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.delete_outlined, color: Colors.red),
+                              icon: const Icon(Icons.delete_outlined,
+                                  color: Colors.red),
                               tooltip: 'Delete survey',
                               onPressed: () async {
                                 if (await _projectIsLocked(sv.key)) {
@@ -3715,11 +3715,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     // The dialog above already covers a missing fix; this covers high HRMS.
     final weak = guardOn && rtkFixed && fix.hasMeasuredAccuracy && !good(fix);
     if (weak && !guard.needsConfirm) {
-      if (!await _confirm('High HRMS', 'Accuracy exceeds ${(SiteCalibration.maxHrms * 100).toStringAsFixed(1)} cm. Save anyway?')) return;
+      if (!await _confirm('High HRMS',
+          'Accuracy exceeds ${(SiteCalibration.maxHrms * 100).toStringAsFixed(1)} cm. Save anyway?'))
+        return;
     }
-    if (rtkFixed &&
-        !_usingInternalGps &&
-        !fix.hasMeasuredAccuracy) {
+    if (rtkFixed && !_usingInternalGps && !fix.hasMeasuredAccuracy) {
       if (!mounted) return;
       if (!await _confirm(
           'Accuracy N/A', 'No fresh GST from the rover. Save anyway?')) return;
@@ -4914,9 +4914,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           if (value is String)
             writes[key] = value;
           else if ((value is bool ||
-                  value is int ||
-                  value is double ||
-                  value is List<String>)) writes[key] = value as Object;
+              value is int ||
+              value is double ||
+              value is List<String>)) writes[key] = value as Object;
         }
       }
       final calibration = state['calibration'];
@@ -5124,13 +5124,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final east = double.tryParse(values[eastIndex]);
         if (north != null && east != null) {
           try {
-          final converted = SurveyUnits.utmToLatLon(north, east);
-          lat = converted[0];
-          lon = converted[1];
-        } on ArgumentError {
-          lat = null;
-          lon = null;
-        }
+            final converted = SurveyUnits.utmToLatLon(north, east);
+            lat = converted[0];
+            lon = converted[1];
+          } on ArgumentError {
+            lat = null;
+            lon = null;
+          }
         }
       }
       final name =
@@ -5381,8 +5381,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SwitchListTile(
-                  secondary:
-                      const Icon(Icons.timeline_outlined, color: Colors.greenAccent),
+                  secondary: const Icon(Icons.timeline_outlined,
+                      color: Colors.greenAccent),
                   title: const Text('Track Recording',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text('${_track.length} track points'),
@@ -5400,7 +5400,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.tune_outlined, color: Colors.cyanAccent),
+                  leading:
+                      const Icon(Icons.tune_outlined, color: Colors.cyanAccent),
                   title: const Text('Track Settings'),
                   onTap: () {
                     Navigator.pop(ctx);
@@ -5430,7 +5431,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       ),
     );
   }
-
 
   void _startStakeout(int i) {
     setState(() {
@@ -6008,7 +6008,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   String _safeProjectDir(String name) =>
       name.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
 
-Future<Directory> _projectMapsDir(String project) async {
+  Future<Directory> _projectMapsDir(String project) async {
     final docs = await getApplicationDocumentsDirectory();
     return Directory(
       p.join(docs.path, 'project_maps', _safeProjectDir(project)),
@@ -6634,7 +6634,8 @@ Future<Directory> _projectMapsDir(String project) async {
                 }
                 final latLon = (() {
                   try {
-                    return SurveyUnits.utmToLatLon(targetNorthing, targetEasting);
+                    return SurveyUnits.utmToLatLon(
+                        targetNorthing, targetEasting);
                   } catch (_) {
                     return [double.nan, double.nan];
                   }
@@ -6749,8 +6750,11 @@ Future<Directory> _projectMapsDir(String project) async {
                     return;
                   }
                   final utm = (() {
-                    try { return SurveyUnits.latLonToUtm(a, b); }
-                    catch (_) { return [double.nan, double.nan]; }
+                    try {
+                      return SurveyUnits.latLonToUtm(a, b);
+                    } catch (_) {
+                      return [double.nan, double.nan];
+                    }
                   })();
                   update(() {
                     output = 'Northing: ${utm[0].toStringAsFixed(3)} m\n'
@@ -6758,8 +6762,11 @@ Future<Directory> _projectMapsDir(String project) async {
                   });
                 } else {
                   final latLon = (() {
-                    try { return SurveyUnits.utmToLatLon(a, b); }
-                    catch (_) { return [double.nan, double.nan]; }
+                    try {
+                      return SurveyUnits.utmToLatLon(a, b);
+                    } catch (_) {
+                      return [double.nan, double.nan];
+                    }
                   })();
                   if (!latLon[0].isFinite ||
                       !latLon[1].isFinite ||
@@ -6985,12 +6992,12 @@ Future<Directory> _projectMapsDir(String project) async {
                       isDense: true,
                     ),
                     onChanged: (v) {
-                    Future.delayed(const Duration(milliseconds: 600), () {
-                      if (mounted && _instrumentHeightCtrl.text == v) {
-                        _saveSettings();
-                      }
-                    });
-                  },
+                      Future.delayed(const Duration(milliseconds: 600), () {
+                        if (mounted && _instrumentHeightCtrl.text == v) {
+                          _saveSettings();
+                        }
+                      });
+                    },
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -7891,8 +7898,12 @@ Future<Directory> _projectMapsDir(String project) async {
                     ),
                   ),
                   DropdownButtonFormField<int>(
-                    value: const [0xFF69F0AE, 0xFF18FFFF, 0xFFFFFFFF, 0xFFFF4081]
-                            .contains(_trackColor.value)
+                    value: const [
+                      0xFF69F0AE,
+                      0xFF18FFFF,
+                      0xFFFFFFFF,
+                      0xFFFF4081
+                    ].contains(_trackColor.value)
                         ? _trackColor.value
                         : 0xFF69F0AE,
                     decoration: const InputDecoration(
@@ -8091,8 +8102,8 @@ Future<Directory> _projectMapsDir(String project) async {
         ? LatLng(fixLat, fixLon)
         : (_savedPoints.isNotEmpty ? _savedPoints.last : null);
 
-    final indexFuture =
-        KhesraSearchEngine.indexAllKhesrasAsync(_layers.layers, currentGps: gps);
+    final indexFuture = KhesraSearchEngine.indexAllKhesrasAsync(_layers.layers,
+        currentGps: gps);
 
     var allKhesras = <KhesraMatch>[];
     var indexing = true;
@@ -8155,7 +8166,8 @@ Future<Directory> _projectMapsDir(String project) async {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 _mapKey.currentState?.focusCoordinate(hit.latLng);
               });
-              _toast('खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
+              _toast(
+                  'खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
             } else if (matches.isEmpty) {
               _searchMap(query.text, ctx);
             }
@@ -8209,7 +8221,8 @@ Future<Directory> _projectMapsDir(String project) async {
                           : null,
                     ),
                     onChanged: (v) => update(() => refreshMatches(v)),
-                    onSubmitted: (_) => unawaited(handleSubmit(jumpOnMulti: false)),
+                    onSubmitted: (_) =>
+                        unawaited(handleSubmit(jumpOnMulti: false)),
                   ),
                   if (sortedMauzas.length > 1) ...[
                     const SizedBox(height: 8),
@@ -8274,7 +8287,8 @@ Future<Directory> _projectMapsDir(String project) async {
                             ),
                             title: Text(
                               'खेसरा ${m.rawText} (${m.normalizedDigits})',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
                             ),
                             subtitle: Text('${m.mauzaLabel}$distTxt'),
                             trailing: const Icon(Icons.my_location, size: 18),
@@ -8514,9 +8528,11 @@ Future<Directory> _projectMapsDir(String project) async {
                           color: SurveyTheme.cyan)),
                   const SizedBox(height: 4),
                   Text(_companyName,
-                      style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.white70)),
                   Text('UTM Zone ${SurveySettings.zoneLabel}',
-                      style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.white54)),
                 ],
               ),
             ),
@@ -8538,7 +8554,8 @@ Future<Directory> _projectMapsDir(String project) async {
               onTap: () => closeAnd(_showProjectAttributes),
             ),
             ListTile(
-              leading: const Icon(Icons.description_outlined, color: SurveyTheme.cyan),
+              leading: const Icon(Icons.description_outlined,
+                  color: SurveyTheme.cyan),
               title: const Text('1-Tap नापी रिपोर्ट (Survey Report)'),
               subtitle: const Text('रकबा, भुजाएं, विकर्ण व पॉइंट्स शेयर करें'),
               onTap: () => closeAnd(() {
@@ -8562,7 +8579,8 @@ Future<Directory> _projectMapsDir(String project) async {
             ListTile(
               leading: const Icon(Icons.zoom_out_map),
               title: const Text('Zoom Extents'),
-              onTap: () => closeAnd(() => _mapKey.currentState?.zoomToExtents()),
+              onTap: () =>
+                  closeAnd(() => _mapKey.currentState?.zoomToExtents()),
             ),
             ListTile(
               leading: const Icon(Icons.list_alt),
@@ -8574,12 +8592,14 @@ Future<Directory> _projectMapsDir(String project) async {
             ListTile(
               leading: const Icon(Icons.map),
               title: const Text('Map Mode'),
-              onTap: () => closeAnd(() => _mapKey.currentState?.activateTool('')),
+              onTap: () =>
+                  closeAnd(() => _mapKey.currentState?.activateTool('')),
             ),
             ListTile(
               leading: const Icon(Icons.edit),
               title: const Text('Drawing Mode'),
-              onTap: () => closeAnd(() => _mapKey.currentState?.activateTool('area')),
+              onTap: () =>
+                  closeAnd(() => _mapKey.currentState?.activateTool('area')),
             ),
             const Divider(color: Colors.white24),
             _drawerHeader('Instruments'),
@@ -8727,57 +8747,59 @@ Future<Directory> _projectMapsDir(String project) async {
                     children: [
                       Row(
                         children: [
-                      Builder(
-                        builder: (ctx) => IconButton(
-                          icon: const Icon(Icons.menu, size: 22, color: Colors.white),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          tooltip: 'Menu',
-                          onPressed: () => Scaffold.of(ctx).openDrawer(),
-                        ),
-                      ),
-                      Icon(
-                          _usbDisconnected
-                              ? Icons.usb_off
-                              : (_rtkStatus == RtkStatus.fixed
-                                  ? Icons.gps_fixed
-                                  : (_rtkStatus == RtkStatus.float ||
-                                          _rtkStatus == RtkStatus.dgps
-                                      ? Icons.gps_not_fixed
-                                      : Icons.gps_off)),
-                          size: 20,
-                          color: color),
-                      const SizedBox(width: 6),
-                      Text(_statusBarFixLabel,
-                          style: TextStyle(
-                              color: color,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w900)),
-                      const SizedBox(width: 8),
-                      Icon(Icons.cell_tower,
-                          size: 20,
-                          color: !_ntripConnected
-                              ? Colors.grey
-                              : (age != null && age <= 3
-                                  ? SurveyTheme.fixedGreen
-                                  : SurveyTheme.cyan)),
-                      const SizedBox(width: 8),
-                      _TowerSignalBars(
-                        bars: _isRtkFixed
-                            ? 4
-                            : (sats.used >= 12
-                                ? 3
-                                : (sats.used >= 6
-                                    ? 2
-                                    : (sats.used > 0 ? 1 : 0))),
-                        activeColor: color,
-                      ),
-                      const SizedBox(width: 3),
-                      Text('${sats.used}/${sats.inView}',
-                          style: const TextStyle(
-                              color: SurveyTheme.textPrimary,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800)),
+                          Builder(
+                            builder: (ctx) => IconButton(
+                              icon: const Icon(Icons.menu,
+                                  size: 22, color: Colors.white),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                  minWidth: 32, minHeight: 32),
+                              tooltip: 'Menu',
+                              onPressed: () => Scaffold.of(ctx).openDrawer(),
+                            ),
+                          ),
+                          Icon(
+                              _usbDisconnected
+                                  ? Icons.usb_off
+                                  : (_rtkStatus == RtkStatus.fixed
+                                      ? Icons.gps_fixed
+                                      : (_rtkStatus == RtkStatus.float ||
+                                              _rtkStatus == RtkStatus.dgps
+                                          ? Icons.gps_not_fixed
+                                          : Icons.gps_off)),
+                              size: 20,
+                              color: color),
+                          const SizedBox(width: 6),
+                          Text(_statusBarFixLabel,
+                              style: TextStyle(
+                                  color: color,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w900)),
+                          const SizedBox(width: 8),
+                          Icon(Icons.cell_tower,
+                              size: 20,
+                              color: !_ntripConnected
+                                  ? Colors.grey
+                                  : (age != null && age <= 3
+                                      ? SurveyTheme.fixedGreen
+                                      : SurveyTheme.cyan)),
+                          const SizedBox(width: 8),
+                          _TowerSignalBars(
+                            bars: _isRtkFixed
+                                ? 4
+                                : (sats.used >= 12
+                                    ? 3
+                                    : (sats.used >= 6
+                                        ? 2
+                                        : (sats.used > 0 ? 1 : 0))),
+                            activeColor: color,
+                          ),
+                          const SizedBox(width: 3),
+                          Text('${sats.used}/${sats.inView}',
+                              style: const TextStyle(
+                                  color: SurveyTheme.textPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800)),
                           const Spacer(),
                           if (SiteCalibration.active)
                             const Text('CAL  ',
@@ -8847,20 +8869,19 @@ Future<Directory> _projectMapsDir(String project) async {
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
             child: Row(
               children: [
-              _dockButton(Icons.route, 'Measure', _openMeasureSheet),
-              _dockButton(Icons.near_me, 'Navigate', () {
-                if (_savedPoints.isEmpty) {
-                  _toast('Tap any plot corner on map or save a point first');
-                } else {
-                  _openPointsDatabase(pickForStakeout: true);
-                }
-              }),
-              _dockButton(
-                  Icons.pin_drop, 'Mark Pt', _recordCurrentPoint,
-                  primary: true),
-              _dockButton(Icons.map, 'Files', _openImportChooser),
-              _dockButton(Icons.grid_view, 'Tools', _openMenuSheet),
-            ],
+                _dockButton(Icons.route, 'Measure', _openMeasureSheet),
+                _dockButton(Icons.near_me, 'Navigate', () {
+                  if (_savedPoints.isEmpty) {
+                    _toast('Tap any plot corner on map or save a point first');
+                  } else {
+                    _openPointsDatabase(pickForStakeout: true);
+                  }
+                }),
+                _dockButton(Icons.pin_drop, 'Mark Pt', _recordCurrentPoint,
+                    primary: true),
+                _dockButton(Icons.map, 'Files', _openImportChooser),
+                _dockButton(Icons.grid_view, 'Tools', _openMenuSheet),
+              ],
             ),
           ),
         ),
@@ -9032,7 +9053,8 @@ Future<Directory> _projectMapsDir(String project) async {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Hindi Field Alerts'),
-                  subtitle: const Text('प्रोफ़ेशनल हिंदी में सर्वे अलर्ट दिखाएँ'),
+                  subtitle:
+                      const Text('प्रोफ़ेशनल हिंदी में सर्वे अलर्ट दिखाएँ'),
                   value: hindiAlerts,
                   onChanged: (v) => update(() => hindiAlerts = v),
                 ),
@@ -9113,8 +9135,19 @@ Future<Directory> _projectMapsDir(String project) async {
     var category = 'Area';
     var areaUnit = _displaySettings['area'] ?? 'Katha / Decimal';
     var lengthUnit = _displaySettings['distance'] ?? 'Meter';
-    const areaOptions = ['Katha / Decimal', 'Sq. Feet', 'Sq. Meter', 'Feet', 'Meter'];
-    const lengthOptions = ['Feet (ft)', 'Meter (m)', 'Kilometer (km)', 'Mile (mi)'];
+    const areaOptions = [
+      'Katha / Decimal',
+      'Sq. Feet',
+      'Sq. Meter',
+      'Feet',
+      'Meter'
+    ];
+    const lengthOptions = [
+      'Feet (ft)',
+      'Meter (m)',
+      'Kilometer (km)',
+      'Mile (mi)'
+    ];
 
     await showDialog<void>(
       context: context,
@@ -9130,21 +9163,34 @@ Future<Directory> _projectMapsDir(String project) async {
               children: [
                 DropdownButtonFormField<String>(
                   value: category,
-                  decoration: const InputDecoration(labelText: 'Category', isDense: true),
+                  decoration: const InputDecoration(
+                      labelText: 'Category', isDense: true),
                   items: const [
                     DropdownMenuItem(value: 'Area', child: Text('रकबा (Area)')),
-                    DropdownMenuItem(value: 'Length', child: Text('लंबाई (Length)')),
+                    DropdownMenuItem(
+                        value: 'Length', child: Text('लंबाई (Length)')),
                   ],
-                  onChanged: (v) { if (v != null) update(() => category = v); },
+                  onChanged: (v) {
+                    if (v != null) update(() => category = v);
+                  },
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: current,
-                  decoration: const InputDecoration(labelText: 'Unit', isDense: true),
-                  items: [for (final o in options) DropdownMenuItem(value: o, child: Text(o))],
+                  decoration:
+                      const InputDecoration(labelText: 'Unit', isDense: true),
+                  items: [
+                    for (final o in options)
+                      DropdownMenuItem(value: o, child: Text(o))
+                  ],
                   onChanged: (v) {
                     if (v == null) return;
-                    update(() { if (category == 'Area') areaUnit = v; else lengthUnit = v; });
+                    update(() {
+                      if (category == 'Area')
+                        areaUnit = v;
+                      else
+                        lengthUnit = v;
+                    });
                   },
                 ),
                 const SizedBox(height: 12),
@@ -9159,22 +9205,26 @@ Future<Directory> _projectMapsDir(String project) async {
                     category == 'Area'
                         ? '4.366 Decimal (1 Katha = 1901.83 sq.ft)'
                         : '0',
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel')),
               FilledButton(
                 onPressed: () async {
                   _displaySettings['area'] = areaUnit;
-            _displaySettings['distance'] = lengthUnit;
-            SurveySettings.unitCategory = category == 'Area' ? 'area' : 'length';
-            SurveySettings.areaUnit = areaUnit;
-            SurveySettings.setLengthUnitFromLabel(lengthUnit);
-            await _saveSettings();
-            if (mounted) setState(() {});
+                  _displaySettings['distance'] = lengthUnit;
+                  SurveySettings.unitCategory =
+                      category == 'Area' ? 'area' : 'length';
+                  SurveySettings.areaUnit = areaUnit;
+                  SurveySettings.setLengthUnitFromLabel(lengthUnit);
+                  await _saveSettings();
+                  if (mounted) setState(() {});
                   if (ctx.mounted) Navigator.pop(ctx);
                   _toast('Units updated');
                 },
@@ -9193,7 +9243,10 @@ Future<Directory> _projectMapsDir(String project) async {
       builder: (ctx) => AlertDialog(
         title: const Text('Company Name'),
         content: Text(_companyName, style: const TextStyle(fontSize: 16)),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Close'))
+        ],
       ),
     );
   }
@@ -9203,8 +9256,12 @@ Future<Directory> _projectMapsDir(String project) async {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('About'),
-        content: const Text('M.F PLUS RTK Survey v2.4 (UTM 45N)\n\nBihar Land Survey & GNSS RTK App'),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        content: const Text(
+            'M.F PLUS RTK Survey v2.4 (UTM 45N)\n\nBihar Land Survey & GNSS RTK App'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Close'))
+        ],
       ),
     );
   }
@@ -9259,8 +9316,7 @@ Future<Directory> _projectMapsDir(String project) async {
               ctx, Icons.calculate, 'Area Calculator', _showAreaCalculator),
           _menuTile(
               ctx, Icons.crop_square, '90° Corner', _openCogo4thCornerDialog),
-          _menuTile(
-              ctx, Icons.join_inner, '2-Dist Point', _openCogoCalculator),
+          _menuTile(ctx, Icons.join_inner, '2-Dist Point', _openCogoCalculator),
           _menuTile(ctx, Icons.center_focus_strong,
               'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}',
               () {
@@ -9285,8 +9341,7 @@ Future<Directory> _projectMapsDir(String project) async {
         ]),
         _sheetHeader('Help'),
         _tileGrid([
-          _menuTile(
-              ctx, Icons.menu_book, 'User Manual', _showUserManualDialog),
+          _menuTile(ctx, Icons.menu_book, 'User Manual', _showUserManualDialog),
         ]),
       ]);
 
@@ -9680,4 +9735,3 @@ class _TowerSignalBars extends StatelessWidget {
     );
   }
 }
-

@@ -254,7 +254,8 @@ class NmeaParser {
 
   static bool _hasValidChecksum(String line, int starIdx) {
     if (starIdx + 3 > line.length) return false;
-    final expected = int.tryParse(line.substring(starIdx + 1, starIdx + 3), radix: 16);
+    final expected =
+        int.tryParse(line.substring(starIdx + 1, starIdx + 3), radix: 16);
     if (expected == null) return false;
     var cs = 0;
     for (var i = 1; i < starIdx; i++) {
