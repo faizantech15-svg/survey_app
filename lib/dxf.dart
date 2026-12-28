@@ -7,6 +7,8 @@ import 'dart:ui';
 
 import 'package:latlong2/latlong.dart';
 
+import 'survey_settings.dart';
+
 class DxfData {
   // Flat arrays are transferred between isolates; legacy object lists are
   // materialized lazily only for callers that request them.
@@ -1427,55 +1429,11 @@ String _cleanDxfText(String value) => value
     .trim();
 
 LatLng _utmToLatLng45(double easting, double northing) {
-  const a = 6378137.0;
-  const k0 = 0.9996;
-  const e2 = 0.0066943799901413165;
-  double p2(double value) => value * value;
-  double p3(double value) => value * value * value;
-  double p4(double value) => value * value * value * value;
-  double p5(double value) => value * value * value * value * value;
-  double p6(double value) => value * value * value * value * value * value;
-  final ep2 = e2 / (1 - e2);
-  final x = easting - 500000;
-  final m = northing / k0;
-  final mu = m / (a * (1 - e2 / 4 - 3 * p2(e2) / 64 - 5 * p3(e2) / 256));
-  final e1 = (1 - math.sqrt(1 - e2)) / (1 + math.sqrt(1 - e2));
-  final phi1 = mu +
-      (3 * e1 / 2 - 27 * p3(e1) / 32) * math.sin(2 * mu) +
-      (21 * p2(e1) / 16 - 55 * p4(e1) / 32) * math.sin(4 * mu) +
-      (151 * p3(e1) / 96) * math.sin(6 * mu) +
-      (1097 * p4(e1) / 512) * math.sin(8 * mu);
-  final sinPhi = math.sin(phi1);
-  final cosPhi = math.cos(phi1);
-  final tanPhi = math.tan(phi1);
-  final n1 = a / math.sqrt(1 - e2 * sinPhi * sinPhi);
-  final t1 = tanPhi * tanPhi;
-  final c1 = ep2 * cosPhi * cosPhi;
-  final radiusRoot = math.sqrt(1 - e2 * sinPhi * sinPhi);
-  final r1 = a * (1 - e2) / (radiusRoot * radiusRoot * radiusRoot);
-  final d = x / (n1 * k0);
-  final latitude = phi1 -
-      (n1 * tanPhi / r1) *
-          (d * d / 2 -
-              (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * ep2) * p4(d) / 24 +
-              (61 +
-                      90 * t1 +
-                      298 * c1 +
-                      45 * t1 * t1 -
-                      252 * ep2 -
-                      3 * c1 * c1) *
-                  p6(d) /
-                  720);
-  final longitudeOrigin = (45 - 1) * 6 - 180 + 3;
-  final longitude = longitudeOrigin * math.pi / 180 +
-      (d -
-              (1 + 2 * t1 + c1) * p3(d) / 6 +
-              (5 - 2 * c1 + 28 * t1 - 3 * c1 * c1 + 8 * ep2 + 24 * t1 * t1) *
-                  p5(d) /
-                  120) /
-          cosPhi;
-  return LatLng(
-    latitude * 180 / math.pi,
-    longitude * 180 / math.pi,
+  final ll = SurveySettings.utmToLatLon(
+    northing,
+    easting,
+    zone: SurveySettings.zone,
+    north: SurveySettings.north,
   );
+  return LatLng(ll[0], ll[1]);
 }

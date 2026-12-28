@@ -19,6 +19,7 @@ To provide accurate land surveying features, M.F PLUS requires access to the fol
 * **Local-First Storage:** All survey projects, coordinates, boundary measurements, and area calculations remain stored locally on your device.
 * **No Data Selling or Third-Party Sharing:** We do **not** collect, sell, rent, or transmit your personal information or survey data to any external developer servers or advertising networks.
 * **NTRIP/CORS Connections:** When connecting to an NTRIP caster, your approximate NMEA GGA position is sent only to the specific caster server you configure, strictly to receive RTK correction data.
+* **Optional Cloud AI & Vision AI:** By default, M.F PLUS runs 100% offline. If you explicitly enable Cloud AI in Settings with your own API key and grant consent, selected survey summaries (such as point names, relative coordinates, GNSS/RTK status, or an active map viewport screenshot when using Vision AI) are transmitted only to your chosen AI provider (Google Gemini, Anthropic Claude, or OpenAI) to generate surveying assistance.
 
 ## 4. Children's Privacy
 M.F PLUS is a professional utility tool intended for surveyors and land measurement professionals, and is not directed at children under the age of 13.
