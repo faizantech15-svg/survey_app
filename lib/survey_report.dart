@@ -7,6 +7,50 @@ import 'survey_settings.dart';
 import 'survey_theme.dart';
 import 'units.dart';
 
+class BiharKhatiyanDetails {
+  const BiharKhatiyanDetails({
+    this.mouza = '',
+    this.thanaNo = '',
+    this.khataNo = '',
+    this.khesraNo = '',
+    this.raiyatName = '',
+    this.aminName = '',
+    this.north = '',
+    this.south = '',
+    this.east = '',
+    this.west = '',
+  });
+
+  final String mouza;
+  final String thanaNo;
+  final String khataNo;
+  final String khesraNo;
+  final String raiyatName;
+  final String aminName;
+  final String north;
+  final String south;
+  final String east;
+  final String west;
+
+  bool get hasAny =>
+      mouza.trim().isNotEmpty ||
+      thanaNo.trim().isNotEmpty ||
+      khataNo.trim().isNotEmpty ||
+      khesraNo.trim().isNotEmpty ||
+      raiyatName.trim().isNotEmpty ||
+      aminName.trim().isNotEmpty ||
+      north.trim().isNotEmpty ||
+      south.trim().isNotEmpty ||
+      east.trim().isNotEmpty ||
+      west.trim().isNotEmpty;
+
+  bool get hasChauhaddi =>
+      north.trim().isNotEmpty ||
+      south.trim().isNotEmpty ||
+      east.trim().isNotEmpty ||
+      west.trim().isNotEmpty;
+}
+
 class SurveyReportGenerator {
   SurveyReportGenerator._();
 
@@ -18,6 +62,7 @@ class SurveyReportGenerator {
     required List<String> statuses,
     required String areaUnitLabel,
     required double katthaSqFt,
+    BiharKhatiyanDetails khatiyan = const BiharKhatiyanDetails(),
   }) {
     final hi = SurveySettings.aiHindiAlerts;
     final now = DateTime.now();
@@ -28,11 +73,16 @@ class SurveyReportGenerator {
     final buf = StringBuffer();
     buf.writeln('====================================');
     buf.writeln(hi
-        ? 'M.F PLUS — डिजिटल भूमि सर्वेक्षण रिपोर्ट'
-        : 'M.F PLUS — DIGITAL LAND SURVEY REPORT');
+        ? 'M.F PLUS — बिहार अमीन डिजिटल नापी पर्चा'
+        : 'M.F PLUS — BIHAR AMIN SURVEY PARCHA');
     buf.writeln('====================================');
     buf.writeln(hi ? 'प्रोजेक्ट: $projectName' : 'Project: $projectName');
     buf.writeln(hi ? 'दिनांक व समय: $dateStr' : 'Date & Time: $dateStr');
+    if (khatiyan.aminName.trim().isNotEmpty) {
+      buf.writeln(hi
+          ? 'अमीन / सर्वेयर: ${khatiyan.aminName.trim()}'
+          : 'Amin / Surveyor: ${khatiyan.aminName.trim()}');
+    }
     buf.writeln(hi
         ? 'कुल रिकॉर्ड पॉइंट: ${points.length}'
         : 'Total Points: ${points.length}');
@@ -46,6 +96,61 @@ class SurveyReportGenerator {
     }
     buf.writeln('------------------------------------');
 
+    if (khatiyan.hasAny) {
+      buf.writeln(hi
+          ? '0. खतियान एवं चौहद्दी (KHATIYAN & CHAUHADDI)'
+          : '0. KHATIYAN & BOUNDARY DETAILS');
+      if (khatiyan.mouza.trim().isNotEmpty) {
+        buf.writeln(hi
+            ? '• मौज़ा (Mouza): ${khatiyan.mouza.trim()}'
+            : '• Mouza / Village: ${khatiyan.mouza.trim()}');
+      }
+      if (khatiyan.thanaNo.trim().isNotEmpty) {
+        buf.writeln(hi
+            ? '• थाना नं. (Thana No.): ${khatiyan.thanaNo.trim()}'
+            : '• Thana No.: ${khatiyan.thanaNo.trim()}');
+      }
+      if (khatiyan.khataNo.trim().isNotEmpty) {
+        buf.writeln(hi
+            ? '• खाता नं. (Khata No.): ${khatiyan.khataNo.trim()}'
+            : '• Khata No.: ${khatiyan.khataNo.trim()}');
+      }
+      if (khatiyan.khesraNo.trim().isNotEmpty) {
+        buf.writeln(hi
+            ? '• खेसरा / प्लॉट नं.: ${khatiyan.khesraNo.trim()}'
+            : '• Khesra / Plot No.: ${khatiyan.khesraNo.trim()}');
+      }
+      if (khatiyan.raiyatName.trim().isNotEmpty) {
+        buf.writeln(hi
+            ? '• रैयत का नाम: ${khatiyan.raiyatName.trim()}'
+            : '• Raiyat / Owner: ${khatiyan.raiyatName.trim()}');
+      }
+      if (khatiyan.hasChauhaddi) {
+        buf.writeln(
+            hi ? '  --- चौहद्दी (Chauhaddi) ---' : '  --- Boundaries ---');
+        if (khatiyan.north.trim().isNotEmpty) {
+          buf.writeln(hi
+              ? '  उत्तर (North): ${khatiyan.north.trim()}'
+              : '  North: ${khatiyan.north.trim()}');
+        }
+        if (khatiyan.south.trim().isNotEmpty) {
+          buf.writeln(hi
+              ? '  दक्षिण (South): ${khatiyan.south.trim()}'
+              : '  South: ${khatiyan.south.trim()}');
+        }
+        if (khatiyan.east.trim().isNotEmpty) {
+          buf.writeln(hi
+              ? '  पूरब (East): ${khatiyan.east.trim()}'
+              : '  East: ${khatiyan.east.trim()}');
+        }
+        if (khatiyan.west.trim().isNotEmpty) {
+          buf.writeln(hi
+              ? '  पश्चिम (West): ${khatiyan.west.trim()}'
+              : '  West: ${khatiyan.west.trim()}');
+        }
+      }
+      buf.writeln('------------------------------------');
+    }
     if (points.length >= 3) {
       final areaSqM = () {
         final utmPts = points
@@ -64,12 +169,14 @@ class SurveyReportGenerator {
       final bigha = (totalKattha / 20.0).floor();
       final remKattha = totalKattha - (bigha * 20.0);
       final wholeKattha = remKattha.floor();
-      final dhur = (remKattha - wholeKattha) * 20.0;
+      final remDhur = (remKattha - wholeKattha) * 20.0;
+      final wholeDhur = remDhur.floor();
+      final dhurki = (remDhur - wholeDhur) * 20.0;
 
       buf.writeln(hi ? '1. रकबा विवरण (AREA SUMMARY)' : '1. AREA SUMMARY');
       buf.writeln(hi
-          ? '• स्थानीय मान ($areaUnitLabel): $bigha बीघा, $wholeKattha कट्ठा, ${dhur.toStringAsFixed(2)} धुर'
-          : '• Local ($areaUnitLabel): $bigha Bigha, $wholeKattha Kattha, ${dhur.toStringAsFixed(2)} Dhur');
+          ? '• स्थानीय मान ($areaUnitLabel): $bigha बीघा, $wholeKattha कट्ठा, $wholeDhur धुर, ${dhurki.toStringAsFixed(1)} धुरकी'
+          : '• Local ($areaUnitLabel): $bigha Bigha, $wholeKattha Kattha, $wholeDhur Dhur, ${dhurki.toStringAsFixed(1)} Dhurki');
       buf.writeln(hi
           ? '• कुल कट्ठा: ${totalKattha.toStringAsFixed(3)} कट्ठा'
           : '• Total Kattha: ${totalKattha.toStringAsFixed(3)} Kattha');
@@ -190,6 +297,8 @@ class SurveyReportGenerator {
     final title = plotNumber != null && plotNumber.isNotEmpty
         ? '$projectName — Khesra $plotNumber'
         : '$projectName — Selected Plot';
+    final dismilPerKatha =
+        (SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3);
     await showReportSheet(
       context,
       projectName: title,
@@ -197,8 +306,9 @@ class SurveyReportGenerator {
       names: names,
       remarks: remarks,
       statuses: statuses,
-      areaUnitLabel: '4.366 Dismil/Katha',
+      areaUnitLabel: '$dismilPerKatha Dismil/Katha',
       katthaSqFt: SurveySettings.kathaSqFt,
+      initialKhesra: plotNumber ?? '',
     );
   }
 
@@ -211,112 +321,267 @@ class SurveyReportGenerator {
     required List<String> statuses,
     required String areaUnitLabel,
     required double katthaSqFt,
+    String initialKhesra = '',
   }) async {
-    final report = buildReport(
-      projectName: projectName,
-      points: points,
-      names: names,
-      remarks: remarks,
-      statuses: statuses,
-      areaUnitLabel: areaUnitLabel,
-      katthaSqFt: katthaSqFt,
-    );
     final hi = SurveySettings.aiHindiAlerts;
+    final mouzaCtrl = TextEditingController();
+    final thanaCtrl = TextEditingController();
+    final khataCtrl = TextEditingController();
+    final khesraCtrl = TextEditingController(text: initialKhesra);
+    final raiyatCtrl = TextEditingController();
+    final aminCtrl = TextEditingController();
+    final northCtrl = TextEditingController();
+    final southCtrl = TextEditingController();
+    final eastCtrl = TextEditingController();
+    final westCtrl = TextEditingController();
+    var showKhatiyanForm = initialKhesra.trim().isNotEmpty;
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: SurveyTheme.surfaceCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.description_outlined,
-                      color: SurveyTheme.cyan),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      hi ? 'तैयार भूमि नापी रिपोर्ट' : 'Survey Field Report',
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Container(
-                constraints: const BoxConstraints(maxHeight: 340),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: SurveyTheme.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: SurveyTheme.border),
-                ),
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    report,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12.5,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.copy, size: 18),
-                      label: Text(hi ? 'रिपोर्ट कॉपी करें' : 'Copy Report'),
-                      onPressed: () async {
-                        await Clipboard.setData(ClipboardData(text: report));
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(
-                              content: Text(hi
-                                  ? 'नापी रिपोर्ट कॉपी हो गई'
-                                  : 'Survey report copied'),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
-                      icon: const Icon(Icons.share, size: 18),
-                      label: Text(hi ? 'WhatsApp / Share' : 'Share Report'),
-                      onPressed: () async {
-                        await Share.share(
-                          report,
-                          subject: 'Survey Report - $projectName',
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: SurveyTheme.surfaceCard,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
-      ),
-    );
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final khatiyan = BiharKhatiyanDetails(
+              mouza: mouzaCtrl.text,
+              thanaNo: thanaCtrl.text,
+              khataNo: khataCtrl.text,
+              khesraNo: khesraCtrl.text,
+              raiyatName: raiyatCtrl.text,
+              aminName: aminCtrl.text,
+              north: northCtrl.text,
+              south: southCtrl.text,
+              east: eastCtrl.text,
+              west: westCtrl.text,
+            );
+            final report = buildReport(
+              projectName: projectName,
+              points: points,
+              names: names,
+              remarks: remarks,
+              statuses: statuses,
+              areaUnitLabel: areaUnitLabel,
+              katthaSqFt: katthaSqFt,
+              khatiyan: khatiyan,
+            );
+
+            Widget miniField(TextEditingController c, String label) {
+              return TextField(
+                controller: c,
+                onChanged: (_) => setSheetState(() {}),
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: label,
+                  isDense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              );
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SafeArea(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.description_outlined,
+                              color: SurveyTheme.cyan),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              hi
+                                  ? 'तैयार अमीन नापी पर्चा'
+                                  : 'Amin Survey Parcha',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.pop(ctx),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      OutlinedButton.icon(
+                        icon: Icon(
+                          showKhatiyanForm
+                              ? Icons.expand_less
+                              : Icons.edit_note,
+                          size: 18,
+                          color: SurveyTheme.cyan,
+                        ),
+                        label: Text(
+                          hi
+                              ? (showKhatiyanForm
+                                  ? 'खतियान व चौहद्दी फ़ॉर्म छिपाएँ'
+                                  : 'खतियान व चौहद्दी जोड़ें (मौज़ा / खाता / खेसरा)')
+                              : (showKhatiyanForm
+                                  ? 'Hide Khatiyan & Chauhaddi Form'
+                                  : 'Add Khatiyan & Chauhaddi Details'),
+                        ),
+                        onPressed: () => setSheetState(
+                            () => showKhatiyanForm = !showKhatiyanForm),
+                      ),
+                      if (showKhatiyanForm) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: SurveyTheme.surface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: SurveyTheme.border),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(children: [
+                                Expanded(
+                                    child: miniField(mouzaCtrl,
+                                        hi ? 'मौज़ा (Mouza)' : 'Mouza')),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: miniField(thanaCtrl,
+                                        hi ? 'थाना नं.' : 'Thana No.')),
+                              ]),
+                              const SizedBox(height: 8),
+                              Row(children: [
+                                Expanded(
+                                    child: miniField(khataCtrl,
+                                        hi ? 'खाता नं.' : 'Khata No.')),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: miniField(khesraCtrl,
+                                        hi ? 'खेसरा नं.' : 'Khesra No.')),
+                              ]),
+                              const SizedBox(height: 8),
+                              Row(children: [
+                                Expanded(
+                                    child: miniField(raiyatCtrl,
+                                        hi ? 'रैयत का नाम' : 'Raiyat Name')),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: miniField(aminCtrl,
+                                        hi ? 'अमीन का नाम' : 'Amin Name')),
+                              ]),
+                              const SizedBox(height: 8),
+                              Row(children: [
+                                Expanded(
+                                    child: miniField(northCtrl,
+                                        hi ? 'उत्तर चौहद्दी' : 'North')),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: miniField(southCtrl,
+                                        hi ? 'दक्षिण चौहद्दी' : 'South')),
+                              ]),
+                              const SizedBox(height: 8),
+                              Row(children: [
+                                Expanded(
+                                    child: miniField(eastCtrl,
+                                        hi ? 'पूरब चौहद्दी' : 'East')),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: miniField(westCtrl,
+                                        hi ? 'पश्चिम चौहद्दी' : 'West')),
+                              ]),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Container(
+                        constraints: const BoxConstraints(maxHeight: 280),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: SurveyTheme.surface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: SurveyTheme.border),
+                        ),
+                        child: SingleChildScrollView(
+                          child: SelectableText(
+                            report,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12.5,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.copy, size: 18),
+                              label:
+                                  Text(hi ? 'पर्चा कॉपी करें' : 'Copy Parcha'),
+                              onPressed: () async {
+                                await Clipboard.setData(
+                                    ClipboardData(text: report));
+                                if (ctx.mounted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                    SnackBar(
+                                      content: Text(hi
+                                          ? 'अमीन पर्चा कॉपी हो गया'
+                                          : 'Amin Parcha copied'),
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              icon: const Icon(Icons.share, size: 18),
+                              label: Text(
+                                  hi ? 'WhatsApp / Share' : 'Share Parcha'),
+                              onPressed: () async {
+                                await Share.share(
+                                  report,
+                                  subject: 'Amin Survey Parcha - $projectName',
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    } finally {
+      mouzaCtrl.dispose();
+      thanaCtrl.dispose();
+      khataCtrl.dispose();
+      khesraCtrl.dispose();
+      raiyatCtrl.dispose();
+      aminCtrl.dispose();
+      northCtrl.dispose();
+      southCtrl.dispose();
+      eastCtrl.dispose();
+      westCtrl.dispose();
+    }
   }
 }

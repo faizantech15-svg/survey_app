@@ -8590,8 +8590,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   names: List<String>.of(_savedNames),
                   remarks: List<String>.of(_savedRemarks),
                   statuses: List<String>.of(_savedQualities),
-                  areaUnitLabel: '4.366 डिसमिल/कट्ठा',
-                  katthaSqFt: 4.366 * 435.6,
+                  areaUnitLabel:
+                      '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} डिसमिल/कट्ठा',
+                  katthaSqFt: SurveySettings.kathaSqFt,
                 );
               }),
             ),
