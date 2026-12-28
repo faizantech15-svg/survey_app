@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 
+import 'survey_settings.dart';
 import 'units.dart';
 
 /// UTM metres.
@@ -205,8 +206,12 @@ class CogoSession {
   static String project = '';
   static int tool = 3; // 3 plot, 0 divide, 1 intersect, 2 offset
   static final List<LatLng> polyCorners = [];
-  static int polyDirection = 0;
+  static int polyDirection = 0; // 0 N-S, 1 E-W, 2 Parallel to Side 1->2
+  static int polySplitMode = 0; // 0 Equal parts, 1 Kattha-Dhur, 2 Dismil
   static String polyParts = '2';
+  static String polyKattha = '1';
+  static String polyDhur = '0';
+  static String polyDismil = '2.0';
   static final Map<String, LatLng> pts = {};
   static String n = '2', station = '0', offset = '0';
   static final preview =
@@ -291,6 +296,9 @@ class _CogoResult {
 class _CogoPageState extends State<CogoPage> {
   final _n = TextEditingController(text: CogoSession.n);
   final _polyN = TextEditingController(text: CogoSession.polyParts);
+  final _polyKattha = TextEditingController(text: CogoSession.polyKattha);
+  final _polyDhur = TextEditingController(text: CogoSession.polyDhur);
+  final _polyDismil = TextEditingController(text: CogoSession.polyDismil);
   final _st = TextEditingController(text: CogoSession.station);
   final _off = TextEditingController(text: CogoSession.offset);
 
@@ -298,6 +306,9 @@ class _CogoPageState extends State<CogoPage> {
   void dispose() {
     _n.dispose();
     _polyN.dispose();
+    _polyKattha.dispose();
+    _polyDhur.dispose();
+    _polyDismil.dispose();
     _st.dispose();
     _off.dispose();
     super.dispose();
@@ -483,9 +494,27 @@ class _CogoPageState extends State<CogoPage> {
     return sum.abs() * 0.5;
   }
 
-  static List<En> _clipHalf(List<En> poly, int axis, double cut) {
+  static (double Function(En), double Function(En)) _cutProjectors(
+      List<En> poly, int dir) {
+    if (dir == 2 && poly.length >= 2) {
+      final edge = poly[1] - poly[0];
+      if (edge.len > 0.001) {
+        final ux = edge.e / edge.len, uy = edge.n / edge.len;
+        // Cut line parallel to C1->C2: constant signed perp distance (-uy*e + ux*n)
+        return (
+          (En q) => -uy * q.e + ux * q.n,
+          (En q) => ux * q.e + uy * q.n,
+        );
+      }
+    }
+    return dir == 0
+        ? ((En q) => q.e, (En q) => q.n)
+        : ((En q) => q.n, (En q) => q.e);
+  }
+
+  static List<En> _clipHalf(
+      List<En> poly, double Function(En) val, double cut) {
     final out = <En>[];
-    double val(En q) => axis == 0 ? q.e : q.n;
     for (var i = 0; i < poly.length; i++) {
       final cur = poly[i], prev = poly[(i + poly.length - 1) % poly.length];
       final vc = val(cur), vp = val(prev);
@@ -499,9 +528,9 @@ class _CogoPageState extends State<CogoPage> {
     return out;
   }
 
-  static List<(En, En)> _cutSegs(List<En> poly, int axis, double cut) {
+  static List<(En, En)> _cutSegs(List<En> poly, double Function(En) val,
+      double Function(En) along, double cut) {
     final hits = <En>[];
-    double val(En q) => axis == 0 ? q.e : q.n;
     for (var i = 0; i < poly.length; i++) {
       final a = poly[i], b = poly[(i + 1) % poly.length];
       final va = val(a), vb = val(b);
@@ -509,7 +538,7 @@ class _CogoPageState extends State<CogoPage> {
         hits.add(a + (b - a) * ((cut - va) / (vb - va)));
       }
     }
-    hits.sort((p, q) => axis == 0 ? p.n.compareTo(q.n) : p.e.compareTo(q.e));
+    hits.sort((p, q) => along(p).compareTo(along(q)));
     final segs = <(En, En)>[];
     for (var i = 0; i + 1 < hits.length; i += 2) {
       if ((hits[i + 1] - hits[i]).len > 0.005) segs.add((hits[i], hits[i + 1]));
@@ -519,11 +548,9 @@ class _CogoPageState extends State<CogoPage> {
 
   Object _computePlot() {
     final raw = CogoSession.polyCorners;
-    if (raw.length < 3)
+    if (raw.length < 3) {
       return "Tap Corners on Map (min 3 corners for Star/Polygon plot)";
-    final parts = int.tryParse(_polyN.text.trim());
-    if (parts == null || parts < 2 || parts > 50)
-      return "Parts must be 2 to 50";
+    }
     final poly = [for (final q in raw) En.of(q)];
     final utmArea = _polyArea(poly);
     if (utmArea < 0.05) return "Polygon area too small";
@@ -536,11 +563,59 @@ class _CogoPageState extends State<CogoPage> {
     }
     final k = utmPerim > 0.001 ? (gPerim / utmPerim) : 1.0;
     final areaM2 = utmArea * k * k;
-    final eachM2 = areaM2 / parts;
+    final kathaM2 = SurveySettings.kathaSqFt * 0.09290304;
+    final mode = CogoSession.polySplitMode;
     final dir = CogoSession.polyDirection;
+    final (valFn, alongFn) = _cutProjectors(poly, dir);
+
+    final targets = <double>[];
+    String summaryHeader;
+    String detailLine;
+
+    if (mode == 0) {
+      final parts = int.tryParse(_polyN.text.trim());
+      if (parts == null || parts < 2 || parts > 50) {
+        return "Parts must be 2 to 50";
+      }
+      for (var idx = 1; idx < parts; idx++) {
+        targets.add(utmArea * (idx / parts));
+      }
+      final eachM2 = areaM2 / parts;
+      final eDis = eachM2 / 40.468564224;
+      final eKat = kathaM2 > 0 ? (eachM2 / kathaM2) : 0.0;
+      summaryHeader = "Corners: ${raw.length} | Equal Parts: $parts";
+      detailLine =
+          "Each Part: ${eachM2.toStringAsFixed(2)} m² (${eDis.toStringAsFixed(3)} Dismil / ${eKat.toStringAsFixed(3)} Kattha)";
+    } else {
+      double cutM2;
+      if (mode == 1) {
+        final kat = double.tryParse(_polyKattha.text.trim()) ?? 0.0;
+        final dhur = double.tryParse(_polyDhur.text.trim()) ?? 0.0;
+        final totalKat = kat + (dhur / 20.0);
+        if (totalKat <= 0) return "Enter Kattha or Dhur > 0";
+        cutM2 = totalKat * kathaM2;
+      } else {
+        final dis = double.tryParse(_polyDismil.text.trim()) ?? 0.0;
+        if (dis <= 0) return "Enter Dismil > 0";
+        cutM2 = dis * 40.468564224;
+      }
+      if (cutM2 >= areaM2 - 0.05) {
+        return "Cut area (${cutM2.toStringAsFixed(2)} m²) must be less than total plot (${areaM2.toStringAsFixed(2)} m²)";
+      }
+      targets.add(utmArea * (cutM2 / areaM2));
+      final remM2 = areaM2 - cutM2;
+      final cDis = cutM2 / 40.468564224, rDis = remM2 / 40.468564224;
+      final cKat = kathaM2 > 0 ? (cutM2 / kathaM2) : 0.0;
+      final rKat = kathaM2 > 0 ? (remM2 / kathaM2) : 0.0;
+      summaryHeader = "Corners: ${raw.length} | Exact Area Cut";
+      detailLine =
+          "Cut Part 1: ${cutM2.toStringAsFixed(2)} m² (${cDis.toStringAsFixed(3)} Dismil / ${cKat.toStringAsFixed(3)} Kattha)\n"
+          "Remaining: ${remM2.toStringAsFixed(2)} m² (${rDis.toStringAsFixed(3)} Dismil / ${rKat.toStringAsFixed(3)} Kattha)";
+    }
+
     var lo = double.infinity, hi = -double.infinity;
     for (final v in poly) {
-      final c = dir == 0 ? v.e : v.n;
+      final c = valFn(v);
       if (c < lo) lo = c;
       if (c > hi) hi = c;
     }
@@ -548,29 +623,30 @@ class _CogoPageState extends State<CogoPage> {
     final lines = <List<En>>[
       [...poly, poly.first]
     ];
-    for (var idx = 1; idx < parts; idx++) {
-      final target = utmArea * (idx / parts);
+    for (final target in targets) {
       var a = lo, b = hi;
       for (var it = 0; it < 55; it++) {
         final mid = (a + b) * 0.5;
-        if (_polyArea(_clipHalf(poly, dir, mid)) < target) {
+        if (_polyArea(_clipHalf(poly, valFn, mid)) < target) {
           a = mid;
         } else {
           b = mid;
         }
       }
-      for (final seg in _cutSegs(poly, dir, (a + b) * 0.5)) {
+      for (final seg in _cutSegs(poly, valFn, alongFn, (a + b) * 0.5)) {
         pegs.add(seg.$1);
         pegs.add(seg.$2);
         lines.add([seg.$1, seg.$2]);
       }
     }
-    final dLabel = dir == 0 ? "North-South Line (N-S)" : "East-West Line (E-W)";
-    final tDis = areaM2 / 40.468564224, eDis = eachM2 / 40.468564224;
+    final dLabel =
+        dir == 0 ? "N-S Cut" : (dir == 1 ? "E-W Cut" : "Parallel to Side 1→2");
+    final tDis = areaM2 / 40.468564224;
+    final tKat = kathaM2 > 0 ? (areaM2 / kathaM2) : 0.0;
     return _CogoResult(
-      "Corners: ${raw.length} | Parts: $parts | $dLabel\n"
-      "Total: ${areaM2.toStringAsFixed(2)} m² (${tDis.toStringAsFixed(3)} Dismil / ${(tDis / 4.366).toStringAsFixed(3)} Kattha)\n"
-      "Each: ${eachM2.toStringAsFixed(2)} m² (${eDis.toStringAsFixed(3)} Dismil / ${(eDis / 4.366).toStringAsFixed(3)} Kattha)\n"
+      "$summaryHeader | $dLabel\n"
+      "Total: ${areaM2.toStringAsFixed(2)} m² (${tDis.toStringAsFixed(3)} Dismil / ${tKat.toStringAsFixed(3)} Kattha)\n"
+      "$detailLine\n"
       "New Pegs: ${pegs.length}",
       pegs,
       lines,
@@ -769,18 +845,38 @@ class _CogoPageState extends State<CogoPage> {
                       })),
           ]),
           const SizedBox(height: 8),
-          _field(_polyN, "Parts (2, 3, 4...)"),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text("Equal Parts")),
+              ButtonSegment(value: 1, label: Text("Kattha-Dhur")),
+              ButtonSegment(value: 2, label: Text("Dismil")),
+            ],
+            selected: {CogoSession.polySplitMode},
+            onSelectionChanged: (s) =>
+                setState(() => CogoSession.polySplitMode = s.first),
+          ),
+          const SizedBox(height: 8),
+          if (CogoSession.polySplitMode == 0)
+            _field(_polyN, "Equal Parts (2, 3, 4...)")
+          else if (CogoSession.polySplitMode == 1)
+            Row(children: [
+              Expanded(child: _field(_polyKattha, "Kattha (कट्ठा)")),
+              const SizedBox(width: 8),
+              Expanded(child: _field(_polyDhur, "Dhur (धुर 0-19.9)")),
+            ])
+          else
+            _field(_polyDismil, "Dismil (डिसमिल)"),
           const SizedBox(height: 8),
           SegmentedButton<int>(
             segments: const [
               ButtonSegment(
-                  value: 0,
-                  icon: Icon(Icons.swap_vert),
-                  label: Text("North-South (N-S)")),
+                  value: 0, icon: Icon(Icons.swap_vert), label: Text("N-S")),
               ButtonSegment(
-                  value: 1,
-                  icon: Icon(Icons.swap_horiz),
-                  label: Text("East-West (E-W)")),
+                  value: 1, icon: Icon(Icons.swap_horiz), label: Text("E-W")),
+              ButtonSegment(
+                  value: 2,
+                  icon: Icon(Icons.linear_scale),
+                  label: Text("Side 1→2")),
             ],
             selected: {CogoSession.polyDirection},
             onSelectionChanged: (s) =>
