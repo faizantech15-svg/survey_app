@@ -101,7 +101,7 @@ jobs:
       - name: Patch permissions, version, signing and old plugins
         run: |
           python3 - << 'EOF'
-          import glob, os, re
+          import glob, os, pathlib, re
 
           def read(p):
               with open(p) as f: return f.read()
