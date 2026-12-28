@@ -3991,6 +3991,10 @@ class MapPageState extends State<MapPage> {
       _handlePlotTap(tap);
       return;
     }
+    if (_tool == '') {
+      _handlePlotTap(tap, fromIdleMap: true);
+      return;
+    }
 
     if (_tool == 'rubber') {
       if (_rubberMode == 3) {
@@ -4027,7 +4031,7 @@ class MapPageState extends State<MapPage> {
     }
   }
 
-  void _handlePlotTap(LatLng tap) {
+  void _handlePlotTap(LatLng tap, {bool fromIdleMap = false}) {
     // FIX66: corner select / deselect for the auto-detected plot ring
     final hitV = _hitAreaVertex(tap);
     if (hitV != null) {
@@ -4075,6 +4079,7 @@ class MapPageState extends State<MapPage> {
     }
 
     if (chosen == null) {
+      if (fromIdleMap) return;
       _safeSetState(() {
         _plotRing = const [];
         _plotSqM = 0.0;

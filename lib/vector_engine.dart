@@ -301,9 +301,9 @@ class CompactVectorDataset {
     // Line faces are always searched too: a closed block/border may contain them.
     final closedRing = bestClosed;
     final closedArea = bestArea;
-    if (closedRing != null) return closedRing;
     const maxSegs = 80000;
     List<LatLng>? overLimit() {
+      if (closedRing != null) return closedRing;
       plotWarning = 'Too many lines near this point. Plot area not measured.';
       return null;
     }
