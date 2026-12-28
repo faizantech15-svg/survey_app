@@ -39,6 +39,8 @@ class CogoHost {
     required this.show,
     required this.save,
     required this.stakeout,
+    required this.parcelLines,
+    required this.findKhesra,
   });
   final List<String> names;
   final List<LatLng> points;
@@ -47,6 +49,150 @@ class CogoHost {
   final void Function(List<LatLng>) show;
   final void Function(List<MapEntry<String, LatLng>>) save;
   final void Function(String, LatLng) stakeout;
+  final List<List<LatLng>> Function(LatLng) parcelLines;
+  final Future<({LatLng at, String label})?> Function(String) findKhesra;
+}
+
+/// Ring of map lines enclosing [at], or null. Lines need not be closed shapes;
+/// ends within 0.25 m are joined. Rings under 35 m² (digit outlines) are skipped.
+List<LatLng>? traceParcel(LatLng at, List<List<LatLng>> lines) {
+  const tol = 0.25, cell = 5.0, mLat = 111320.0;
+  final mLon = mLat * math.cos(at.latitude * math.pi / 180);
+  final nodes = <math.Point<double>>[];
+  final src = <LatLng>[];
+  final grid = <math.Point<int>, List<int>>{};
+  int node(LatLng ll) {
+    final q = math.Point<double>((ll.longitude - at.longitude) * mLon,
+        (ll.latitude - at.latitude) * mLat);
+    final gx = (q.x / cell).floor(), gy = (q.y / cell).floor();
+    for (var i = -1; i <= 1; i++) {
+      for (var j = -1; j <= 1; j++) {
+        for (final k in grid[math.Point(gx + i, gy + j)] ?? const <int>[]) {
+          if (nodes[k].distanceTo(q) <= tol) return k;
+        }
+      }
+    }
+    nodes.add(q);
+    src.add(ll);
+    (grid[math.Point(gx, gy)] ??= []).add(nodes.length - 1);
+    return nodes.length - 1;
+  }
+
+  final segs = <(int, int)>[];
+  for (final line in lines) {
+    for (var v = 0; v + 1 < line.length; v++) {
+      final i = node(line[v]), j = node(line[v + 1]);
+      if (i != j) segs.add((i, j));
+    }
+  }
+
+  // Split segments where another line ends on them (T-junctions).
+  final adj = <int, Set<int>>{};
+  final edges = <(int, int)>[];
+  for (final (i, j) in segs) {
+    final a = nodes[i], d = nodes[j] - a;
+    final b = nodes[j];
+    final len2 = d.x * d.x + d.y * d.y;
+    final cuts = <int, double>{};
+    final x1 = ((math.max(a.x, b.x) + tol) / cell).floor();
+    final y1 = ((math.max(a.y, b.y) + tol) / cell).floor();
+    for (var gx = ((math.min(a.x, b.x) - tol) / cell).floor(); gx <= x1; gx++) {
+      for (var gy = ((math.min(a.y, b.y) - tol) / cell).floor();
+          gy <= y1;
+          gy++) {
+        for (final k in grid[math.Point(gx, gy)] ?? const <int>[]) {
+          final r = nodes[k] - a;
+          final t = (r.x * d.x + r.y * d.y) / len2;
+          if (k != i && k != j && t > 0 && t < 1 && (d * t).distanceTo(r) <= tol) {
+            cuts[k] = t;
+          }
+        }
+      }
+    }
+    final chain = [
+      i,
+      ...(cuts.keys.toList()..sort((x, y) => cuts[x]!.compareTo(cuts[y]!))),
+      j,
+    ];
+    for (var c = 0; c + 1 < chain.length; c++) {
+      final u = chain[c], v = chain[c + 1];
+      if ((adj[u] ??= {}).add(v)) {
+        (adj[v] ??= {}).add(u);
+        edges.add((u, v));
+      }
+    }
+  }
+
+  // Edges crossed by a ray going east, nearest first, directed northwards.
+  final hits = <(double, int, int)>[];
+  for (final (u, v) in edges) {
+    final a = nodes[u], b = nodes[v];
+    if ((a.y < 0) == (b.y < 0)) continue;
+    final x = a.x - a.y * (b.x - a.x) / (b.y - a.y);
+    if (x > 0) hits.add(a.y < b.y ? (x, u, v) : (x, v, u));
+  }
+  hits.sort((p, q) => p.$1.compareTo(q.$1));
+
+  double angle(int f, int t) =>
+      math.atan2(nodes[t].y - nodes[f].y, nodes[t].x - nodes[f].x);
+  for (final (_, s, t) in hits.take(300)) {
+    final ring = <int>[];
+    var a = s, b = t;
+    var closed = false;
+    while (!closed && ring.length < 4000) {
+      ring.add(a);
+      final back = angle(b, a);
+      double turn(int c) =>
+          c == a ? 2 * math.pi : (back - angle(b, c)) % (2 * math.pi);
+      final next = adj[b]!.reduce((x, y) => turn(x) <= turn(y) ? x : y);
+      a = b;
+      b = next;
+      closed = a == s && b == t;
+    }
+    if (!closed) continue;
+
+    // Drop dead-end spurs.
+    var clean = <int>[];
+    for (final k in ring) {
+      if (clean.length > 1 && clean[clean.length - 2] == k) {
+        clean.removeLast();
+      } else {
+        clean.add(k);
+      }
+    }
+    while (clean.length > 3 &&
+        (clean[1] == clean.last || clean.first == clean[clean.length - 2])) {
+      clean = clean[1] == clean.last
+          ? clean.sublist(1, clean.length - 1)
+          : clean.sublist(0, clean.length - 2);
+    }
+    final n = clean.length;
+    if (n < 3) continue;
+    var area = 0.0;
+    var inside = false;
+    for (var i = 0; i < n; i++) {
+      final p = nodes[clean[i]], q = nodes[clean[(i + 1) % n]];
+      area += (p.x * q.y - q.x * p.y) / 2;
+      if ((p.y > 0) != (q.y > 0) && 0 < p.x - p.y * (q.x - p.x) / (q.y - p.y)) {
+        inside = !inside;
+      }
+    }
+    if (area < 35 || !inside) continue;
+
+    // Keep real corners only (drop points within 0.15 m of a straight run).
+    final corners = <LatLng>[];
+    for (var i = 0; i < n; i++) {
+      final p = nodes[clean[(i + n - 1) % n]], q = nodes[clean[i]];
+      final r = nodes[clean[(i + 1) % n]];
+      final base = p.distanceTo(r);
+      final off = base == 0
+          ? 1.0
+          : ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)).abs() / base;
+      if (off > 0.15) corners.add(src[clean[i]]);
+    }
+    return corners.length >= 3 ? corners : null;
+  }
+  return null;
 }
 
 /// Inputs survive closing the page (needed for map picking).
@@ -217,6 +363,65 @@ class _CogoPageState extends State<CogoPage> {
     }
     pickNext();
   }
+  void _usePlotAt(LatLng at, String label, ScaffoldMessengerState? messenger,
+      {VoidCallback? open}) {
+    final ring = traceParcel(at, widget.host.parcelLines(at));
+    if (ring == null) {
+      messenger?.showSnackBar(SnackBar(
+          content: Text('$label: closed boundary not found. Tap corners.')));
+      return;
+    }
+    CogoSession.polyCorners
+      ..clear()
+      ..addAll(ring);
+    CogoSession.updatePolyCornerPreview();
+    messenger?.showSnackBar(SnackBar(
+        content:
+            Text('$label: ${ring.length} corners. Check the outline on map.'),
+        action: open == null
+            ? null
+            : SnackBarAction(label: 'Split', onPressed: open)));
+    if (mounted) setState(() {});
+  }
+
+  void _tapInsidePlot() {
+    final h = widget.host;
+    final nav = Navigator.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    nav.pop();
+    h.pickOnMap((p) {
+      // Stay on the map so the outline can be checked before splitting.
+      _usePlotAt(p, 'Plot', messenger, open: () {
+        if (nav.mounted) {
+          nav.push(MaterialPageRoute<void>(builder: (_) => CogoPage(host: h)));
+        }
+      });
+    });
+  }
+
+  Future<void> _plotByKhesra() async {
+    final query = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Khesra number'),
+        content: TextField(
+            autofocus: true, onSubmitted: (v) => Navigator.pop(c, v)),
+      ),
+    );
+    if (query == null || query.trim().isEmpty || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(
+        const SnackBar(content: Text('Searching Khesra...')));
+    final hit = await widget.host.findKhesra(query.trim());
+    if (!mounted) return;
+    messenger?.hideCurrentSnackBar();
+    if (hit == null) {
+      _msg('Khesra $query not found');
+      return;
+    }
+    _usePlotAt(hit.at, hit.label, messenger);
+  }
+
   Future<void> _addCornerSavedOrRtk() async {
     final h = widget.host;
     final v = await showModalBottomSheet<int>(context: context, builder: (c) => SafeArea(child: ListView(children: [
@@ -479,6 +684,8 @@ class _CogoPageState extends State<CogoPage> {
         if (tool == 3) ...[
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton.icon(icon: const Icon(Icons.touch_app), label: Text(CogoSession.polyCorners.isEmpty ? "Tap Corners on Map" : "Add Corners (${CogoSession.polyCorners.length})"), onPressed: _startTapPolygonCorners),
+            OutlinedButton.icon(icon: const Icon(Icons.format_shapes), label: const Text("Tap Inside Plot"), onPressed: _tapInsidePlot),
+            OutlinedButton.icon(icon: const Icon(Icons.search), label: const Text("By Khesra No."), onPressed: _plotByKhesra),
             OutlinedButton.icon(icon: const Icon(Icons.add_location_alt), label: const Text("Saved / RTK"), onPressed: _addCornerSavedOrRtk),
             if (CogoSession.polyCorners.isNotEmpty) OutlinedButton.icon(icon: const Icon(Icons.undo), label: const Text("Undo"), onPressed: () => setState(() { CogoSession.polyCorners.removeLast(); CogoSession.updatePolyCornerPreview(); })),
           ]),

@@ -3872,6 +3872,59 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     await _calibrateTo(east, north);
   }
 
+  /// Vector lines within about 300 m of [at], for plot boundary tracing.
+  List<List<LatLng>> _parcelLinesNear(LatLng at) {
+    const dLat = 0.0027, dLon = 0.003;
+    final out = <List<LatLng>>[];
+    void offer(List<LatLng> pts) {
+      for (var i = 0; i + 1 < pts.length; i++) {
+        final a = pts[i], b = pts[i + 1];
+        if (math.min(a.latitude, b.latitude) > at.latitude + dLat ||
+            math.max(a.latitude, b.latitude) < at.latitude - dLat ||
+            math.min(a.longitude, b.longitude) > at.longitude + dLon ||
+            math.max(a.longitude, b.longitude) < at.longitude - dLon) {
+          continue;
+        }
+        out.add([a, b]);
+      }
+    }
+
+    for (final l in _layers.layers) {
+      if (!l.visible || l.kind != LayerKind.vector || l.isRecordedFeature) {
+        continue;
+      }
+      final ds = l.compactDataset;
+      if (ds != null && !ds.isLocal) {
+        final verts = ds.lod0.vertices;
+        final starts = ds.lod0.lineStarts;
+        for (final id in ds.lineIndex.query(at.longitude - dLon,
+            at.latitude - dLat, at.longitude + dLon, at.latitude + dLat)) {
+          if (id < 0 || id + 1 >= starts.length) continue;
+          final pts = [
+            for (var v = starts[id]; v < starts[id + 1]; v++)
+              LatLng(verts[v * 2 + 1], verts[v * 2])
+          ];
+          if (pts.length > 2 &&
+              id < ds.closedFlags.length &&
+              ds.closedFlags[id] == 1) {
+            pts.add(pts.first);
+          }
+          offer(pts);
+        }
+        continue;
+      }
+      for (final line in l.lines) {
+        offer(line.points);
+      }
+      for (final poly in l.polygons) {
+        if (poly.points.isNotEmpty) {
+          offer([...poly.points, poly.points.first]);
+        }
+      }
+    }
+    return out;
+  }
+
   void _pickOnMap(void Function(LatLng) onPicked) {
     setState(() => _tabIndex = 2);
     final map = _mapKey.currentState;
@@ -4119,6 +4172,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             return;
           }
           map.pickCoordinate(onPicked);
+        },
+        parcelLines: _parcelLinesNear,
+        findKhesra: (query) async {
+          final all = await KhesraSearchEngine.indexAllKhesrasAsync(
+              _layers.layers,
+              currentGps: null);
+          final found = KhesraSearchEngine.searchKhesra(all, query);
+          if (found.isEmpty) return null;
+          final k = found.first;
+          return (at: k.latLng, label: '${k.rawText} (${k.mauzaLabel})');
         },
         show: (pts) {
           setState(() => _tabIndex = 2);
