@@ -130,7 +130,7 @@ class _AveragingDialogState extends State<AveragingDialog> {
       return;
     }
     final u = SurveyUnits.latLonToUtm(f.lat!, f.lon!);
-    _s.add([u[0], u[1], f.alt ?? 0]);
+    _s.add([u[0], u[1], f.alt ?? double.nan]);
     _n = _s.fold(0.0, (a, x) => a + x[0]) / _s.length;
     _e = _s.fold(0.0, (a, x) => a + x[1]) / _s.length;
     _rms = math.sqrt(_s.fold(0.0,
@@ -184,7 +184,11 @@ class _AveragingDialogState extends State<AveragingDialog> {
                 ? null
                 : () {
                     final ll = SurveyUnits.utmToLatLon(_n, _e);
-                    final alt = _s.fold(0.0, (a, x) => a + x[2]) / _s.length;
+                    final validAlts = _s.where((x) => x[2].isFinite).toList();
+                    final alt = validAlts.isEmpty
+                        ? 0.0
+                        : validAlts.fold(0.0, (a, x) => a + x[2]) /
+                            validAlts.length;
                     Navigator.pop(context, <double>[ll[0], ll[1], alt]);
                   },
             child: const Text('Save'),

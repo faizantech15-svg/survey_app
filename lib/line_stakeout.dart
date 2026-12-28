@@ -46,14 +46,20 @@ class _LineStakeoutState extends State<LineStakeoutPage> {
   DateTime _spoke = DateTime.fromMillisecondsSinceEpoch(0);
   String _said = '';
 
+  void _onFix() {
+    _seen = DateTime.now();
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.fixes.addListener(_onFix);
     _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
   }
 
   @override
   void dispose() {
+    widget.fixes.removeListener(_onFix);
     _timer?.cancel();
     super.dispose();
   }

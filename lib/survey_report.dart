@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
@@ -49,8 +47,17 @@ class SurveyReportGenerator {
     buf.writeln('------------------------------------');
 
     if (points.length >= 3) {
-      final projected = _toLocalMeters(points);
-      final areaSqM = _polygonAreaSqM(projected);
+      final areaSqM = () {
+        final utmPts = points
+            .map((p) => SurveyUnits.latLonToUtm(p.latitude, p.longitude))
+            .toList(growable: false);
+        var sum = 0.0;
+        for (var i = 0; i < utmPts.length; i++) {
+          final j = (i + 1) % utmPts.length;
+          sum += utmPts[i][1] * utmPts[j][0] - utmPts[j][1] * utmPts[i][0];
+        }
+        return sum.abs() * 0.5;
+      }();
       final areaSqFt = areaSqM * 10.7639104167;
       final dismil = areaSqFt / 435.6;
       final totalKattha = katthaSqFt > 0 ? (areaSqFt / katthaSqFt) : 0.0;
@@ -79,9 +86,14 @@ class SurveyReportGenerator {
       var perimeterM = 0.0;
       buf.writeln('');
       buf.writeln(hi ? '2. भुजाओं की लंबाई (SIDES)' : '2. BOUNDARY SIDES');
-      for (var i = 0; i < projected.length; i++) {
-        final j = (i + 1) % projected.length;
-        final lenM = _dist2D(projected[i], projected[j]);
+      for (var i = 0; i < points.length; i++) {
+        final j = (i + 1) % points.length;
+        final lenM = SurveyUnits.utmDistanceMeters(
+          points[i].latitude,
+          points[i].longitude,
+          points[j].latitude,
+          points[j].longitude,
+        );
         perimeterM += lenM;
         final lenFt = lenM * 3.280839895;
         final n1 = i < names.length ? names[i] : 'P${i + 1}';
@@ -93,9 +105,19 @@ class SurveyReportGenerator {
           ? '• कुल परिमाप: ${(perimeterM * 3.280839895).toStringAsFixed(2)} ft (${perimeterM.toStringAsFixed(2)} m)'
           : '• Total Perimeter: ${(perimeterM * 3.280839895).toStringAsFixed(2)} ft (${perimeterM.toStringAsFixed(2)} m)');
 
-      if (projected.length == 4) {
-        final d1M = _dist2D(projected[0], projected[2]);
-        final d2M = _dist2D(projected[1], projected[3]);
+      if (points.length == 4) {
+        final d1M = SurveyUnits.utmDistanceMeters(
+          points[0].latitude,
+          points[0].longitude,
+          points[2].latitude,
+          points[2].longitude,
+        );
+        final d2M = SurveyUnits.utmDistanceMeters(
+          points[1].latitude,
+          points[1].longitude,
+          points[3].latitude,
+          points[3].longitude,
+        );
         final n0 = names.isNotEmpty ? names[0] : 'P1';
         final n1 = names.length > 1 ? names[1] : 'P2';
         final n2 = names.length > 2 ? names[2] : 'P3';
@@ -109,12 +131,18 @@ class SurveyReportGenerator {
       }
       buf.writeln('------------------------------------');
     } else if (points.length == 2) {
-      final projected = _toLocalMeters(points);
-      final lenM = _dist2D(projected[0], projected[1]);
+      final lenM = SurveyUnits.utmDistanceMeters(
+        points[0].latitude,
+        points[0].longitude,
+        points[1].latitude,
+        points[1].longitude,
+      );
       final lenFt = lenM * 3.280839895;
+      final n0 = names.isNotEmpty ? names[0] : 'P1';
+      final n1 = names.length > 1 ? names[1] : 'P2';
       buf.writeln(hi
-          ? 'दूरी (${names[0]} → ${names[1]}): ${lenFt.toStringAsFixed(2)} ft (${lenM.toStringAsFixed(2)} m | ${(lenFt / 66.0).toStringAsFixed(2)} जरीब)'
-          : 'Distance (${names[0]} → ${names[1]}): ${lenFt.toStringAsFixed(2)} ft (${lenM.toStringAsFixed(2)} m)');
+          ? 'दूरी ($n0 → $n1): ${lenFt.toStringAsFixed(2)} ft (${lenM.toStringAsFixed(2)} m | ${SurveyUnits.jaribKadi(lenM)})'
+          : 'Distance ($n0 → $n1): ${lenFt.toStringAsFixed(2)} ft (${lenM.toStringAsFixed(2)} m)');
       buf.writeln('------------------------------------');
     }
 
@@ -290,33 +318,5 @@ class SurveyReportGenerator {
         ),
       ),
     );
-  }
-
-  static List<Offset> _toLocalMeters(List<LatLng> pts) {
-    final lat0 = pts.first.latitude;
-    final lon0 = pts.first.longitude;
-    const mPerDegLat = 111320.0;
-    final mPerDegLon = mPerDegLat * math.cos(lat0 * math.pi / 180.0);
-    return pts
-        .map((p) => Offset(
-              (p.longitude - lon0) * mPerDegLon,
-              (p.latitude - lat0) * mPerDegLat,
-            ))
-        .toList(growable: false);
-  }
-
-  static double _polygonAreaSqM(List<Offset> pts) {
-    var sum = 0.0;
-    for (var i = 0; i < pts.length; i++) {
-      final j = (i + 1) % pts.length;
-      sum += pts[i].dx * pts[j].dy - pts[j].dx * pts[i].dy;
-    }
-    return sum.abs() * 0.5;
-  }
-
-  static double _dist2D(Offset a, Offset b) {
-    final dx = b.dx - a.dx;
-    final dy = b.dy - a.dy;
-    return math.sqrt(dx * dx + dy * dy);
   }
 }
