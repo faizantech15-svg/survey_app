@@ -227,7 +227,9 @@ class Geometry {
 
   double get sqft => areaM2 * 10.7639104167;
   double get dismil => sqft / 435.6;
-  double get kattha => dismil / 4.366;
+  double get kattha => SurveySettings.kathaSqFt > 0
+      ? (sqft / SurveySettings.kathaSqFt)
+      : (dismil / 4.366);
   double get acre => sqft / 43560;
 
   String get areaText {
@@ -653,12 +655,9 @@ class CloudAnswerResult {
 List<String> _geminiModelCandidates() {
   final configured = SurveySettings.aiCloudModel.trim();
   final list = <String>[
-    if (configured.startsWith('gemini-') &&
-        configured != 'gemini-3.5-flash-lite')
-      configured,
+    if (configured.startsWith('gemini-')) configured,
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
-    'gemini-3.5-flash-lite',
   ];
   final seen = <String>{};
   return [
@@ -696,7 +695,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
       'You are a senior land surveyor and GNSS engineer working in Bihar. '
       'Reason carefully, then give only the conclusion and clear steps in $langRule. '
       'Use the given data and LOCAL RESULT numbers; do not recalculate them differently. '
-      '1 Kattha = 4.366 Dismil = 1901.83 sq.ft. Never invent measurements. '
+      '1 Kattha = ${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Dismil = ${SurveySettings.kathaSqFt.toStringAsFixed(2)} sq.ft. Never invent measurements. '
       'If a map screenshot is attached, carefully read Devanagari/English Khesra plot numbers, '
       'parcel shapes, and adjacent plot numbers (chauhaddi). '
       'If the user wants to jump/zoom to a Khesra number, or open Stakeout / Export Report, '
