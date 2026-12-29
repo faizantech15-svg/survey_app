@@ -2089,9 +2089,24 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _wasRoverConnected = snapshot.roverConnected;
 
     final ntripHealthy = snapshot.ntripConnected && snapshot.correctionFresh;
-    if (snapshot.ntripWanted && _wasNtripHealthy && !ntripHealthy) {
+    if (snapshot.roverConnected &&
+        !_usingInternalGps &&
+        snapshot.gnssFresh &&
+        !snapshot.ntripWanted &&
+        !snapshot.ntripConnected &&
+        (snapshot.satelliteUsedCount >= 8 || snapshot.satelliteCount >= 8)) {
       _speakSupervisorAlert(
-          'cors_lost', 'CORS disconnected. Tap Connect to retry.');
+        'cors_ready_prompt',
+        'Satellites ready. Connect CORS now for RTK Fixed accuracy.',
+        cooldown: const Duration(minutes: 3),
+      );
+    }
+    if (snapshot.ntripWanted && _wasNtripHealthy && !ntripHealthy) {
+      _recoverStalledNtrip();
+      _speakSupervisorAlert(
+        'cors_lost',
+        'CORS disconnected. Auto-reconnecting, pause shots until RTK Fixed returns.',
+      );
     }
     _wasNtripHealthy = ntripHealthy;
 

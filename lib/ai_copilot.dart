@@ -545,11 +545,37 @@ Reply offlineAnswer(String q, CopilotData rawData) {
     );
   }
   if (has(
-      r'area|jamin|zamin|kattha|katha|dismil|bigha|dhur|side|rakba|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा')) {
+      r'area|jamin|zamin|kattha|katha|dismil|bigha|dhur|side|rakba|front|depth|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा|फ्रंट|गहराई')) {
+    final mD =
+        RegExp(r'(\d+(?:\.\d+)?)\s*(?:dismil|decimal|डिसमिल)').firstMatch(s);
+    final mK =
+        RegExp(r'(\d+(?:\.\d+)?)\s*(?:kattha|katha|कट्ठा|कठ्ठा)').firstMatch(s);
+    final mF = RegExp(
+            r'(?:front|width|चौड़ाई|फ्रंट)\D*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:ft|feet|फीट)\s*(?:front|चौड़ाई|फ्रंट)')
+        .firstMatch(s);
+    if (mD != null || mK != null) {
+      final dismil = mD != null
+          ? double.parse(mD.group(1)!)
+          : double.parse(mK!.group(1)!) * 4.366;
+      final totKattha = dismil / 4.366;
+      final k = totKattha.floor();
+      final dhur = (totKattha - k) * 20.0;
+      final sqft = dismil * 435.6;
+      final front =
+          mF != null ? double.tryParse(mF.group(1) ?? mF.group(2) ?? '') : null;
+      final depthTxt = (front != null && front > 0)
+          ? (hi
+              ? '\n• ${front.toStringAsFixed(1)} फीट फ्रंट पर गहराई: ${(sqft / front).toStringAsFixed(2)} फीट'
+              : '\n• Depth at ${front.toStringAsFixed(1)} ft front: ${(sqft / front).toStringAsFixed(2)} ft')
+          : '';
+      return Reply(hi
+          ? 'सटीक बिहार भूमि गणना (1 कट्ठा = 4.366 डिसमिल):\n• डिसमिल: ${dismil.toStringAsFixed(3)}\n• कट्ठा-धूर: $k कट्ठा ${dhur.toStringAsFixed(2)} धूर\n• वर्ग फीट: ${sqft.toStringAsFixed(1)} sq.ft$depthTxt'
+          : 'Bihar Land Conversion (1 Kattha = 4.366 Dismil):\n• Dismil: ${dismil.toStringAsFixed(3)}\n• Kattha-Dhur: $k Kattha ${dhur.toStringAsFixed(2)} Dhur\n• Sq.Ft: ${sqft.toStringAsFixed(1)} sq.ft$depthTxt');
+    }
     if (g.areaM2 == 0) {
       return Reply(hi
-          ? 'कृपया $groupTag में कम से कम 3 कोने के पॉइंट रिकॉर्ड करें।'
-          : 'Record at least 3 boundary points in $groupTag first.');
+          ? 'कृपया $groupTag में कम से कम 3 कोने के पॉइंट रिकॉर्ड करें या सीधा नंबर पूछें (जैसे: "15 डिसमिल में कितना कट्ठा" या "5 डिसमिल 40 फीट फ्रंट गहराई")।'
+          : 'Record at least 3 points in $groupTag, or ask directly (e.g. "15 dismil in kattha" or "5 dismil 40 ft front depth").');
     }
     final sidesTxt = [
       for (var i = 0; i < g.sides.length; i++)
@@ -566,18 +592,20 @@ Reply offlineAnswer(String q, CopilotData rawData) {
     );
   }
   if (has(
-      r'rtk|fix|signal|gnss|satell|health|ntrip|cors|सिग्नल|सैटेलाइट|फिक्स|नेटवर्क|बेस')) {
-    final why = d.fixQuality == 4
-        ? ''
-        : (hi
-            ? '\nRTK Fixed पाने के लिए: खुले आसमान में रहें, NTRIP चालू रखें और करेक्शन एज 10 सेकंड से कम रखें।'
-            : '\nTo get Fixed: open sky, away from walls and trees, NTRIP connected, correction age under 10 s.');
-    return Reply('${gnss()}$why', d.ntrip ? null : 'ntrip');
+      r'rtk|fix|signal|gnss|satell|health|ntrip|cors|disconnect|usb|सिग्नल|सैटेलाइट|फिक्स|नेटवर्क|बेस|कनेक्ट|हट')) {
+    final guide = hi
+        ? '\n• CORS कब जोड़ें: जब रोवर पर कम से कम 8-10 सैटेलाइट आ जाएं और 3D Fix दिखने लगे।'
+            '\n• CORS/नेट हटने पर: 10-15 सेकंड इंतज़ार करें (ऑटो-रीकनेक्ट चलेगा); जब तक दोबारा RTK Fixed न हो, कोने का पॉइंट सेव न करें।'
+            '\n• USB/BT हटने पर: केबल/पावर जाँचें, जुड़ते ही 460800 baud पर डेटा फिर शुरू हो जाएगा।'
+        : '\n• When to connect CORS: Once 8-10+ satellites lock with a 3D fix.'
+            '\n• If CORS drops: Wait 10-15s for auto-reconnect; pause high-precision shots until RTK Fixed returns.'
+            '\n• If USB/BT drops: Re-seat cable/power; stream resumes at 460800 baud.';
+    return Reply('${gnss()}$guide', d.ntrip ? null : 'ntrip');
   }
   return Reply(
     hi
-        ? 'ऑफलाइन AI में पूछें: रकबा व भुजाएं, खसरा खोज (जैसे "खसरा 1238 दिखाओ"), RTK जांच, क्वालिटी चेक, बंटवारा (जैसे "3 भाई"), कैलिब्रेशन, DXF एक्सपोर्ट।'
-        : 'Offline AI can answer: area and sides, RTK diagnosis, quality check, plot division (e.g. "3 shares"), calibration, DXF export.',
+        ? 'सुपर ऑफ़लाइन अमीन AI: पूछें — रकबा/कट्ठा-धूर ("15 डिसमिल में कितना कट्ठा"), फ्रंट-गहराई ("5 डिसमिल 40 फीट फ्रंट"), बंटवारा ("3 भाई"), सैटेलाइट/CORS गाइड, क्वालिटी चेक या DXF एक्सपोर्ट।'
+        : 'Super Offline Amin AI: Ask area/Kattha-Dhur ("15 dismil in kattha"), front-depth ("5 dismil 40 ft front"), partition ("3 shares"), satellite/CORS guide, quality check, or DXF export.',
   );
 }
 
