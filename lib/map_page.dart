@@ -4458,72 +4458,58 @@ class MapPageState extends State<MapPage> {
     required VoidCallback onClose,
   }) {
     final dismil = SurveySettings.decimal(sqM);
+    final kdFull = SurveySettings.formatKathaDhur(sqM);
+    final subParts = <String>[
+      if (plotNo != null && plotNo.isNotEmpty) 'Plot $plotNo',
+      '${dismil.toStringAsFixed(2)} Dismil',
+    ];
     Widget icon(IconData i, Color c, VoidCallback? t) => InkWell(
           onTap: t,
           borderRadius: BorderRadius.circular(10),
           child: SizedBox(
-            width: 48,
-            height: 48,
-            child: Icon(i, size: 19, color: t == null ? Colors.white30 : c),
+            width: 44,
+            height: 44,
+            child: Icon(i, size: 21, color: t == null ? Colors.white30 : c),
           ),
         );
     return Container(
-      padding: const EdgeInsets.fromLTRB(9, 2, 3, 2),
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
       decoration: SurveyTheme.glassPanel(
-          borderColor: SurveyTheme.fixedGreen, radius: 13),
+          borderColor: SurveyTheme.fixedGreen, radius: 14, borderWidth: 1.5),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (plotNo != null && plotNo.isNotEmpty) ...[
-            Text(
-              'Plot $plotNo',
-              style: const TextStyle(
-                fontSize: 15.0,
-                fontWeight: FontWeight.w900,
-                color: SurveyTheme.cyan,
-              ),
-            ),
-            const Text(
-              '  |  ',
-              style: TextStyle(fontSize: 15, color: SurveyTheme.textMuted),
-            ),
-          ],
           Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    SurveySettings.formatKathaDhur(sqM)
-                        .replaceAll(' Katha ', 'k ')
-                        .replaceAll(' Katha', 'k')
-                        .replaceAll(' Dhur', 'd'),
-                    style: const TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w900,
-                      color: SurveyTheme.fixedGreen,
-                    ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  kdFull,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 19.0,
+                    fontWeight: FontWeight.w900,
+                    color: SurveyTheme.fixedGreen,
+                    letterSpacing: 0.2,
                   ),
-                  const Text(
-                    '  |  ',
-                    style:
-                        TextStyle(fontSize: 15, color: SurveyTheme.textMuted),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subParts.join('  •  '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16.0,
+                    fontWeight: FontWeight.w800,
+                    color: SurveyTheme.textPrimary,
                   ),
-                  Text(
-                    '${dismil.toStringAsFixed(2)} Dismil',
-                    style: const TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w900,
-                      color: SurveyTheme.textPrimary,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 3),
+          const SizedBox(width: 8),
           if (onUndo != null) icon(Icons.undo, SurveyTheme.cyan, onUndo),
           if (onReport != null)
             icon(Icons.description_outlined, SurveyTheme.cyan, onReport),
@@ -4535,14 +4521,14 @@ class MapPageState extends State<MapPage> {
 
   Widget _plotCard() {
     final hasRing = _plotRing.length >= 3;
-    return Row(
+    return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _areaTogglePill(onClose: _closeAreaTool),
         if (hasRing) ...[
-          const SizedBox(width: 6),
-          Flexible(child: _plotCardCore()),
+          const SizedBox(height: 6),
+          _plotCardCore(),
         ],
       ],
     );
