@@ -9,7 +9,6 @@ import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'survey_ai.dart';
-import 'khesra_search.dart';
 import 'survey_settings.dart';
 import 'units.dart';
 
@@ -246,8 +245,7 @@ class Geometry {
 class Reply {
   Reply(this.text, [this.action]);
   final String text;
-  final String?
-      action; // cogo | cal | dxf | ntrip | khesra:<num> | stakeout | export_report
+  final String? action; // cogo | cal | dxf | ntrip | stakeout | export_report
 }
 
 class CopilotAlert {
@@ -359,7 +357,7 @@ String _diag(CopilotData d, int i, int j) {
 bool _isHindiQuery(String q) =>
     RegExp(r'[\u0900-\u097F]').hasMatch(q) ||
     RegExp(
-      r'\b(bhai|batwara|rakba|kattha|katha|bigha|dhur|hissa|bhag|banto|janch|bataye|batao|kya|kyon|kyu|kaise|khesra|khasra|dikhao|chalo|naksha|chauhaddi|jamin|zamin|kitna|kitni|hisse|baanto)\b',
+      r'\b(bhai|batwara|rakba|kattha|katha|bigha|dhur|hissa|bhag|banto|janch|bataye|batao|kya|kyon|kyu|kaise|dikhao|chalo|naksha|chauhaddi|jamin|zamin|kitna|kitni|hisse|baanto)\b',
       caseSensitive: false,
     ).hasMatch(q);
 
@@ -426,45 +424,14 @@ int? _parsePartitionShares(String normalizedLower) {
   return anyNum == null ? null : int.tryParse(anyNum.group(1)!);
 }
 
-String? _extractKhesraNavQuery(String q) {
-  final norm = _normalizeHindiNumbers(q).trim();
-  if (norm.isEmpty) return null;
-  if (RegExp(
-    r'divid|batwara|banto|baanto|split|partition|share|bhai|hissa|hisse|bhag|tukd|area|rakba|jamin|zamin|quality|closure|check|janch|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|kattha|कट्ठा|dismil|डिसमिल|bigha|बीघा|dhur|धुर|rtk|pdop|hdop|vision|नक्शा पढ़|नक्शा देखें|chauhaddi|चौहद्दी',
-    caseSensitive: false,
-  ).hasMatch(norm)) {
-    return null;
-  }
-  final patterns = [
-    RegExp(
-      r'(?:khesra|khasra|plot|kh|खेसरा|खसरा|खे\.?|प्लॉट|प्लाट)\s*(?:no\.?|number|नंबर|सं\.?)?\s*[:\-#]?\s*(\d{1,6}(?:[/\-]\d{1,4})?)',
-      caseSensitive: false,
-    ),
-    RegExp(
-      r'\b(\d{1,6}(?:[/\-]\d{1,4})?)\s*(?:दिखाओ|दिखाएं|दिखाइए|खोजो|ढूंढो|पर चलो|पर जाओ|ज़ूम|dikhao|dikha|dikhaiye|chalo|jao|par chalo|pe chalo|zoom|show|find|locate)\b',
-      caseSensitive: false,
-    ),
-    RegExp(
-      r'(?:दिखाओ|खोजो|ढूंढो|चलो|जाओ|zoom|show|find|locate|goto|go to)\s*(?:to|plot|khesra|khasra|खसरा|खेसरा)?\s*(\d{1,6}(?:[/\-]\d{1,4})?)\b',
-      caseSensitive: false,
-    ),
-  ];
-  for (final re in patterns) {
-    final m = re.firstMatch(norm);
-    if (m != null) return m.group(1);
-  }
-  return null;
-}
-
 bool _wantsVisionMapRead(String q) => RegExp(
       r'vision|नक्शा पढ़|नक्शा देख|नक्शा रीड|read map|map read|blurry|चौहद्दी|chauhaddi|shape|आकार|पढ़ कर बता',
       caseSensitive: false,
     ).hasMatch(q);
 
-/// Questions that need reasoning or Vision go to the cloud; plain measurements & offline Khesra jumps stay local.
+/// Questions that need reasoning or Vision go to the cloud; plain measurements stay local.
 bool needsCloud(String q) {
   if (_wantsVisionMapRead(q)) return true;
-  if (_extractKhesraNavQuery(q) != null) return false;
   final norm = _normalizeHindiNumbers(q);
   final hasReason = RegExp(
     r'why|how|plan|dispute|troubleshoot|summar|advice|should|road|unequal|ratio|legal|क्यों|कैसे|विवाद|सलाह|रास्ता|कानूनी|\?.*\?',
@@ -479,40 +446,6 @@ bool needsCloud(String q) {
 
 Reply offlineAnswer(String q, CopilotData rawData) {
   final hi = _isHindiQuery(q);
-  final khesraNum = _extractKhesraNavQuery(q);
-  if (khesraNum != null) {
-    final dictHit = KhesraSearchEngine.matchInDictionary(khesraNum);
-    final matched = dictHit.exactOrCorrected;
-    if (matched != null) {
-      final target = matched.normalizedDigits;
-      final note = target != khesraNum
-          ? (hi
-              ? ' (AI डिक्शनरी सुधार: $khesraNum → $target)'
-              : ' (AI dictionary match: $khesraNum → $target)')
-          : '';
-      return Reply(
-        hi
-            ? 'नक्शे की खेसरा डिक्शनरी में खेसरा $target (${matched.mauzaLabel}) मिल गया$note — नक्शे पर ज़ूम किया जा रहा है।'
-            : 'Matched Khesra $target (${matched.mauzaLabel}) in active map dictionary$note — zooming map.',
-        'khesra:$target',
-      );
-    }
-    if (dictHit.nearbyNumbers.isNotEmpty) {
-      final nearStr = dictHit.nearbyNumbers.join(', ');
-      return Reply(
-        hi
-            ? 'सक्रिय नक्शे की खेसरा डिक्शनरी में $khesraNum नहीं मिला। उपलब्ध नज़दीकी खेसरा: $nearStr'
-            : 'Khesra $khesraNum not found in active map dictionary. Nearby plots: $nearStr',
-      );
-    }
-    return Reply(
-      hi
-          ? 'खेसरा $khesraNum को ऑफ़लाइन हाइब्रिड इंडेक्स में खोजा जा रहा है और नक्शे पर ज़ूम किया जा रहा है।'
-          : 'Searching Khesra $khesraNum in offline hybrid index and zooming map.',
-      'khesra:$khesraNum',
-    );
-  }
-
   if (_wantsVisionMapRead(q)) {
     return Reply(
       hi
@@ -644,7 +577,7 @@ Reply offlineAnswer(String q, CopilotData rawData) {
   return Reply(
     hi
         ? 'ऑफलाइन AI में पूछें: रकबा व भुजाएं, खसरा खोज (जैसे "खसरा 1238 दिखाओ"), RTK जांच, क्वालिटी चेक, बंटवारा (जैसे "3 भाई"), कैलिब्रेशन, DXF एक्सपोर्ट।'
-        : 'Offline AI can answer: area and sides, Khesra jump (e.g. "khesra 1238 दिखाओ"), RTK diagnosis, quality check, plot division (e.g. "3 shares"), calibration, DXF export.',
+        : 'Offline AI can answer: area and sides, RTK diagnosis, quality check, plot division (e.g. "3 shares"), calibration, DXF export.',
   );
 }
 
@@ -660,14 +593,6 @@ class CloudAnswerResult {
   final keptLines = <String>[];
   for (final line in rawText.split('\n')) {
     final trimmed = line.trim();
-    final mKhesra = RegExp(
-      r'^ACTION:KHESRA:(\d{1,6}(?:[/\-]\d{1,4})?)$',
-      caseSensitive: false,
-    ).firstMatch(trimmed);
-    if (mKhesra != null) {
-      action ??= 'khesra:${mKhesra.group(1)!}';
-      continue;
-    }
     if (RegExp(r'^ACTION:STAKEOUT$', caseSensitive: false).hasMatch(trimmed)) {
       action ??= 'stakeout';
       continue;
@@ -730,7 +655,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
       'If a map screenshot is attached, carefully read Devanagari/English Khesra plot numbers, '
       'parcel shapes, and adjacent plot numbers (chauhaddi). '
       'If the user wants to jump/zoom to a Khesra number, or open Stakeout / Export Report, '
-      'add a final line with exactly one of: ACTION:KHESRA:<number> or ACTION:STAKEOUT or ACTION:EXPORT_REPORT. '
+      'add a final line with exactly one of: ACTION:STAKEOUT or ACTION:EXPORT_REPORT. '
       'For boundary disputes, say that an official amin measurement and records decide.';
 
   final p = [
@@ -759,12 +684,6 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         'calibrated': d.calOn,
         'alerts': warnings(d, g),
         'has_map_snapshot': mapSnapshotPng != null,
-        'active_map_khesra_count': KhesraSearchEngine.liveMapDictionary.length,
-        'active_map_khesra_sample': KhesraSearchEngine.liveMapDictionary
-            .map((m) => m.normalizedDigits)
-            .toSet()
-            .take(80)
-            .toList(),
       })}\nLOCAL RESULT: ${offlineAnswer(q, d).text}\n$history\nQuestion: $q';
 
   final imgB64 = mapSnapshotPng == null ? null : base64Encode(mapSnapshotPng);
@@ -1134,11 +1053,6 @@ class _CopilotSheetState extends State<CopilotSheet> {
     setState(() => _appendChat(
         (text: local.text, badge: 'OFFLINE AI', action: local.action)));
 
-    // Execute instant offline Khesra jump immediately without waiting for Cloud AI.
-    if (local.action != null && local.action!.startsWith('khesra:')) {
-      widget.onAction(local.action!);
-    }
-
     CloudAnswerResult? cloud;
     final wantCloud = forceVision || needsCloud(q);
     if (wantCloud &&
@@ -1347,9 +1261,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
                             ? null
                             : TextButton(
                                 onPressed: () => widget.onAction(m.action!),
-                                child: Text(m.action!.startsWith('khesra:')
-                                    ? 'ज़ूम करें'
-                                    : 'Open')),
+                                child: const Text('Open')),
                       ),
                     ),
                 ]),
