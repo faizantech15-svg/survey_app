@@ -472,6 +472,14 @@ Reply offlineAnswer(String q, CopilotData rawData) {
         'khesra:$targetPlot',
       );
     }
+    if (dictRes.nearbyNumbers.isNotEmpty) {
+      final options = dictRes.nearbyNumbers.join(', ');
+      return Reply(
+        hi
+            ? 'खेसरा $targetPlot के कई संभावित रिकॉर्ड मिले: $options। सही नंबर चुनें।'
+            : 'Multiple possible records for $targetPlot: $options. Select the exact plot.',
+      );
+    }
     return Reply(
       hi
           ? '🔍 नक्शे की लेयर में खेसरा $targetPlot खोजने के लिए Open दबाएं।'
@@ -500,6 +508,48 @@ Reply offlineAnswer(String q, CopilotData rawData) {
               'PDOP ${d.pdop.toStringAsFixed(1)}, HRMS ${d.hrms == null ? 'N/A (no \$GPGST)' : '${d.hrms!.toStringAsFixed(3)} m'}, '
               'correction age ${d.diffAge?.toStringAsFixed(1) ?? '-'} s, NTRIP ${d.ntrip ? 'connected' : 'disconnected'}.';
 
+  final numM = RegExp(
+          r'(\d+(?:\.\d+)?)\s*(kadi|link|कड़ी|कडी|feet|ft|फीट|फुट|meter|m|मीटर|dismil|decimal|डिसमिल|kattha|katha|कट्ठा|कठा)')
+      .firstMatch(s);
+  if (numM != null &&
+      has(r'convert|badl|kitna|kitne|mein|me|into|to|बदल|कितन|में|बराबर')) {
+    final v = double.tryParse(numM.group(1)!) ?? 0;
+    final u = numM.group(2)!;
+    if (RegExp(r'kadi|link|कड़ी|कडी').hasMatch(u)) {
+      final ft = v * 0.66;
+      return Reply(hi
+          ? '$v कड़ी = ${ft.toStringAsFixed(2)} फ़ीट (${(ft * 0.3048).toStringAsFixed(2)} मीटर)।'
+          : '$v links (kadi) = ${ft.toStringAsFixed(2)} ft (${(ft * 0.3048).toStringAsFixed(2)} m).');
+    }
+    if (RegExp(r'feet|ft|फीट|फुट').hasMatch(u)) {
+      return Reply(hi
+          ? '$v फ़ीट = ${(v / 0.66).toStringAsFixed(2)} कड़ी (${(v * 0.3048).toStringAsFixed(2)} मीटर)।'
+          : '$v ft = ${(v / 0.66).toStringAsFixed(2)} kadi (${(v * 0.3048).toStringAsFixed(2)} m).');
+    }
+    if (RegExp(r'dismil|decimal|डिसमिल').hasMatch(u)) {
+      final kt = v / 4.366;
+      return Reply(hi
+          ? '$v डिसमिल = ${kt.toStringAsFixed(3)} कट्ठा (${(v * 435.6).toStringAsFixed(1)} वर्ग फ़ीट)।'
+          : '$v dismil = ${kt.toStringAsFixed(3)} kattha (${(v * 435.6).toStringAsFixed(1)} sq ft).');
+    }
+    if (RegExp(r'kattha|katha|कट्ठा|कठा').hasMatch(u)) {
+      final dm = v * 4.366;
+      return Reply(hi
+          ? '$v कट्ठा = ${dm.toStringAsFixed(3)} डिसमिल (${(dm * 435.6).toStringAsFixed(1)} वर्ग फ़ीट)।'
+          : '$v kattha = ${dm.toStringAsFixed(3)} dismil (${(dm * 435.6).toStringAsFixed(1)} sq ft).');
+    }
+  }
+  if (has(
+      r'perimet|parimap|paridhi|gola|ghera|परिमाप|परिधि|घेरा|कुल लंबाई|कुल लम्बाई')) {
+    if (pts.length < 2)
+      return Reply(hi
+          ? 'परिमाप के लिए कम से कम 2 कोने रिकॉर्ड करें।'
+          : 'Record at least 2 points for perimeter.');
+    final m = g.sides.fold(0.0, (a, b) => a + b);
+    return Reply(hi
+        ? '$groupTag का कुल परिमाप: ${m.toStringAsFixed(2)} मीटर | ${(m * 3.28084).toStringAsFixed(2)} फ़ीट | ${(m * 3.28084 / 0.66).toStringAsFixed(1)} कड़ी।'
+        : '$groupTag perimeter: ${m.toStringAsFixed(2)} m | ${(m * 3.28084).toStringAsFixed(2)} ft.');
+  }
   if (has(
       r'divid|division|batwara|split|partition|share|brother|bhai|बंटवारा|बटवारा|बांट|बाँट|भाई|हिस्स|भाग|टुकड़')) {
     if (g.areaM2 == 0) {

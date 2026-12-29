@@ -598,10 +598,10 @@ class KhesraSearchEngine {
       }
     }
     if (prefixMatches.isNotEmpty) {
-      final first = dict.firstWhere(
-        (m) => m.normalizedDigits == prefixMatches.first,
+      return (
+        exactOrCorrected: null,
+        nearbyNumbers: prefixMatches,
       );
-      return (exactOrCorrected: first, nearbyNumbers: prefixMatches);
     }
     // 3. Visual Devanagari glyph shape-confusion suggestions (1-digit visual twins).
     final shapeMatches = _findVisualShapeTwins(dict, base);
