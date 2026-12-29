@@ -8169,11 +8169,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ? LatLng(fixLat, fixLon)
         : (_savedPoints.isNotEmpty ? _savedPoints.last : null);
 
+    final fastInitial =
+        KhesraSearchEngine.indexAllKhesras(_layers.layers, currentGps: gps);
     final indexFuture = KhesraSearchEngine.indexAllKhesrasAsync(_layers.layers,
         currentGps: gps);
 
-    var allKhesras = <KhesraMatch>[];
-    var indexing = true;
+    var allKhesras = List<KhesraMatch>.from(fastInitial);
+    var indexing = fastInitial.isEmpty;
     var dialogOpen = true;
     var listenerAttached = false;
     final mauzaMap = <int, String>{};
@@ -8188,14 +8190,18 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
     }
 
-    void applyLoaded(List<KhesraMatch> loaded) {
+    void applyLoaded(List<KhesraMatch> loaded, {bool done = true}) {
       allKhesras = loaded;
-      indexing = false;
+      if (done) indexing = false;
       mauzaMap.clear();
       for (final k in loaded) {
         mauzaMap[k.mauzaIndex] = k.mauzaLabel;
       }
       refreshMatches(query.text);
+    }
+
+    if (fastInitial.isEmpty == false) {
+      applyLoaded(fastInitial, done: false);
     }
 
     await showDialog<void>(

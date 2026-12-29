@@ -427,8 +427,52 @@ class KhesraSearchEngine {
     return kept;
   }
 
+  static String _layersSignature(List<MapLayer> layers) {
+    final buf = StringBuffer();
+    for (final l in layers) {
+      if (!l.visible) continue;
+      buf.write(
+          '${identityHashCode(l)}:${l.name}:${l.textLabels.length}:${identityHashCode(l.compactDataset)}|');
+    }
+    return buf.toString();
+  }
+
+  static String? _cachedAsyncSig;
+  static List<KhesraMatch>? _cachedAsyncMatches;
+  static String? _inFlightSig;
+  static Future<List<KhesraMatch>>? _inFlightFuture;
+
   /// Universal 4-Engine Async Khesra Indexing across Vector CAD, PDF, Image & MBTiles.
   static Future<List<KhesraMatch>> indexAllKhesrasAsync(
+    List<MapLayer> layers, {
+    LatLng? currentGps,
+  }) async {
+    final sig = _layersSignature(layers);
+    final cached = _cachedAsyncMatches;
+    if (cached != null && _cachedAsyncSig == sig) {
+      return cached;
+    }
+    final existing = _inFlightFuture;
+    if (existing != null && _inFlightSig == sig) {
+      return existing;
+    }
+    final future = _runIndexAllKhesrasAsync(layers, currentGps: currentGps);
+    _inFlightSig = sig;
+    _inFlightFuture = future;
+    try {
+      final res = await future;
+      _cachedAsyncSig = sig;
+      _cachedAsyncMatches = res;
+      return res;
+    } finally {
+      if (_inFlightSig == sig) {
+        _inFlightSig = null;
+        _inFlightFuture = null;
+      }
+    }
+  }
+
+  static Future<List<KhesraMatch>> _runIndexAllKhesrasAsync(
     List<MapLayer> layers, {
     LatLng? currentGps,
   }) async {
