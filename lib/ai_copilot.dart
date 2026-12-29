@@ -663,6 +663,7 @@ List<String> _geminiModelCandidates() {
     if (configured.startsWith('gemini-')) configured,
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
   ];
   final seen = <String>{};
   return [
@@ -780,8 +781,11 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
           return b;
         }).timeout(const Duration(seconds: 25));
         lastStatus = res.statusCode;
-        if (lastStatus == 400 || lastStatus == 404) {
-          continue; // Try fallback Gemini model.
+        if (lastStatus == 400 ||
+            lastStatus == 404 ||
+            lastStatus == 429 ||
+            lastStatus == 503) {
+          continue; // Try next free-tier fallback Gemini model.
         }
         if (lastStatus != 200) {
           return CloudAnswerResult(
@@ -968,16 +972,106 @@ class CopilotSheet extends StatefulWidget {
   State<CopilotSheet> createState() => _CopilotSheetState();
 }
 
+typedef _CopilotChatItem = ({String text, String badge, String? action});
+typedef _PendingCloudTask = ({
+  String query,
+  String history,
+  bool forceVision,
+  Uint8List? snapshot,
+});
+
 class _CopilotSheetState extends State<CopilotSheet> {
+  static final List<_CopilotChatItem> _sessionChat = <_CopilotChatItem>[];
+  static final List<_PendingCloudTask> _pendingTasks = <_PendingCloudTask>[];
+
   final _input = TextEditingController();
-  final List<({String text, String badge, String? action})> _chat = [];
-  bool _busy = false, _tts = false;
+  List<_CopilotChatItem> get _chat => _sessionChat;
+  bool _busy = false, _tts = false, _syncingPending = false;
   String? _selectedGroupName;
+  Timer? _autoHealTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoHealTimer = Timer.periodic(
+      const Duration(seconds: 12),
+      (_) => unawaited(_drainPendingTasks()),
+    );
+    if (_pendingTasks.isNotEmpty) {
+      unawaited(_drainPendingTasks());
+    }
+  }
 
   @override
   void dispose() {
+    _autoHealTimer?.cancel();
     _input.dispose();
     super.dispose();
+  }
+
+  void _appendChat(_CopilotChatItem item) {
+    _sessionChat.add(item);
+    if (_sessionChat.length > 40) {
+      _sessionChat.removeRange(0, _sessionChat.length - 40);
+    }
+  }
+
+  bool _isTransientNetworkFailure(String? reason) {
+    if (reason == null) return false;
+    final r = reason.toLowerCase();
+    return r.contains('offline') ||
+        r.contains('timeout') ||
+        r.contains('socket') ||
+        r.contains('429') ||
+        r.contains('503') ||
+        r.contains('इंटरनेट') ||
+        r.contains('समय समाप्त');
+  }
+
+  Future<void> _drainPendingTasks() async {
+    if (_syncingPending || _busy || _pendingTasks.isEmpty) return;
+    if (!SurveySettings.aiCloudEnabled ||
+        SurveySettings.aiApiKey.trim().isEmpty) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool('ai_cloud_privacy_consent_v1') ?? false)) return;
+
+    _syncingPending = true;
+    try {
+      while (_pendingTasks.isNotEmpty) {
+        final task = _pendingTasks.first;
+        final data = _scopedData(widget.read());
+        final res = await cloudAnswerDetailed(
+          task.query,
+          data,
+          task.history,
+          mapSnapshotPng: task.snapshot,
+        );
+        if (res.text != null) {
+          _pendingTasks.removeAt(0);
+          final hi = _isHindiQuery(task.query);
+          final prefix = hi
+              ? '🔄 इंटरनेट जुड़ते ही अधूरा सवाल पूरा किया गया (${task.query}):\n'
+              : '🔄 Auto-completed after reconnecting (${task.query}):\n';
+          final item = (
+            text: '$prefix${res.text!}',
+            badge: 'AUTONOMOUS SYNCED AI',
+            action: res.action,
+          );
+          if (mounted) {
+            setState(() => _appendChat(item));
+            if (_tts) widget.speak(res.text!);
+          } else {
+            _appendChat(item);
+          }
+        } else {
+          break;
+        }
+      }
+    } finally {
+      _syncingPending = false;
+    }
   }
 
   CopilotData _scopedData(CopilotData raw) {
@@ -995,7 +1089,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
     _input.clear();
     setState(() {
       _busy = true;
-      _chat.add((text: q, badge: 'YOU', action: null));
+      _appendChat((text: q, badge: 'YOU', action: null));
     });
     final data = _scopedData(widget.read());
     final local = offlineAnswer(q, data);
@@ -1006,8 +1100,8 @@ class _CopilotSheetState extends State<CopilotSheet> {
         .reversed
         .map((m) => '${m.badge}: ${m.text}')
         .join('\n');
-    setState(() => _chat
-        .add((text: local.text, badge: 'OFFLINE AI', action: local.action)));
+    setState(() => _appendChat(
+        (text: local.text, badge: 'OFFLINE AI', action: local.action)));
 
     // Execute instant offline Khesra jump immediately without waiting for Cloud AI.
     if (local.action != null && local.action!.startsWith('khesra:')) {
@@ -1055,6 +1149,16 @@ class _CopilotSheetState extends State<CopilotSheet> {
           history,
           mapSnapshotPng: snap,
         );
+        if (cloud.text == null &&
+            _isTransientNetworkFailure(cloud.errorReason) &&
+            _pendingTasks.length < 5) {
+          _pendingTasks.add((
+            query: q,
+            history: history,
+            forceVision: forceVision,
+            snapshot: snap,
+          ));
+        }
       }
     } else if (forceVision &&
         (!SurveySettings.aiCloudEnabled ||
@@ -1070,17 +1174,28 @@ class _CopilotSheetState extends State<CopilotSheet> {
     setState(() {
       _busy = false;
       if (cloud?.text != null) {
-        _chat.add((
+        _appendChat((
           text: cloud!.text!,
           badge: 'CLOUD + LOCAL HYBRID AI',
           action: cloud.action,
         ));
       } else if (cloud?.errorReason != null) {
-        _chat.add(
-            (text: cloud!.errorReason!, badge: 'OFFLINE STATUS', action: null));
+        final queuedNote = _isTransientNetworkFailure(cloud?.errorReason)
+            ? (_isHindiQuery(q)
+                ? '\n⏳ यह सवाल ऑटो-सिंक कतार में सुरक्षित है — इंटरनेट आते ही AI खुद पूरा कर देगा।'
+                : '\n⏳ Queued for autonomous sync — AI will complete this automatically once online.')
+            : '';
+        _appendChat((
+          text: '${cloud!.errorReason!}$queuedNote',
+          badge: 'OFFLINE STATUS',
+          action: null,
+        ));
       }
     });
     if (_tts) widget.speak(cloud?.text ?? local.text);
+    if (_pendingTasks.isNotEmpty) {
+      unawaited(_drainPendingTasks());
+    }
   }
 
   @override
@@ -1113,6 +1228,24 @@ class _CopilotSheetState extends State<CopilotSheet> {
                 ? null
                 : Text('Ready to divide ${g.kattha.toStringAsFixed(2)} Kattha'),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (_pendingTasks.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('Sync ${_pendingTasks.length}',
+                        style: const TextStyle(fontSize: 11)),
+                  ),
+                ),
+              if (_chat.isNotEmpty)
+                IconButton(
+                  tooltip: 'Clear chat',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => setState(() {
+                    _sessionChat.clear();
+                    _pendingTasks.clear();
+                  }),
+                ),
               IconButton(
                   tooltip: 'Read aloud',
                   icon: Icon(_tts
