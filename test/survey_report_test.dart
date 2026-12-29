@@ -90,5 +90,11 @@ void main() {
         offlineAnswer('when to connect cors and disconnect', data);
     expect(corsReply.text, contains('8-10+ satellites'));
     expect(corsReply.action, 'ntrip');
+
+    final kadiReply = offlineAnswer('100 कड़ी को फ़ीट में बदलें', data);
+    expect(kadiReply.text, contains('66.00'));
+
+    final katthaReply = offlineAnswer('2 kattha into dismil', data);
+    expect(katthaReply.text, contains('8.732'));
   });
 }

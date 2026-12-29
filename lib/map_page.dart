@@ -3849,7 +3849,61 @@ class MapPageState extends State<MapPage> {
     }
     if (best != null) return best;
     final fileHit = _nearestFileVertices(raw, 1, maxMeters: tolerance);
-    return fileHit.isNotEmpty ? fileHit.first : raw;
+    if (fileHit.isNotEmpty) return fileHit.first;
+    final rawUtm = SurveyUnits.latLonToUtm(
+      raw.latitude,
+      raw.longitude,
+    );
+    LatLng? bestFoot;
+    var bestFootDistance = tolerance;
+
+    for (var i = 0; i + 1 < widget.savedPoints.length; i++) {
+      if (i == excludeIdx || i + 1 == excludeIdx) continue;
+
+      final a = widget.savedPoints[i];
+      final b = widget.savedPoints[i + 1];
+      final au = SurveyUnits.latLonToUtm(a.latitude, a.longitude);
+      final bu = SurveyUnits.latLonToUtm(b.latitude, b.longitude);
+
+      final dn = bu[0] - au[0];
+      final de = bu[1] - au[1];
+      final len2 = dn * dn + de * de;
+      if (!len2.isFinite || len2 <= 1e-12) continue;
+
+      final rn = rawUtm[0] - au[0];
+      final re = rawUtm[1] - au[1];
+      final t = (rn * dn + re * de) / len2;
+
+      // Endpoint snapping is handled by the vertex snap above.
+      if (t <= 0.02 || t >= 0.98) continue;
+
+      final footN = au[0] + t * dn;
+      final footE = au[1] + t * de;
+
+      try {
+        final ll = SurveyUnits.utmToLatLon(footN, footE);
+        final foot = LatLng(ll[0], ll[1]);
+        final distance = SurveyUnits.utmDistanceMeters(
+          raw.latitude,
+          raw.longitude,
+          foot.latitude,
+          foot.longitude,
+        );
+
+        if (distance.isFinite && distance < bestFootDistance) {
+          bestFootDistance = distance;
+          bestFoot = foot;
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+
+    if (bestFoot != null) {
+      _snapNote = '⊥ 90°';
+      return bestFoot;
+    }
+    return raw;
   }
 
   List<LatLng> _nearestFileVertices(
