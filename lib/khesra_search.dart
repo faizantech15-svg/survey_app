@@ -442,6 +442,76 @@ class KhesraSearchEngine {
   static String? _inFlightSig;
   static Future<List<KhesraMatch>>? _inFlightFuture;
 
+  /// Live dictionary of all Khesra numbers extracted from the active map.
+  static List<KhesraMatch> get liveMapDictionary =>
+      List<KhesraMatch>.unmodifiable(_cachedAsyncMatches ?? const []);
+
+  static void seedLiveDictionary(List<KhesraMatch> matches) {
+    _cachedAsyncMatches = List<KhesraMatch>.from(matches);
+  }
+
+  static String normalizeOcrKhesraToken(String raw) {
+    var s = raw.trim().toUpperCase();
+    _devanagariDigits.forEach((hi, en) => s = s.replaceAll(hi, en));
+    return s
+        .replaceAll('O', '0')
+        .replaceAll('D', '0')
+        .replaceAll('Q', '0')
+        .replaceAll('I', '1')
+        .replaceAll('L', '1')
+        .replaceAll('Z', '2')
+        .replaceAll('S', '5')
+        .replaceAll('G', '6')
+        .replaceAll('T', '7')
+        .replaceAll('B', '8')
+        .replaceAll(RegExp(r'[^0-9/\-]'), '');
+  }
+
+  /// Matches a query (even with OCR typos) against the active map's Khesra dictionary.
+  static ({KhesraMatch? exactOrCorrected, List<String> nearbyNumbers})
+      matchInDictionary(String rawQuery) {
+    final dict = _cachedAsyncMatches ?? const <KhesraMatch>[];
+    if (dict.isEmpty) return (exactOrCorrected: null, nearbyNumbers: const []);
+    final norm = normalizeOcrKhesraToken(rawQuery);
+    if (norm.isEmpty) return (exactOrCorrected: null, nearbyNumbers: const []);
+
+    for (final m in dict) {
+      if (m.normalizedDigits == norm) {
+        return (exactOrCorrected: m, nearbyNumbers: const []);
+      }
+    }
+    final base = norm.split(RegExp(r'[/\-]')).first;
+    final prefixMatches = <String>[];
+    for (final m in dict) {
+      final mBase = m.normalizedDigits.split(RegExp(r'[/\-]')).first;
+      if (mBase == base && prefixMatches.length < 6) {
+        prefixMatches.add(m.normalizedDigits);
+      }
+    }
+    if (prefixMatches.isNotEmpty) {
+      final first = dict.firstWhere(
+        (m) => m.normalizedDigits == prefixMatches.first,
+      );
+      return (exactOrCorrected: first, nearbyNumbers: prefixMatches);
+    }
+    final targetNum = int.tryParse(base);
+    if (targetNum != null) {
+      final sorted = [...dict]..sort((a, b) {
+          final na =
+              int.tryParse(a.normalizedDigits.split(RegExp(r'[/\-]')).first) ??
+                  999999;
+          final nb =
+              int.tryParse(b.normalizedDigits.split(RegExp(r'[/\-]')).first) ??
+                  999999;
+          return (na - targetNum).abs().compareTo((nb - targetNum).abs());
+        });
+      final suggestions =
+          sorted.map((m) => m.normalizedDigits).toSet().take(5).toList();
+      return (exactOrCorrected: null, nearbyNumbers: suggestions);
+    }
+    return (exactOrCorrected: null, nearbyNumbers: const []);
+  }
+
   /// Universal 4-Engine Async Khesra Indexing across Vector CAD, PDF, Image & MBTiles.
   static Future<List<KhesraMatch>> indexAllKhesrasAsync(
     List<MapLayer> layers, {

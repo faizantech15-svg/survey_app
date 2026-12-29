@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'survey_ai.dart';
+import 'khesra_search.dart';
 import 'survey_settings.dart';
 import 'units.dart';
 
@@ -480,6 +481,30 @@ Reply offlineAnswer(String q, CopilotData rawData) {
   final hi = _isHindiQuery(q);
   final khesraNum = _extractKhesraNavQuery(q);
   if (khesraNum != null) {
+    final dictHit = KhesraSearchEngine.matchInDictionary(khesraNum);
+    final matched = dictHit.exactOrCorrected;
+    if (matched != null) {
+      final target = matched.normalizedDigits;
+      final note = target != khesraNum
+          ? (hi
+              ? ' (AI डिक्शनरी सुधार: $khesraNum → $target)'
+              : ' (AI dictionary match: $khesraNum → $target)')
+          : '';
+      return Reply(
+        hi
+            ? 'नक्शे की खेसरा डिक्शनरी में खेसरा $target (${matched.mauzaLabel}) मिल गया$note — नक्शे पर ज़ूम किया जा रहा है।'
+            : 'Matched Khesra $target (${matched.mauzaLabel}) in active map dictionary$note — zooming map.',
+        'khesra:$target',
+      );
+    }
+    if (dictHit.nearbyNumbers.isNotEmpty) {
+      final nearStr = dictHit.nearbyNumbers.join(', ');
+      return Reply(
+        hi
+            ? 'सक्रिय नक्शे की खेसरा डिक्शनरी में $khesraNum नहीं मिला। उपलब्ध नज़दीकी खेसरा: $nearStr'
+            : 'Khesra $khesraNum not found in active map dictionary. Nearby plots: $nearStr',
+      );
+    }
     return Reply(
       hi
           ? 'खेसरा $khesraNum को ऑफ़लाइन हाइब्रिड इंडेक्स में खोजा जा रहा है और नक्शे पर ज़ूम किया जा रहा है।'
@@ -734,6 +759,12 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         'calibrated': d.calOn,
         'alerts': warnings(d, g),
         'has_map_snapshot': mapSnapshotPng != null,
+        'active_map_khesra_count': KhesraSearchEngine.liveMapDictionary.length,
+        'active_map_khesra_sample': KhesraSearchEngine.liveMapDictionary
+            .map((m) => m.normalizedDigits)
+            .toSet()
+            .take(80)
+            .toList(),
       })}\nLOCAL RESULT: ${offlineAnswer(q, d).text}\n$history\nQuestion: $q';
 
   final imgB64 = mapSnapshotPng == null ? null : base64Encode(mapSnapshotPng);
