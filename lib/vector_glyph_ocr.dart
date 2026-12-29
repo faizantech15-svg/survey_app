@@ -464,8 +464,8 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
       if (d < 1e-6) continue;
       final avgS = (head.maxDimM + cand.maxDimM) * 0.5;
       final gap = boxEdgeGapAlong(head, cand, dxM / d, dyM / d);
-      if (gap < -avgS * 0.22 || gap > avgS * 0.78) continue;
-      if (d < avgS * 0.25 || d > avgS * 1.48) continue;
+      if (gap < -avgS * 0.25 || gap > avgS * 1.15) continue;
+      if (d < avgS * 0.25 || d > avgS * 1.85) continue;
       if (gap < bestPartnerGap) {
         bestPartnerGap = gap;
         firstPartner = cand;
@@ -501,9 +501,9 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
             final proj = dxM * vx + dyM * vy;
             final perp = (dxM * vy - dyM * vx).abs();
             final gap = boxEdgeGapAlong(anchor, cand, vx, vy);
-            if (proj < avgS * 0.28 || proj > avgS * 1.48) continue;
-            if (gap < -avgS * 0.22 || gap > avgS * 0.78) continue;
-            if (perp > avgS * 0.36) continue;
+            if (proj < avgS * 0.25 || proj > avgS * 1.85) continue;
+            if (gap < -avgS * 0.25 || gap > avgS * 1.15) continue;
+            if (perp > avgS * 0.48) continue;
             final score = gap.abs() + perp * 2.5;
             if (score < bestScore) {
               bestScore = score;
@@ -1002,13 +1002,11 @@ class _DigitClassifier {
         case '1':
           if (p.isDevanagari) {
             if (aspect <= 0.46 && blFrac < 0.16) {
-              cost -= 0.42;
-            } else if (topHole && botFrac < topFrac * 1.15 && blFrac < 0.16) {
-              cost -= 0.30;
+              cost -= 0.46;
+            } else if (topHole && aspect <= 0.48 && blFrac < 0.14) {
+              cost -= 0.26;
             }
-            if (aspect >= 0.28 && aspect <= 0.62 && blFrac < 0.18) {
-              cost -= 0.16;
-            }
+            if (aspect > 0.52) cost += 0.35;
           } else if (aspect < 0.42) {
             cost -= 0.34;
           }
@@ -1061,14 +1059,16 @@ class _DigitClassifier {
           break;
         case '6':
           if (p.isDevanagari) {
-            // Bihar ६ is taller with upper-left loop mass; wide bottom-heavy hooks are ८.
-            if (leftFrac > rightFrac * 1.10 &&
-                topFrac >= botFrac * 0.80 &&
-                tlFrac >= 0.16 &&
-                aspect <= 0.88) {
-              cost -= 0.24;
+            // Bihar ६: taller left-heavy double-curve (६१९, ६२१, ६२२).
+            if (leftFrac > rightFrac * 1.06 &&
+                aspect <= 0.88 &&
+                centerFrac < 0.08) {
+              cost -= 0.42;
             }
-            if (botFrac > topFrac * 1.18 || aspect > 0.92) cost += 0.32;
+            if (tlFrac >= 0.14 && blFrac >= 0.14 && trFrac < 0.18) {
+              cost -= 0.22;
+            }
+            if (botFrac > topFrac * 1.24 || aspect > 0.94) cost += 0.35;
             if (rightFrac > leftFrac * 1.2) cost += 0.45;
           } else {
             if (holeCount == 1 && botHole && !topHole) {
@@ -1087,23 +1087,30 @@ class _DigitClassifier {
             }
             if (holeCount >= 1) cost += 0.55;
           } else {
-            // ३ has a waist and tail too, but is clearly right-heavy.
+            // Bihar ७ has a spiral/coil passing through the center; open arcs are ६ or ८.
             final threeLike = rightFrac > leftFrac * 1.15 && brFrac >= 0.12;
-            if (centerFrac > 0.04 && !threeLike) cost -= 0.28;
-            if (holeCount == 0 && !quadBalanced && !threeLike) cost -= 0.20;
+            if (centerFrac >= 0.075 && !threeLike) {
+              cost -= 0.36;
+            } else if (centerFrac < 0.045) {
+              cost += 0.32;
+            }
             if (flatTopFrac > 0.28) cost += 0.40;
           }
           break;
         case '8':
           if (p.isDevanagari) {
-            // Bihar ८: bottom-heavy wide curved hook (open top-right, low top-left vs bottom).
-            if (botFrac >= topFrac * 1.10 &&
-                trFrac < 0.22 &&
-                leftFrac >= 0.22) {
-              cost -= 0.40;
+            // Bihar ८: bottom-heavy wide curved hook (८२०, ८२१, ८१९).
+            if (botFrac >= topFrac * 1.05 &&
+                trFrac < 0.24 &&
+                leftFrac >= 0.20 &&
+                centerFrac < 0.08) {
+              cost -= 0.48;
             }
-            if (aspect >= 0.78 && holeCount == 0 && trFrac < 0.22) {
-              cost -= 0.20;
+            if (aspect >= 0.74 &&
+                holeCount == 0 &&
+                trFrac < 0.24 &&
+                centerFrac < 0.08) {
+              cost -= 0.26;
             }
             if (quadBalanced &&
                 holeCount == 1 &&
