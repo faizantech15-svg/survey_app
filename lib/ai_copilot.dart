@@ -879,7 +879,9 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     final req = await client.postUrl(
       uri = Uri.parse(isClaude
           ? 'https://api.anthropic.com/v1/messages'
-          : 'https://api.openai.com/v1/chat/completions'),
+          : key.startsWith('sk-or-')
+              ? 'https://openrouter.ai' '/v1/chat/completions'
+              : 'https://openai.com' '/v1/chat/completions'),
     );
     req.headers.contentType = ContentType.json;
     if (isClaude) {
@@ -912,11 +914,20 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         ],
       };
     } else {
-      final model =
-          (configured.startsWith('gpt-') || configured.startsWith('o'))
+      final isOpenRouter = key.startsWith('sk-or-');
+      final model = isOpenRouter
+          ? (configured.contains('/')
               ? configured
-              : 'gpt-4o-mini';
+              : 'google/gemini-2.0-flash-exp:free')
+          : ((configured.startsWith('gpt-') || configured.startsWith('o'))
+              ? configured
+              : 'gpt-4o-mini');
       req.headers.set('Authorization', 'Bearer $key');
+      if (isOpenRouter) {
+        req.headers.set(
+            'HTTP-Referer', 'https://github.com/faizantech15-svg/survey_app');
+        req.headers.set('X-Title', 'M.F PLUS Survey');
+      }
       payload = {
         'model': model,
         'max_tokens': 1024,
