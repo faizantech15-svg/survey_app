@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:survey_app/ai_copilot.dart';
@@ -25,6 +27,41 @@ void main() {
     );
     expect(pdf.length, greaterThan(500));
     expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+  });
+
+  test('buildPdfBytes handles Hindi fields without font warnings', () async {
+    final logs = <String>[];
+    final pdf = await runZoned(
+      () => SurveyReportGenerator.buildPdfBytes(
+        projectName: 'सहरसा नापी',
+        points: const [
+          LatLng(25.8800, 86.6000),
+          LatLng(25.8800, 86.6003),
+          LatLng(25.8802, 86.6003),
+        ],
+        names: const ['कोना 1', 'कोना 2', 'कोना 3'],
+        remarks: const ['', '', ''],
+        statuses: const ['MAP', 'MAP', 'MAP'],
+        areaUnitLabel: 'कट्ठा',
+        katthaSqFt: 1901.83,
+        khatiyan: const BiharKhatiyanDetails(
+          mouza: 'पहाड़पुर',
+          raiyatName: 'रामप्रसाद सिंह',
+          north: 'सड़क',
+        ),
+      ),
+      zoneSpecification: ZoneSpecification(
+        print: (self, parent, zone, line) => logs.add(line),
+      ),
+    );
+
+    expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+    expect(
+      logs.where(
+        (l) => l.contains('Unicode') || l.contains('Unable to find a font'),
+      ),
+      isEmpty,
+    );
   });
 
   test('offlineAnswer computes Bihar land conversion, depth, and CORS guide',

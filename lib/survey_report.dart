@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -415,6 +416,58 @@ class SurveyReportGenerator {
     return byteData?.buffer.asUint8List();
   }
 
+  /// Latin-1 text stays real PDF text. Anything else (Hindi) is shaped by the
+  /// Flutter engine and embedded as a PNG, so no TTF is needed.
+  static Future<pw.Widget> _pdfText(
+    String text, {
+    required double maxWidth,
+    required double fontSize,
+    bool bold = false,
+  }) async {
+    if (text.runes.every((r) => r <= 0xFF)) {
+      return pw.Text(
+        text,
+        style: pw.TextStyle(
+          fontSize: fontSize,
+          fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+        ),
+      );
+    }
+
+    const scale = 4.0; // About 288 dpi.
+    final builder = ui.ParagraphBuilder(
+      ui.ParagraphStyle(
+        fontSize: fontSize * scale,
+        fontWeight: bold ? ui.FontWeight.bold : ui.FontWeight.normal,
+      ),
+    )
+      ..pushStyle(ui.TextStyle(color: const ui.Color(0xFF000000)))
+      ..addText(text);
+    final paragraph = builder.build()
+      ..layout(ui.ParagraphConstraints(width: maxWidth * scale));
+    final used = math.min(maxWidth * scale, paragraph.maxIntrinsicWidth);
+    final width = math.max(1, used.ceil());
+    final height = math.max(1, paragraph.height.ceil());
+
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawParagraph(paragraph, ui.Offset.zero);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(width, height);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+    paragraph.dispose();
+    if (data == null) throw StateError('Could not encode PDF text image');
+
+    return pw.Image(
+      pw.MemoryImage(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      ),
+      width: width / scale,
+      height: height / scale,
+    );
+  }
+
   static Future<Uint8List> buildPdfBytes({
     required String projectName,
     required List<LatLng> points,
@@ -435,166 +488,176 @@ class SurveyReportGenerator {
         statuses.isNotEmpty && statuses.every((s) => s.toUpperCase() == 'PLOT');
     final fixed = statuses.where((s) => s.toUpperCase().contains('FIX')).length;
 
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(24),
-        build: (pw.Context context) => [
-          pw.Header(
-            level: 0,
-            child: pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text('M.F PLUS - BIHAR AMIN SURVEY PARCHA',
-                    style: pw.TextStyle(
-                        fontSize: 14, fontWeight: pw.FontWeight.bold)),
-                pw.Text(
-                    '$dateStr | ${isMap ? "Map (${points.length} pts)" : "Fixed $fixed/${points.length}"}',
-                    style: const pw.TextStyle(fontSize: 9)),
-              ],
-            ),
-          ),
-          pw.Text('Project: ${projectName.replaceAll(RegExp(r'[—–]'), '-')}',
-              style: const pw.TextStyle(fontSize: 10)),
-          pw.SizedBox(height: 8),
-          pw.Row(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              if (sketchPng != null)
-                pw.Expanded(
-                  flex: 6,
-                  child: pw.Container(
-                    height: 165,
-                    decoration: pw.BoxDecoration(
-                        border: pw.Border.all(color: PdfColors.grey400)),
-                    child: pw.Image(pw.MemoryImage(sketchPng),
-                        fit: pw.BoxFit.contain),
-                  ),
-                ),
-              if (sketchPng != null) pw.SizedBox(width: 8),
-              pw.Expanded(
-                flex: 5,
-                child: pw.TableHelper.fromTextArray(
-                  cellStyle: const pw.TextStyle(fontSize: 8.5),
-                  headerStyle:
-                      pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
-                  headerDecoration:
-                      const pw.BoxDecoration(color: PdfColors.grey200),
-                  headers: const ['LAND FULL DETAILS', 'VALUE'],
-                  data: [
-                    ['Mouza', khatiyan.mouza.isEmpty ? '-' : khatiyan.mouza],
-                    [
-                      'Thana No.',
-                      khatiyan.thanaNo.isEmpty ? '-' : khatiyan.thanaNo
-                    ],
-                    [
-                      'Khata No.',
-                      khatiyan.khataNo.isEmpty ? '-' : khatiyan.khataNo
-                    ],
-                    [
-                      'Khesra No.',
-                      khatiyan.khesraNo.isEmpty ? '-' : khatiyan.khesraNo
-                    ],
-                    [
-                      'Raiyat Name',
-                      khatiyan.raiyatName.isEmpty ? '-' : khatiyan.raiyatName
-                    ],
-                    [
-                      'North (Uttar)',
-                      khatiyan.north.isEmpty ? '-' : khatiyan.north
-                    ],
-                    [
-                      'South (Dakshin)',
-                      khatiyan.south.isEmpty ? '-' : khatiyan.south
-                    ],
-                    [
-                      'East (Purab)',
-                      khatiyan.east.isEmpty ? '-' : khatiyan.east
-                    ],
-                    [
-                      'West (Pashchim)',
-                      khatiyan.west.isEmpty ? '-' : khatiyan.west
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (points.length >= 3) ...[
-            pw.SizedBox(height: 8),
-            pw.Builder(builder: (c) {
-              final sqM = SurveySettings.polygonAreaSqM(points);
-              final sqFt = sqM * 10.7639104167;
-              final dismil = sqFt / 435.6;
-              final totK = katthaSqFt > 0 ? (sqFt / katthaSqFt) : 0.0;
-              final b = (totK / 20.0).floor();
-              final rk = totK - (b * 20.0);
-              final k = rk.floor();
-              final rd = (rk - k) * 20.0;
-              final d = rd.floor();
-              final dk = (rd - d) * 20.0;
-              return pw.TableHelper.fromTextArray(
-                cellStyle: const pw.TextStyle(fontSize: 9.5),
-                headerStyle:
-                    pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
-                headers: [
-                  'Local ($areaUnitLabel)',
-                  'Kattha',
-                  'Dismil',
-                  'Sq.Ft',
-                  'Sq.M'
-                ],
-                data: [
-                  [
-                    '$b Bigha, $k Kattha, $d Dhur, ${dk.toStringAsFixed(1)} Dhurki',
-                    totK.toStringAsFixed(3),
-                    dismil.toStringAsFixed(2),
-                    sqFt.toStringAsFixed(1),
-                    sqM.toStringAsFixed(2),
-                  ]
-                ],
-              );
-            }),
-            pw.SizedBox(height: 8),
-            pw.TableHelper.fromTextArray(
-              cellStyle: const pw.TextStyle(fontSize: 9),
-              headerStyle:
-                  pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
-              headerDecoration:
-                  const pw.BoxDecoration(color: PdfColors.grey200),
-              headers: const ['Side', 'Feet', 'Latitude', 'Longitude'],
-              data: [
-                for (var i = 0; i < points.length; i++)
-                  () {
-                    final j = (i + 1) % points.length;
-                    final m = SurveyUnits.utmDistanceMeters(
-                      points[i].latitude,
-                      points[i].longitude,
-                      points[j].latitude,
-                      points[j].longitude,
-                    );
-                    final n1 = i < names.length ? names[i] : 'C${i + 1}';
-                    final n2 = j < names.length ? names[j] : 'C${j + 1}';
-                    return [
-                      '$n1 -> $n2',
-                      (m * 3.280839895).toStringAsFixed(2),
-                      points[i].latitude.toStringAsFixed(7),
-                      points[i].longitude.toStringAsFixed(7),
-                    ];
-                  }(),
-              ],
-            ),
-          ],
-          pw.SizedBox(height: 14),
-          pw.Align(
-            alignment: pw.Alignment.centerRight,
-            child: pw.Text('Amin / Surveyor Sign: ___________________',
-                style: const pw.TextStyle(fontSize: 9.5)),
+    final projectLine = await _pdfText(
+      'Project: ${projectName.replaceAll(RegExp(r'[—–]'), '-')}',
+      maxWidth: 540,
+      fontSize: 10,
+    );
+    final detailRows = <List<Object>>[
+      for (final row in [
+        ('Mouza', khatiyan.mouza),
+        ('Thana No.', khatiyan.thanaNo),
+        ('Khata No.', khatiyan.khataNo),
+        ('Khesra No.', khatiyan.khesraNo),
+        ('Raiyat Name', khatiyan.raiyatName),
+        ('North (Uttar)', khatiyan.north),
+        ('South (Dakshin)', khatiyan.south),
+        ('East (Purab)', khatiyan.east),
+        ('West (Pashchim)', khatiyan.west),
+      ])
+        [
+          row.$1,
+          await _pdfText(
+            row.$2.isEmpty ? '-' : row.$2,
+            maxWidth: 140,
+            fontSize: 8.5,
           ),
         ],
+    ];
+    final localHeader = await _pdfText(
+      'Local ($areaUnitLabel)',
+      maxWidth: 200,
+      fontSize: 9.5,
+      bold: true,
+    );
+    final sideLabels = <pw.Widget>[];
+    if (points.length >= 3) {
+      for (var i = 0; i < points.length; i++) {
+        final j = (i + 1) % points.length;
+        final n1 = i < names.length ? names[i] : 'C${i + 1}';
+        final n2 = j < names.length ? names[j] : 'C${j + 1}';
+        sideLabels.add(
+          await _pdfText('$n1 -> $n2', maxWidth: 120, fontSize: 9),
+        );
+      }
+    }
+
+    // pdf prints "has no Unicode support" for Helvetica even with plain English
+    // text. Non-Latin text is rasterized above, so only that line is dropped.
+    final zone = Zone.current.fork(
+      specification: ZoneSpecification(
+        print: (self, parent, zone, line) {
+          if (!line.contains('has no Unicode support')) {
+            parent.print(zone, line);
+          }
+        },
       ),
     );
-    return doc.save();
+    final page = pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(24),
+      build: (pw.Context context) => [
+        pw.Header(
+          level: 0,
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text('M.F PLUS - BIHAR AMIN SURVEY PARCHA',
+                  style: pw.TextStyle(
+                      fontSize: 14, fontWeight: pw.FontWeight.bold)),
+              pw.Text(
+                  '$dateStr | ${isMap ? "Map (${points.length} pts)" : "Fixed $fixed/${points.length}"}',
+                  style: const pw.TextStyle(fontSize: 9)),
+            ],
+          ),
+        ),
+        projectLine,
+        pw.SizedBox(height: 8),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            if (sketchPng != null)
+              pw.Expanded(
+                flex: 6,
+                child: pw.Container(
+                  height: 165,
+                  decoration: pw.BoxDecoration(
+                      border: pw.Border.all(color: PdfColors.grey400)),
+                  child: pw.Image(pw.MemoryImage(sketchPng),
+                      fit: pw.BoxFit.contain),
+                ),
+              ),
+            if (sketchPng != null) pw.SizedBox(width: 8),
+            pw.Expanded(
+              flex: 5,
+              child: pw.TableHelper.fromTextArray(
+                cellStyle: const pw.TextStyle(fontSize: 8.5),
+                headerStyle:
+                    pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+                headerDecoration:
+                    const pw.BoxDecoration(color: PdfColors.grey200),
+                headers: const ['LAND FULL DETAILS', 'VALUE'],
+                data: detailRows,
+              ),
+            ),
+          ],
+        ),
+        if (points.length >= 3) ...[
+          pw.SizedBox(height: 8),
+          pw.Builder(builder: (c) {
+            final sqM = SurveySettings.polygonAreaSqM(points);
+            final sqFt = sqM * 10.7639104167;
+            final dismil = sqFt / 435.6;
+            final totK = katthaSqFt > 0 ? (sqFt / katthaSqFt) : 0.0;
+            final b = (totK / 20.0).floor();
+            final rk = totK - (b * 20.0);
+            final k = rk.floor();
+            final rd = (rk - k) * 20.0;
+            final d = rd.floor();
+            final dk = (rd - d) * 20.0;
+            return pw.TableHelper.fromTextArray(
+              cellStyle: const pw.TextStyle(fontSize: 9.5),
+              headerStyle:
+                  pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+              headers: [localHeader, 'Kattha', 'Dismil', 'Sq.Ft', 'Sq.M'],
+              data: [
+                [
+                  '$b Bigha, $k Kattha, $d Dhur, ${dk.toStringAsFixed(1)} Dhurki',
+                  totK.toStringAsFixed(3),
+                  dismil.toStringAsFixed(2),
+                  sqFt.toStringAsFixed(1),
+                  sqM.toStringAsFixed(2),
+                ]
+              ],
+            );
+          }),
+          pw.SizedBox(height: 8),
+          pw.TableHelper.fromTextArray(
+            cellStyle: const pw.TextStyle(fontSize: 9),
+            headerStyle:
+                pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+            headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
+            headers: const ['Side', 'Feet', 'Latitude', 'Longitude'],
+            data: [
+              for (var i = 0; i < points.length; i++)
+                () {
+                  final j = (i + 1) % points.length;
+                  final m = SurveyUnits.utmDistanceMeters(
+                    points[i].latitude,
+                    points[i].longitude,
+                    points[j].latitude,
+                    points[j].longitude,
+                  );
+                  return [
+                    sideLabels[i],
+                    (m * 3.280839895).toStringAsFixed(2),
+                    points[i].latitude.toStringAsFixed(7),
+                    points[i].longitude.toStringAsFixed(7),
+                  ];
+                }(),
+            ],
+          ),
+        ],
+        pw.SizedBox(height: 14),
+        pw.Align(
+          alignment: pw.Alignment.centerRight,
+          child: pw.Text('Amin / Surveyor Sign: ___________________',
+              style: const pw.TextStyle(fontSize: 9.5)),
+        ),
+      ],
+    );
+    zone.run(() => doc.addPage(page));
+    return zone.run(() => doc.save());
   }
 
   static Future<void> showPlotParchaSheet(
