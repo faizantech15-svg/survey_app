@@ -598,12 +598,12 @@ class KhesraSearchEngine {
     '1': '97',
     '2': '36',
     '3': '26',
-    '4': '58',
-    '5': '46',
-    '6': '780',
-    '7': '681',
-    '8': '67',
-    '9': '10',
+    '4': '589',
+    '5': '467',
+    '6': '7809',
+    '7': '56891',
+    '8': '674',
+    '9': '10467',
   };
 
   static List<KhesraMatch> _findVisualShapeTwins(
@@ -1522,6 +1522,20 @@ class KhesraSearchEngine {
         ? allKhesras
         : allKhesras.where((k) => k.mauzaIndex == mauzaFilter).toList();
     final twins = _findVisualShapeTwins(pool, base);
+    if (twins.isEmpty) {
+      final n = int.tryParse(base);
+      if (n != null) {
+        final near = pool.where((k) {
+          final kn =
+              int.tryParse(k.normalizedDigits.split(RegExp(r'[/\-]')).first);
+          return kn != null && (kn - n).abs() <= 3;
+        }).toList()
+          ..sort((a, b) => ((int.tryParse(a.normalizedDigits) ?? 0) - n)
+              .abs()
+              .compareTo(((int.tryParse(b.normalizedDigits) ?? 0) - n).abs()));
+        if (near.isNotEmpty) return near.take(5).toList();
+      }
+    }
     return [
       for (final t in twins)
         KhesraMatch(
