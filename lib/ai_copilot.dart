@@ -438,7 +438,7 @@ bool needsCloud(String q) {
     caseSensitive: false,
   ).hasMatch(norm);
   final hasLocal = RegExp(
-    r'area|kattha|katha|dismil|bigha|dhur|side|closure|quality|divid|batwara|banto|baanto|split|partition|share|bhai|hissa|hisse|bhag|tukd|area|rakba|jamin|zamin|quality|closure|check|janch|calib|dxf|signal|rtk|fix|gnss|diagnos|health|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा|बंटवारा|बटवारा|भाई|हिस्स|भाग|सिग्नल|सैटेलाइट|जांच|जाँच|गुणवत्ता|कैलिब्रेशन|डीएक्सएफ|एक्सपोर्ट',
+    r'area|kattha|katha|dismil|bigha|dhur|side|closure|quality|divid|batwara|banto|baanto|split|partition|share|bhai|hissa|hisse|bhag|tukd|rakba|jamin|zamin|front|depth|cors|ntrip|disconnect|calib|dxf|signal|rtk|fix|gnss|diagnos|health|फ्रंट|गहराई|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा|बंटवारा|बटवारा|भाई|हिस्स|भाग|सिग्नल|सैटेलाइट|जांच|जाँच|गुणवत्ता|कैलिब्रेशन|डीएक्सएफ|एक्सपोर्ट',
     caseSensitive: false,
   ).hasMatch(norm);
   return hasReason || !hasLocal;
@@ -497,17 +497,19 @@ Reply offlineAnswer(String q, CopilotData rawData) {
           : 'Fix the point order first: $groupTag boundary crosses itself.');
     }
     final cuts = equalCuts(d, n);
+    String fmtCut(double m) =>
+        '${(m * 3.280839895).toStringAsFixed(2)} ft / ${(m / 0.201168).toStringAsFixed(1)} कड़ी (${m.toStringAsFixed(2)} m)';
     return Reply(
       hi
           ? '[$groupTag] $n बराबर हिस्से — प्रत्येक ${(g.kattha / n).toStringAsFixed(3)} कट्ठा '
               '(${(g.dismil / n).toStringAsFixed(2)} डिसमिल)।\n'
-              'भुजा ${nms[0]} से ${nms[1]} पर सीधी बाँट रेखा (${nms[0]} से दूरी): '
-              '${cuts.map((c) => '${c.toStringAsFixed(3)} m').join(', ')}\n'
+              'भुजा ${nms[0]} से ${nms[1]} पर सीधी बाँट रेखा (${nms[0]} से दूरी):\n• '
+              '${cuts.map(fmtCut).join('\n• ')}\n'
               'पॉइंट लगाने से पहले रास्ता और रकबा ज़रूर जाँच लें।'
           : '[$groupTag] $n equal shares, each ${(g.kattha / n).toStringAsFixed(3)} Kattha '
               '(${(g.dismil / n).toStringAsFixed(2)} Dismil).\n'
-              'Cut lines square to side ${nms[0]}→${nms[1]}, measured from ${nms[0]} along it: '
-              '${cuts.map((c) => '${c.toStringAsFixed(3)} m').join(', ')}.\n'
+              'Cut lines square to side ${nms[0]}→${nms[1]}, measured from ${nms[0]} along it:\n• '
+              '${cuts.map(fmtCut).join('\n• ')}\n'
               'Confirm road access and each share before marking.',
       'cogo',
     );
