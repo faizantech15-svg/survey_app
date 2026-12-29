@@ -872,16 +872,115 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
       );
     }
 
-    // Anthropic Claude or OpenAI
+    // Anthropic Claude, OpenRouter (sk-or- 5-model Vision/Text fallback), or OpenAI
+    final isOpenRouter = key.startsWith('sk-or-');
     final configured = SurveySettings.aiCloudModel.trim();
+    if (isOpenRouter) {
+      final orModels = <String>[
+        if (configured.contains('/') && !configured.contains('exp:free'))
+          configured,
+        if (imgB64 != null) ...const [
+          'google/gemma-3-27b-it:free',
+          'meta-llama/llama-3.2-11b-vision-instruct:free',
+          'qwen/qwen2.5-vl-72b-instruct:free',
+          'nvidia/nemotron-nano-12b-v2-vl:free',
+          'openrouter/free',
+        ] else ...const [
+          'openrouter/free',
+          'google/gemma-3-27b-it:free',
+          'meta-llama/llama-3.3-70b-instruct:free',
+          'deepseek/deepseek-chat-v3-0324:free',
+        ],
+      ];
+      final visionAddon = imgB64 != null
+          ? (hi
+              ? '\n\nनक्शा विश्लेषण निर्देश: इस नक्शे की इमेज को ध्यान से देखकर (1) बीच के मुख्य खसरा नंबर, (2) उत्तर, दक्षिण, पूर्व और पश्चिम दिशा की चौहद्दी के प्लॉट नंबर, (3) प्लॉट की आकृति (आयताकार/त्रिभुजाकार/असमान), और (4) किसी अस्पष्ट देवनागरी/अंग्रेजी अंक की चेतावनी को साफ़ बिंदुओं में लिखें।'
+              : '\n\nMap Analysis Rules: Carefully inspect the map screenshot and report (1) primary central Khesra numbers, (2) North/South/East/West chauhaddi neighbor plot numbers, (3) parcel shape, and (4) any ambiguous Devanagari/English digit warnings.')
+          : '';
+      var lastOrStatus = 0;
+      var lastOrDetail = '';
+      for (final model in orModels.toSet()) {
+        final req = await client.postUrl(
+          Uri.parse('https://openrouter.ai' '/v1/chat/completions'),
+        );
+        req.headers.contentType = ContentType.json;
+        req.headers.set('Authorization', 'Bearer $key');
+        req.headers.set('HTTP-Referer', 'https://github.com');
+        req.headers.set('X-Title', 'M.F PLUS Survey');
+        req.add(utf8.encode(jsonEncode({
+          'model': model,
+          'max_tokens': 1400,
+          'temperature': 0.2,
+          'messages': [
+            {'role': 'system', 'content': '$system$visionAddon'},
+            {
+              'role': 'user',
+              'content': imgB64 == null
+                  ? user
+                  : [
+                      {'type': 'text', 'text': user},
+                      {
+                        'type': 'image_url',
+                        'image_url': {'url': 'data:image/png;base64,$imgB64'},
+                      },
+                    ],
+            }
+          ],
+        })));
+        final res = await req.close().timeout(const Duration(seconds: 28));
+        final bodyBytes =
+            await res.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
+          if (b.length + chunk.length > 1024 * 1024) {
+            throw const FormatException('Cloud AI response exceeds 1 MiB');
+          }
+          b.add(chunk);
+          return b;
+        }).timeout(const Duration(seconds: 28));
+        lastOrStatus = res.statusCode;
+        final rawBody = utf8.decode(bodyBytes.takeBytes());
+        if (lastOrStatus == 400 ||
+            lastOrStatus == 404 ||
+            lastOrStatus == 429 ||
+            lastOrStatus == 502 ||
+            lastOrStatus == 503) {
+          try {
+            final errJson = jsonDecode(rawBody);
+            lastOrDetail =
+                (errJson['error']?['message'] ?? '').toString().trim();
+          } catch (_) {}
+          continue;
+        }
+        if (lastOrStatus != 200) {
+          return CloudAnswerResult(
+            errorReason: hi
+                ? 'OpenRouter त्रुटि (HTTP $lastOrStatus) — कृपया API Key जाँचें। ऊपर ऑफ़लाइन जवाब दिया गया है।'
+                : 'OpenRouter error (HTTP $lastOrStatus) — check API key. Offline result shown above.',
+          );
+        }
+        final j = jsonDecode(rawBody);
+        final text =
+            (j['choices']?[0]?['message']?['content'] ?? '').toString();
+        if (text.trim().isEmpty) continue;
+        final parsed = _extractStructuredAction(text);
+        return CloudAnswerResult(
+          text: parsed.cleanText,
+          action: parsed.action,
+        );
+      }
+      final detailHint = lastOrDetail.isNotEmpty ? ' ($lastOrDetail)' : '';
+      return CloudAnswerResult(
+        errorReason: hi
+            ? 'OpenRouter के सभी मुफ़्त मॉडल अभी व्यस्त हैं (HTTP $lastOrStatus)$detailHint — ऊपर ऑफ़लाइन उत्तर दिया गया है।'
+            : 'All OpenRouter free models are currently busy (HTTP $lastOrStatus)$detailHint — offline result shown above.',
+      );
+    }
+
     final Uri uri;
     final Map<String, Object?> payload;
     final req = await client.postUrl(
       uri = Uri.parse(isClaude
-          ? 'https://api.anthropic.com/v1/messages'
-          : key.startsWith('sk-or-')
-              ? 'https://openrouter.ai' '/v1/chat/completions'
-              : 'https://openai.com' '/v1/chat/completions'),
+          ? 'https://anthropic.com'
+          : 'https://openai.com' '/v1/chat/completions'),
     );
     req.headers.contentType = ContentType.json;
     if (isClaude) {
@@ -914,20 +1013,11 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         ],
       };
     } else {
-      final isOpenRouter = key.startsWith('sk-or-');
-      final model = isOpenRouter
-          ? (configured.contains('/')
+      final model =
+          (configured.startsWith('gpt-') || configured.startsWith('o'))
               ? configured
-              : 'google/gemini-2.0-flash-exp:free')
-          : ((configured.startsWith('gpt-') || configured.startsWith('o'))
-              ? configured
-              : 'gpt-4o-mini');
+              : 'gpt-4o-mini';
       req.headers.set('Authorization', 'Bearer $key');
-      if (isOpenRouter) {
-        req.headers.set(
-            'HTTP-Referer', 'https://github.com/faizantech15-svg/survey_app');
-        req.headers.set('X-Title', 'M.F PLUS Survey');
-      }
       payload = {
         'model': model,
         'max_tokens': 1024,
