@@ -65,28 +65,47 @@ class SurveySettings {
   static bool aiVoiceHints = true;
   static bool aiCloudEnabled = false;
   static String aiApiKey = '';
+
+  /// True only when secure storage was successfully accessed or updated.
+  static bool aiApiKeyStorageReady = false;
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+
   static Future<void> loadSecureSecrets(SharedPreferences prefs) async {
     String? key;
+    var secureReadSucceeded = false;
     try {
       key = await _secureStorage.read(key: 'ai_api_key');
+      secureReadSucceeded = true;
     } catch (_) {
-      key = null;
+      secureReadSucceeded = false;
     }
+
+    // Remember whether the key was already present in secure storage
+    // before attempting legacy migration.
+    final secureKeyAvailable = key != null && key.isNotEmpty;
+
     // One-time migration from legacy plaintext preference into Android Keystore.
     final legacy = prefs.getString('ai_api_key') ?? prefs.getString('ai_key');
+    var migrationSucceeded = false;
     if ((key == null || key.isEmpty) && legacy != null && legacy.isNotEmpty) {
       key = legacy;
       try {
         await _secureStorage.write(key: 'ai_api_key', value: legacy);
         await prefs.remove('ai_api_key');
         await prefs.remove('ai_key');
-      } catch (_) {}
-    } else {
+        migrationSucceeded = true;
+      } catch (_) {
+        migrationSucceeded = false;
+      }
+    } else if (secureReadSucceeded) {
       await prefs.remove('ai_api_key');
       await prefs.remove('ai_key');
     }
+
     aiApiKey = key ?? '';
+    aiApiKeyStorageReady = migrationSucceeded ||
+        (secureReadSucceeded &&
+            (legacy == null || legacy.isEmpty || secureKeyAvailable));
   }
 
   static String aiCloudModel = 'claude-haiku-5-5';
@@ -172,16 +191,32 @@ class SurveySettings {
     await p.setString('sv_length_unit', lengthUnit);
     await p.setBool('ai_hindi_alerts', aiHindiAlerts);
     await p.setBool('ai_voice_hints', aiVoiceHints);
-    await p.setBool('ai_cloud_enabled', aiCloudEnabled);
     await p.remove(
         'ai_api_key'); // Never persist secrets in plain preferences or project backups.
+
     try {
       if (aiApiKey.trim().isEmpty) {
         await _secureStorage.delete(key: 'ai_api_key');
       } else {
-        await _secureStorage.write(key: 'ai_api_key', value: aiApiKey.trim());
+        await _secureStorage.write(
+          key: 'ai_api_key',
+          value: aiApiKey.trim(),
+        );
       }
-    } catch (_) {}
+      aiApiKeyStorageReady = true;
+    } catch (_) {
+      aiApiKeyStorageReady = false;
+    }
+
+    // Never leave cloud mode enabled when a non-empty key could not be
+    // protected by Android secure storage.
+    await p.setBool(
+      'ai_cloud_enabled',
+      aiCloudEnabled && (aiApiKey.trim().isEmpty || aiApiKeyStorageReady),
+    );
+    if (aiApiKey.trim().isNotEmpty && !aiApiKeyStorageReady) {
+      aiCloudEnabled = false;
+    }
     await p.setString('ai_cloud_model', aiCloudModel);
   }
 

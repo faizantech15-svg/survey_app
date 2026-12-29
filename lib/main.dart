@@ -9193,9 +9193,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 await _saveSettings();
                 if (mounted) setState(() {});
                 if (ctx.mounted) Navigator.pop(ctx);
-                _toast(cloudEnabled && SurveySettings.aiApiKey.isNotEmpty
-                    ? 'Cloud AI saved securely in Keystore'
-                    : 'Offline AI Copilot settings saved');
+                _toast(
+                  cloudEnabled &&
+                          SurveySettings.aiApiKey.isNotEmpty &&
+                          SurveySettings.aiApiKeyStorageReady
+                      ? 'Cloud AI saved securely in Keystore'
+                      : cloudEnabled && SurveySettings.aiApiKey.isNotEmpty
+                          ? 'Secure storage failed. Cloud AI is disabled.'
+                          : 'Offline AI Copilot settings saved',
+                );
               },
               child: const Text('Save'),
             ),

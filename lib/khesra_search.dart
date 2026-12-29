@@ -506,49 +506,11 @@ class KhesraSearchEngine {
     ];
   }
 
+  /// Vision output is untrusted and must never create permanent corrections.
+  /// Keep this compatibility method for existing callers; explicit user-driven
+  /// corrections continue to use [teachCorrection].
   static int learnFromVisionResponse(String visionText, {LatLng? center}) {
-    final dict = _cachedAsyncMatches;
-    if (dict == null || dict.isEmpty) return 0;
-    final foundNums = <String>{};
-    for (final m in RegExp(r'[०-९0-9]{1,5}').allMatches(visionText)) {
-      final norm = normalizeOcrKhesraToken(m.group(0)!);
-      if (norm.isNotEmpty) foundNums.add(norm);
-    }
-    if (foundNums.isEmpty) return 0;
-    var learnedCount = 0;
-    final updated = List<KhesraMatch>.from(dict);
-    for (final target in foundNums) {
-      if (updated.any((m) => m.normalizedDigits == target)) continue;
-      final twins = _findVisualShapeTwins(updated, target);
-      if (twins.isEmpty) continue;
-      twins.sort((a, b) {
-        if (center == null) return 0;
-        return _haversineMeters(center, a.latLng)
-            .compareTo(_haversineMeters(center, b.latLng));
-      });
-      final best = twins.first;
-      if (center != null && _haversineMeters(center, best.latLng) > 450.0) {
-        continue;
-      }
-      final idx = updated.indexOf(best);
-      if (idx >= 0) {
-        updated[idx] = KhesraMatch(
-          rawText: '$target (Vision AI)',
-          normalizedDigits: target,
-          mauzaIndex: best.mauzaIndex,
-          mauzaLabel: best.mauzaLabel,
-          layerName: best.layerName,
-          latLng: best.latLng,
-          distanceMeters: best.distanceMeters,
-        );
-        unawaited(teachCorrection(best.normalizedDigits, target));
-        learnedCount++;
-      }
-    }
-    if (learnedCount > 0) {
-      _cachedAsyncMatches = updated;
-    }
-    return learnedCount;
+    return 0;
   }
 
   /// Live dictionary of all Khesra numbers extracted from the active map.
