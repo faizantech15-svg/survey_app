@@ -4127,7 +4127,19 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _tabIndex = 2;
       });
     }
-    if (a == 'export_report') _exportDxf();
+    if (a == 'export_report') {
+      SurveyReportGenerator.showReportSheet(
+        context,
+        projectName: _projectName,
+        points: List<LatLng>.of(_savedPoints),
+        names: List<String>.of(_savedNames),
+        remarks: List<String>.of(_savedRemarks),
+        statuses: List<String>.of(_savedQualities),
+        areaUnitLabel:
+            '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} डिसमिल/कट्ठा',
+        katthaSqFt: SurveySettings.kathaSqFt,
+      );
+    }
     if (a.startsWith('zoom:')) {
       final i = int.tryParse(a.substring(5)) ?? 0;
       if (i >= 0 && i < _savedPoints.length) {
