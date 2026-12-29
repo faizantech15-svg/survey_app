@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'georef.dart';
 import 'hybrid_khesra_ocr.dart';
@@ -442,6 +445,112 @@ class KhesraSearchEngine {
   static String? _inFlightSig;
   static Future<List<KhesraMatch>>? _inFlightFuture;
 
+  static final Map<String, String> _learnedDigitCorrections =
+      <String, String>{};
+  static bool _learnedLoaded = false;
+
+  static Future<void> loadLearnedCorrections() async {
+    if (_learnedLoaded) return;
+    _learnedLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('ai_khesra_corrections_v1');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            final ks = normalizeOcrKhesraToken(k.toString());
+            final vs = normalizeOcrKhesraToken(v.toString());
+            if (ks.isNotEmpty && vs.isNotEmpty) {
+              _learnedDigitCorrections[ks] = vs;
+            }
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> teachCorrection(String wrongRaw, String rightRaw) async {
+    await loadLearnedCorrections();
+    final w = normalizeOcrKhesraToken(wrongRaw);
+    final r = normalizeOcrKhesraToken(rightRaw);
+    if (w.isEmpty || r.isEmpty || w == r) return;
+    _learnedDigitCorrections[w] = r;
+    if (_cachedAsyncMatches != null) {
+      _cachedAsyncMatches = _applyLearnedCorrections(_cachedAsyncMatches!);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          'ai_khesra_corrections_v1', jsonEncode(_learnedDigitCorrections));
+    } catch (_) {}
+  }
+
+  static List<KhesraMatch> _applyLearnedCorrections(List<KhesraMatch> list) {
+    if (_learnedDigitCorrections.isEmpty) return list;
+    return [
+      for (final m in list)
+        if (_learnedDigitCorrections.containsKey(m.normalizedDigits))
+          KhesraMatch(
+            rawText:
+                '${_learnedDigitCorrections[m.normalizedDigits]!} (AI Trained)',
+            normalizedDigits: _learnedDigitCorrections[m.normalizedDigits]!,
+            mauzaIndex: m.mauzaIndex,
+            mauzaLabel: m.mauzaLabel,
+            layerName: m.layerName,
+            latLng: m.latLng,
+            distanceMeters: m.distanceMeters,
+          )
+        else
+          m,
+    ];
+  }
+
+  static int learnFromVisionResponse(String visionText, {LatLng? center}) {
+    final dict = _cachedAsyncMatches;
+    if (dict == null || dict.isEmpty) return 0;
+    final foundNums = <String>{};
+    for (final m in RegExp(r'[०-९0-9]{1,5}').allMatches(visionText)) {
+      final norm = normalizeOcrKhesraToken(m.group(0)!);
+      if (norm.isNotEmpty) foundNums.add(norm);
+    }
+    if (foundNums.isEmpty) return 0;
+    var learnedCount = 0;
+    final updated = List<KhesraMatch>.from(dict);
+    for (final target in foundNums) {
+      if (updated.any((m) => m.normalizedDigits == target)) continue;
+      final twins = _findVisualShapeTwins(updated, target);
+      if (twins.isEmpty) continue;
+      twins.sort((a, b) {
+        if (center == null) return 0;
+        return _haversineMeters(center, a.latLng)
+            .compareTo(_haversineMeters(center, b.latLng));
+      });
+      final best = twins.first;
+      if (center != null && _haversineMeters(center, best.latLng) > 450.0) {
+        continue;
+      }
+      final idx = updated.indexOf(best);
+      if (idx >= 0) {
+        updated[idx] = KhesraMatch(
+          rawText: '$target (Vision AI)',
+          normalizedDigits: target,
+          mauzaIndex: best.mauzaIndex,
+          mauzaLabel: best.mauzaLabel,
+          layerName: best.layerName,
+          latLng: best.latLng,
+          distanceMeters: best.distanceMeters,
+        );
+        unawaited(teachCorrection(best.normalizedDigits, target));
+        learnedCount++;
+      }
+    }
+    if (learnedCount > 0) {
+      _cachedAsyncMatches = updated;
+    }
+    return learnedCount;
+  }
+
   /// Live dictionary of all Khesra numbers extracted from the active map.
   static List<KhesraMatch> get liveMapDictionary =>
       List<KhesraMatch>.unmodifiable(_cachedAsyncMatches ?? const []);
@@ -650,12 +759,13 @@ class KhesraSearchEngine {
       }
     }
 
+    await loadLearnedCorrections();
     final deduped = _deduplicateRawItems(rawItems, radiusMeters: 6.0);
-    return _buildClusteredMatches(
+    return _applyLearnedCorrections(_buildClusteredMatches(
       deduped,
       mauzaHeaders,
       currentGps: currentGps,
-    );
+    ));
   }
 
   /// Synchronous fallback (Engines 1 + 2).

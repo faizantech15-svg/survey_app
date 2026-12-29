@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'khesra_search.dart';
 import 'survey_ai.dart';
 import 'survey_settings.dart';
 import 'units.dart';
@@ -1066,6 +1067,27 @@ class _CopilotSheetState extends State<CopilotSheet> {
 
   Future<void> _ask(String q, {bool forceVision = false}) async {
     if (q.trim().isEmpty || _busy) return;
+    final teachMatch = RegExp(
+      r'(?:सुधारो|सिखाओ|train|fix)\s*([०-९0-9]{1,5})\s*(?:को|->|=|to)\s*([०-९0-9]{1,5})',
+      caseSensitive: false,
+    ).firstMatch(q.trim());
+    if (teachMatch != null) {
+      final wrongNum = teachMatch.group(1)!;
+      final rightNum = teachMatch.group(2)!;
+      _input.clear();
+      await KhesraSearchEngine.teachCorrection(wrongNum, rightNum);
+      if (!mounted) return;
+      setState(() {
+        _appendChat((text: q, badge: 'YOU', action: null));
+        _appendChat((
+          text:
+              '✅ सीख लिया और स्थायी मेमोरी में सेव कर दिया: अब "$wrongNum" की जगह "$rightNum" पहचाना जाएगा। अब Search में "$rightNum" खोजें।',
+          badge: 'AI TRAINED MEMORY',
+          action: null,
+        ));
+      });
+      return;
+    }
     _input.clear();
     setState(() {
       _busy = true;
@@ -1149,8 +1171,19 @@ class _CopilotSheetState extends State<CopilotSheet> {
     setState(() {
       _busy = false;
       if (cloud?.text != null) {
+        final trained = KhesraSearchEngine.learnFromVisionResponse(
+          cloud!.text!,
+          center: data.rover
+              ? data.points.isNotEmpty
+                  ? data.points.last
+                  : null
+              : null,
+        );
+        final learnedNote = trained > 0
+            ? '\n🧠 Vision AI ने इस नक्शे से $trained प्लॉट नंबर सीखकर ऑफ़लाइन मेमोरी में स्थायी सेव कर लिए हैं।'
+            : '';
         _appendChat((
-          text: cloud!.text!,
+          text: '${cloud.text!}$learnedNote',
           badge: 'CLOUD + LOCAL HYBRID AI',
           action: cloud.action,
         ));
