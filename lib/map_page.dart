@@ -2284,7 +2284,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
         ),
         actions: [
           IconButton(
-            tooltip: _snapEnabled ? '15 ft Snap ON' : '15 ft Snap OFF',
+            tooltip:
+                _snapEnabled ? '12px Corner Snap ON' : '12px Corner Snap OFF',
             icon: Icon(
               Icons.attractions,
               color: _snapEnabled ? SurveyTheme.cyan : SurveyTheme.textMuted,
