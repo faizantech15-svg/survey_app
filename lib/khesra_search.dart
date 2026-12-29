@@ -494,6 +494,16 @@ class KhesraSearchEngine {
       );
       return (exactOrCorrected: first, nearbyNumbers: prefixMatches);
     }
+    // 3. Visual Devanagari glyph shape-confusion suggestions (1-digit visual twins).
+    final shapeMatches = _findVisualShapeTwins(dict, base);
+    if (shapeMatches.isNotEmpty) {
+      return (
+        exactOrCorrected: null,
+        nearbyNumbers:
+            shapeMatches.map((m) => '${m.normalizedDigits} (संभावित)').toList(),
+      );
+    }
+
     final targetNum = int.tryParse(base);
     if (targetNum != null) {
       final sorted = [...dict]..sort((a, b) {
@@ -510,6 +520,46 @@ class KhesraSearchEngine {
       return (exactOrCorrected: null, nearbyNumbers: suggestions);
     }
     return (exactOrCorrected: null, nearbyNumbers: const []);
+  }
+
+  static const Map<String, String> _devanagariVisualTwins = <String, String>{
+    '0': '69',
+    '1': '97',
+    '2': '36',
+    '3': '26',
+    '4': '58',
+    '5': '46',
+    '6': '780',
+    '7': '681',
+    '8': '67',
+    '9': '10',
+  };
+
+  static List<KhesraMatch> _findVisualShapeTwins(
+    List<KhesraMatch> dict,
+    String base,
+  ) {
+    if (base.isEmpty || base.length > 5) return const [];
+    final variants = <String>{};
+    for (var i = 0; i < base.length; i++) {
+      final ch = base[i];
+      final twins = _devanagariVisualTwins[ch];
+      if (twins == null) continue;
+      for (var k = 0; k < twins.length; k++) {
+        variants
+            .add('${base.substring(0, i)}${twins[k]}${base.substring(i + 1)}');
+      }
+    }
+    final seen = <String>{};
+    final out = <KhesraMatch>[];
+    for (final m in dict) {
+      final mBase = m.normalizedDigits.split(RegExp(r'[/\-]')).first;
+      if (variants.contains(mBase) && seen.add(m.normalizedDigits)) {
+        out.add(m);
+        if (out.length >= 5) break;
+      }
+    }
+    return out;
   }
 
   /// Universal 4-Engine Async Khesra Indexing across Vector CAD, PDF, Image & MBTiles.

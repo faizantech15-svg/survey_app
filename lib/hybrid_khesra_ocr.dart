@@ -153,7 +153,7 @@ class HybridKhesraOcr {
       }
     }
 
-    List<int> open({double below = 0.72, int limit = 240}) {
+    List<int> open({double below = 0.94, int limit = 2400}) {
       final ids = <int>[
         for (var i = 0; i < hits.length; i++)
           if (!done[i] && hits[i].confidence < below) i,
@@ -163,7 +163,7 @@ class HybridKhesraOcr {
       return ids.sublist(0, limit);
     }
 
-    final initialIds = open(below: 0.72);
+    final initialIds = open(below: 0.94, limit: 2400);
     if (initialIds.isEmpty) {
       _verifiedVectorCache[ds] = updated;
       return updated;
@@ -171,9 +171,9 @@ class HybridKhesraOcr {
 
     try {
       await pass(dev, initialIds, false);
-      await pass(lat, open(below: 0.68, limit: 144), false);
+      await pass(lat, open(below: 0.85, limit: 800), false);
       // Weak clusters may have been de-rotated upside down.
-      await pass(dev, open(below: 0.60, limit: 96), true);
+      await pass(dev, open(below: 0.78, limit: 480), true);
       _verifiedVectorCache[ds] = updated;
     } catch (_) {
       // Keep the vector result if ML Kit is unavailable.
