@@ -80,9 +80,11 @@ class SurveyReportGenerator {
     buf.writeln('====================================');
     buf.writeln(hi
         ? 'M.F PLUS — बिहार अमीन डिजिटल नापी पर्चा'
-        : 'M.F PLUS — BIHAR AMIN SURVEY PARCHA');
+        : 'M.F PLUS - BIHAR AMIN SURVEY PARCHA');
     buf.writeln('====================================');
-    buf.writeln(hi ? 'प्रोजेक्ट: $projectName' : 'Project: $projectName');
+    buf.writeln(hi
+        ? 'प्रोजेक्ट: $projectName'
+        : 'Project: ${projectName.replaceAll(RegExp(r'[—–]'), '-')}');
     buf.writeln(hi ? 'दिनांक व समय: $dateStr' : 'Date & Time: $dateStr');
     if (khatiyan.aminName.trim().isNotEmpty) {
       buf.writeln(hi
@@ -369,14 +371,12 @@ class SurveyReportGenerator {
       tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
     }
 
-    drawLabel('N', const Offset(w - 28, 22), const Color(0xFF0F172A), size: 13);
-    canvas.drawLine(
-      const Offset(w - 28, 46),
-      const Offset(w - 28, 30),
-      Paint()
-        ..color = const Color(0xFF0F172A)
-        ..strokeWidth = 2,
-    );
+    drawLabel('N', const Offset(w / 2, 16), const Color(0xFF0F172A), size: 15);
+    drawLabel('S', const Offset(w / 2, h - 16), const Color(0xFF0F172A),
+        size: 15);
+    drawLabel('W', const Offset(18, h / 2), const Color(0xFF0F172A), size: 15);
+    drawLabel('E', const Offset(w - 18, h / 2), const Color(0xFF0F172A),
+        size: 15);
 
     final segCount = pts.length >= 3 ? pts.length : pts.length - 1;
     if (segCount <= 16) {
@@ -445,7 +445,7 @@ class SurveyReportGenerator {
             child: pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text('M.F PLUS — BIHAR AMIN SURVEY PARCHA',
+                pw.Text('M.F PLUS - BIHAR AMIN SURVEY PARCHA',
                     style: pw.TextStyle(
                         fontSize: 14, fontWeight: pw.FontWeight.bold)),
                 pw.Text(
@@ -454,38 +454,72 @@ class SurveyReportGenerator {
               ],
             ),
           ),
-          pw.Text('Project: $projectName',
+          pw.Text('Project: ${projectName.replaceAll(RegExp(r'[—–]'), '-')}',
               style: const pw.TextStyle(fontSize: 10)),
           pw.SizedBox(height: 8),
-          if (sketchPng != null)
-            pw.Center(
-              child: pw.Image(pw.MemoryImage(sketchPng), height: 175),
-            ),
-          if (khatiyan.hasAny) ...[
-            pw.SizedBox(height: 8),
-            pw.TableHelper.fromTextArray(
-              cellStyle: const pw.TextStyle(fontSize: 9),
-              headerStyle:
-                  pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
-              headers: const ['Khatiyan', 'Details', 'Chauhaddi', 'Details'],
-              data: [
-                ['Mouza', khatiyan.mouza, 'North', khatiyan.north],
-                [
-                  'Thana / Khata',
-                  '${khatiyan.thanaNo} / ${khatiyan.khataNo}',
-                  'South',
-                  khatiyan.south
-                ],
-                ['Khesra No.', khatiyan.khesraNo, 'East', khatiyan.east],
-                [
-                  'Raiyat / Amin',
-                  '${khatiyan.raiyatName} / ${khatiyan.aminName}',
-                  'West',
-                  khatiyan.west
-                ],
-              ],
-            ),
-          ],
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              if (sketchPng != null)
+                pw.Expanded(
+                  flex: 6,
+                  child: pw.Container(
+                    height: 165,
+                    decoration: pw.BoxDecoration(
+                        border: pw.Border.all(color: PdfColors.grey400)),
+                    child: pw.Image(pw.MemoryImage(sketchPng),
+                        fit: pw.BoxFit.contain),
+                  ),
+                ),
+              if (sketchPng != null) pw.SizedBox(width: 8),
+              pw.Expanded(
+                flex: 5,
+                child: pw.TableHelper.fromTextArray(
+                  cellStyle: const pw.TextStyle(fontSize: 8.5),
+                  headerStyle:
+                      pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+                  headerDecoration:
+                      const pw.BoxDecoration(color: PdfColors.grey200),
+                  headers: const ['LAND FULL DETAILS', 'VALUE'],
+                  data: [
+                    ['Mouza', khatiyan.mouza.isEmpty ? '-' : khatiyan.mouza],
+                    [
+                      'Thana No.',
+                      khatiyan.thanaNo.isEmpty ? '-' : khatiyan.thanaNo
+                    ],
+                    [
+                      'Khata No.',
+                      khatiyan.khataNo.isEmpty ? '-' : khatiyan.khataNo
+                    ],
+                    [
+                      'Khesra No.',
+                      khatiyan.khesraNo.isEmpty ? '-' : khatiyan.khesraNo
+                    ],
+                    [
+                      'Raiyat Name',
+                      khatiyan.raiyatName.isEmpty ? '-' : khatiyan.raiyatName
+                    ],
+                    [
+                      'North (Uttar)',
+                      khatiyan.north.isEmpty ? '-' : khatiyan.north
+                    ],
+                    [
+                      'South (Dakshin)',
+                      khatiyan.south.isEmpty ? '-' : khatiyan.south
+                    ],
+                    [
+                      'East (Purab)',
+                      khatiyan.east.isEmpty ? '-' : khatiyan.east
+                    ],
+                    [
+                      'West (Pashchim)',
+                      khatiyan.west.isEmpty ? '-' : khatiyan.west
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
           if (points.length >= 3) ...[
             pw.SizedBox(height: 8),
             pw.Builder(builder: (c) {
@@ -521,14 +555,14 @@ class SurveyReportGenerator {
                 ],
               );
             }),
-          ],
-          if (points.length >= 3) ...[
             pw.SizedBox(height: 8),
             pw.TableHelper.fromTextArray(
-              cellStyle: const pw.TextStyle(fontSize: 8.5),
+              cellStyle: const pw.TextStyle(fontSize: 9),
               headerStyle:
-                  pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
-              headers: const ['Side', 'Feet', 'Meter', 'Jarib / Kadi'],
+                  pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+              headerDecoration:
+                  const pw.BoxDecoration(color: PdfColors.grey200),
+              headers: const ['Side', 'Feet', 'Latitude', 'Longitude'],
               data: [
                 for (var i = 0; i < points.length; i++)
                   () {
@@ -544,40 +578,8 @@ class SurveyReportGenerator {
                     return [
                       '$n1 -> $n2',
                       (m * 3.280839895).toStringAsFixed(2),
-                      m.toStringAsFixed(2),
-                      SurveyUnits.jaribKadi(m)
-                    ];
-                  }(),
-              ],
-            ),
-          ],
-          if (points.isNotEmpty) ...[
-            pw.SizedBox(height: 8),
-            pw.TableHelper.fromTextArray(
-              cellStyle: const pw.TextStyle(fontSize: 8),
-              headerStyle:
-                  pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
-              headers: const [
-                '#',
-                'Corner',
-                'Latitude',
-                'Longitude',
-                'Easting (m)',
-                'Northing (m)'
-              ],
-              data: [
-                for (var i = 0; i < points.length; i++)
-                  () {
-                    final pt = points[i];
-                    final utm =
-                        SurveyUnits.latLonToUtm(pt.latitude, pt.longitude);
-                    return [
-                      '${i + 1}',
-                      i < names.length ? names[i] : 'C${i + 1}',
-                      pt.latitude.toStringAsFixed(7),
-                      pt.longitude.toStringAsFixed(7),
-                      utm[1].toStringAsFixed(2),
-                      utm[0].toStringAsFixed(2),
+                      points[i].latitude.toStringAsFixed(7),
+                      points[i].longitude.toStringAsFixed(7),
                     ];
                   }(),
               ],
