@@ -1,3 +1,4 @@
+import 'ai_copilot.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -3253,6 +3254,8 @@ class MapPage extends StatefulWidget {
     required this.initialStakeoutIndex,
     required this.customStakeoutTarget,
     required this.customStakeoutLabel,
+    this.onOpenAiChat,
+    this.onVoiceAiQuery,
     required this.onRecordPoint,
     required this.isRtkFixed,
     this.onOpenPointsTab,
@@ -3272,6 +3275,8 @@ class MapPage extends StatefulWidget {
   final ValueListenable<GnssFix>? fixListenable;
   final ValueListenable<RoverPose?> roverPose;
   final Widget? copilotButton;
+  final VoidCallback? onOpenAiChat;
+  final VoidCallback? onVoiceAiQuery;
   final Future<String> Function(String sourcePath, String displayName)?
       onPersistImportedFile;
   final Color statusColor;
@@ -6873,10 +6878,48 @@ class MapPageState extends State<MapPage> {
             bottom: 62,
             child: _SurveyAiDiagnosticBar(),
           ),
-          const Positioned(
+          Positioned(
             left: 10,
-            bottom: 98,
-            child: SurveyAiBadge(),
+            bottom: 94,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: widget.onOpenAiChat,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(4, 3, 10, 3),
+                  decoration: BoxDecoration(
+                      color: const Color(0xE60B192C),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                          color: const Color(0xFF40C4FF), width: 1.3)),
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    AiRobotChatAvatar(size: 34),
+                    SizedBox(width: 6),
+                    Text('AI Chat',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12)),
+                  ]),
+                ),
+              ),
+              const SizedBox(width: 6),
+              InkWell(
+                customBorder: const CircleBorder(),
+                onTap: widget.onVoiceAiQuery,
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                      color: const Color(0xE60B192C),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: const Color(0xFF00E5FF), width: 1.3)),
+                  child:
+                      const Icon(Icons.mic, color: Color(0xFF00E5FF), size: 20),
+                ),
+              ),
+            ]),
           ),
         ],
         Positioned(

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -439,7 +440,7 @@ bool needsCloud(String q) {
     caseSensitive: false,
   ).hasMatch(norm);
   final hasLocal = RegExp(
-    r'area|kattha|katha|dismil|bigha|dhur|side|closure|quality|divid|batwara|banto|baanto|split|partition|share|bhai|hissa|hisse|bhag|tukd|rakba|jamin|zamin|front|depth|cors|ntrip|disconnect|calib|dxf|signal|rtk|fix|gnss|diagnos|health|फ्रंट|गहराई|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा|बंटवारा|बटवारा|भाई|हिस्स|भाग|सिग्नल|सैटेलाइट|जांच|जाँच|गुणवत्ता|कैलिब्रेशन|डीएक्सएफ|एक्सपोर्ट',
+    r'khesra|khasra|plot|खसरा|खेसरा|प्लॉट|area|kattha|katha|dismil|bigha|dhur|side|closure|quality|divid|batwara|banto|baanto|split|partition|share|bhai|hissa|hisse|bhag|tukd|rakba|jamin|zamin|front|depth|cors|ntrip|disconnect|calib|dxf|signal|rtk|fix|gnss|diagnos|health|फ्रंट|गहराई|रकबा|क्षेत्रफल|कठ्ठा|कट्ठा|डिसमिल|बीघा|धुर|भुजा|बंटवारा|बटवारा|भाई|हिस्स|भाग|सिग्नल|सैटेलाइट|जांच|जाँच|गुणवत्ता|कैलिब्रेशन|डीएक्सएफ|एक्सपोर्ट',
     caseSensitive: false,
   ).hasMatch(norm);
   return hasReason || !hasLocal;
@@ -452,6 +453,30 @@ Reply offlineAnswer(String q, CopilotData rawData) {
       hi
           ? 'वर्तमान नक्शे की स्क्रीनशॉट (Vision AI) कैप्चर करके खसरा नंबर व चौहद्दी पढ़ी जा रही है...'
           : 'Capturing active map viewport for Vision AI plot & chauhaddi reading...',
+    );
+  }
+
+  final khesraQueryMatch = RegExp(
+    r'(?:खसरा|खेसरा|प्लॉट|khesra|khasra|plot)\s*(?:नंबर|नं\.?|no\.?|number|#)?\s*([०-९0-9]{1,5}(?:[/\-][०-९0-9a-zA-Zक-ह]{1,3})?)',
+    caseSensitive: false,
+  ).firstMatch(q);
+  if (khesraQueryMatch != null) {
+    final targetPlot = khesraQueryMatch.group(1)!;
+    final dictRes = KhesraSearchEngine.matchInDictionary(targetPlot);
+    final hit = dictRes.exactOrCorrected;
+    if (hit != null) {
+      return Reply(
+        hi
+            ? '📍 खेसरा ${hit.rawText} (${hit.mauzaLabel}) मिल गया है। नक्शे पर सीधे जाने के लिए Open दबाएं।'
+            : '📍 Found Khesra ${hit.rawText} (${hit.mauzaLabel}). Tap Open to jump on the map.',
+        'khesra:$targetPlot',
+      );
+    }
+    return Reply(
+      hi
+          ? '🔍 नक्शे की लेयर में खेसरा $targetPlot खोजने के लिए Open दबाएं।'
+          : '🔍 Tap Open to locate Khesra $targetPlot on the active map layer.',
+      'khesra:$targetPlot',
     );
   }
 
@@ -935,6 +960,74 @@ Future<String?> cloudAnswer(
     ))
         .text;
 
+class AiRobotChatAvatar extends StatelessWidget {
+  final double size;
+  const AiRobotChatAvatar({super.key, this.size = 36});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: _AiRobotChatPainter()));
+}
+
+class _AiRobotChatPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final c = Offset(s.width * 0.5, s.height * 0.48), r = s.width * 0.44;
+    canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..shader = const LinearGradient(
+                  colors: [Color(0xFF40C4FF), Color(0xFF0277BD)])
+              .createShader(Rect.fromCircle(center: c, radius: r)));
+    canvas.drawPath(
+        Path()
+          ..moveTo(s.width * 0.62, s.height * 0.82)
+          ..lineTo(s.width * 0.88, s.height * 0.94)
+          ..lineTo(s.width * 0.80, s.height * 0.68)
+          ..close(),
+        Paint()..color = const Color(0xFF0288D1));
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromCenter(
+                center: Offset(s.width * 0.5, s.height * 0.47),
+                width: s.width * 0.56,
+                height: s.height * 0.44),
+            Radius.circular(s.width * 0.22)),
+        Paint()..color = Colors.white);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromCenter(
+                center: Offset(s.width * 0.5, s.height * 0.48),
+                width: s.width * 0.44,
+                height: s.height * 0.26),
+            Radius.circular(s.width * 0.11)),
+        Paint()..color = const Color(0xFF0D1B2A));
+    for (final x in [s.width * 0.39, s.width * 0.61]) {
+      canvas.drawCircle(Offset(x, s.height * 0.49), s.width * 0.065,
+          Paint()..color = const Color(0xFF00E5FF));
+      canvas.drawCircle(Offset(x, s.height * 0.49), s.width * 0.03,
+          Paint()..color = Colors.white);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class CopilotVoiceService {
+  static const _ch = MethodChannel('mfplus/voice');
+  static Future<String?> listenOnce() async {
+    try {
+      final r = (await _ch.invokeMethod<String>('listen'))?.trim();
+      return (r == null || r.isEmpty) ? null : r;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class CopilotSheet extends StatefulWidget {
   const CopilotSheet({
     super.key,
@@ -942,12 +1035,14 @@ class CopilotSheet extends StatefulWidget {
     required this.speak,
     required this.onAction,
     this.captureMapPng,
+    this.initialQuery,
   });
 
   final CopilotData Function() read;
   final void Function(String) speak;
   final void Function(String) onAction;
   final Future<Uint8List?> Function()? captureMapPng;
+  final String? initialQuery;
 
   @override
   State<CopilotSheet> createState() => _CopilotSheetState();
@@ -981,6 +1076,9 @@ class _CopilotSheetState extends State<CopilotSheet> {
     if (_pendingTasks.isNotEmpty) {
       unawaited(_drainPendingTasks());
     }
+    final iq = widget.initialQuery?.trim();
+    if (iq != null && iq.isNotEmpty)
+      WidgetsBinding.instance.addPostFrameCallback((_) => _ask(iq));
   }
 
   @override
@@ -1331,17 +1429,37 @@ class _CopilotSheetState extends State<CopilotSheet> {
           ),
           if (_busy) const LinearProgressIndicator(),
           Padding(
-            padding: const EdgeInsets.all(8),
-            child: TextField(
-              controller: _input,
-              onSubmitted: _ask,
-              decoration: InputDecoration(
-                hintText: 'Ask about plot, RTK, or "खसरा 1238 दिखाओ"',
-                suffixIcon: IconButton(
-                    icon: const Icon(Icons.send),
-                    onPressed: () => _ask(_input.text)),
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+            child: Row(children: [
+              CircleAvatar(
+                backgroundColor: const Color(0x2600E5FF),
+                child: IconButton(
+                  icon: const Icon(Icons.mic, color: const Color(0xFF00E5FF)),
+                  tooltip: 'बोलकर पूछें',
+                  onPressed: () async {
+                    final sp = await CopilotVoiceService.listenOnce();
+                    if (sp != null && mounted) {
+                      _input.text = sp;
+                      unawaited(_ask(sp));
+                    }
+                  },
+                ),
               ),
-            ),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: TextField(
+                controller: _input,
+                onSubmitted: _ask,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText:
+                      'लिखें या बोलें: "खसरा 626 दिखाओ" / "721 गलत है सही 619 है"',
+                  suffixIcon: IconButton(
+                      icon: const Icon(Icons.send),
+                      onPressed: () => _ask(_input.text)),
+                ),
+              )),
+            ]),
           ),
         ]),
       ),

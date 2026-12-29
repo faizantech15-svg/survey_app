@@ -4147,14 +4147,39 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _mapKey.currentState?.zoomToPoints([_savedPoints[i]]);
       }
     }
+    if (a.startsWith('khesra:')) {
+      final qKhesra = a.substring(7).trim();
+      if (qKhesra.isNotEmpty) {
+        unawaited(() async {
+          final all = await KhesraSearchEngine.indexAllKhesrasAsync(
+              _layers.layers,
+              currentGps: null);
+          final found = KhesraSearchEngine.searchKhesra(all, qKhesra);
+          if (!mounted) return;
+          if (found.isEmpty) {
+            _toast('खेसरा $qKhesra नक्शे में नहीं मिला');
+            return;
+          }
+          final m = found.first;
+          setState(() => _tabIndex = 2);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _mapKey.currentState?.focusCoordinate(m.latLng);
+          });
+          _toast('खेसरा ${m.rawText} (${m.mauzaLabel}) पर ज़ूम किया गया');
+        }());
+      }
+    }
   }
 
-  void _openCopilot() {
+  void _openCopilot([String? initialQuery]) {
+    unawaited(KhesraSearchEngine.indexAllKhesrasAsync(_layers.layers,
+        currentGps: null));
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (ctx) => CopilotSheet(
+        initialQuery: initialQuery,
         read: _copilotData,
         speak: (t) => _speak(t, force: true),
         captureMapPng: () async {
@@ -8488,7 +8513,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         valueListenable: _signalBanner,
         builder: (context, alert, _) {
           final lit = alert != null;
-          final action = alert?.action;
           final radius = BorderRadius.circular(12);
           return Tooltip(
             message: 'AI Copilot',
@@ -8509,9 +8533,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 type: MaterialType.transparency,
                 child: InkWell(
                   borderRadius: radius,
-                  onTap: action != null
-                      ? () => _runAiAction(action)
-                      : _openCopilot,
+                  onTap: () => _openCopilot(),
                   child: AnimatedSize(
                     duration: const Duration(milliseconds: 200),
                     alignment: Alignment.centerRight,
