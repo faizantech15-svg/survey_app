@@ -1,6 +1,12 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'survey_settings.dart';
@@ -87,12 +93,20 @@ class SurveyReportGenerator {
         ? 'कुल रिकॉर्ड पॉइंट: ${points.length}'
         : 'Total Points: ${points.length}');
 
+    final isMapParcel =
+        statuses.isNotEmpty && statuses.every((s) => s.toUpperCase() == 'PLOT');
     final fixedCount =
         statuses.where((s) => s.toUpperCase().contains('FIX')).length;
     if (points.isNotEmpty) {
-      buf.writeln(hi
-          ? 'RTK Fixed पॉइंट: $fixedCount / ${points.length}'
-          : 'RTK Fixed Points: $fixedCount / ${points.length}');
+      if (isMapParcel) {
+        buf.writeln(hi
+            ? 'स्रोत: कैडस्ट्रल नक्शा (${points.length} कोने)'
+            : 'Source: Cadastral Map Parcel (${points.length} corners)');
+      } else {
+        buf.writeln(hi
+            ? 'RTK Fixed पॉइंट: $fixedCount / ${points.length}'
+            : 'RTK Fixed Points: $fixedCount / ${points.length}');
+      }
     }
     buf.writeln('------------------------------------');
 
@@ -268,6 +282,317 @@ class SurveyReportGenerator {
     }
 
     return buf.toString();
+  }
+
+  static Future<Uint8List?> _renderPlotSketchPng(
+    List<LatLng> points,
+    List<String> names,
+  ) async {
+    if (points.length < 2) return null;
+    const w = 640.0;
+    const h = 360.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, w, h));
+
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, w, h),
+      Paint()..color = const Color(0xFFFFFFFF),
+    );
+    canvas.drawRect(
+      const Rect.fromLTWH(4, 4, w - 8, h - 8),
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+
+    final utms = [
+      for (final p in points) SurveyUnits.latLonToUtm(p.latitude, p.longitude)
+    ];
+    var minE = utms.first[1], maxE = utms.first[1];
+    var minN = utms.first[0], maxN = utms.first[0];
+    for (final u in utms) {
+      if (u[1] < minE) minE = u[1];
+      if (u[1] > maxE) maxE = u[1];
+      if (u[0] < minN) minN = u[0];
+      if (u[0] > maxN) maxN = u[0];
+    }
+    final spanE = math.max(maxE - minE, 0.5);
+    final spanN = math.max(maxN - minN, 0.5);
+    const pad = 46.0;
+    final scale = math.min((w - pad * 2) / spanE, (h - pad * 2) / spanN);
+    final cx = w / 2;
+    final cy = h / 2;
+    final midE = (minE + maxE) / 2;
+    final midN = (minN + maxN) / 2;
+
+    Offset toCanvas(List<double> u) => Offset(
+          cx + (u[1] - midE) * scale,
+          cy - (u[0] - midN) * scale,
+        );
+
+    final pts = [for (final u in utms) toCanvas(u)];
+    final path = ui.Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (var i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].dx, pts[i].dy);
+    }
+    if (pts.length >= 3) path.close();
+
+    if (pts.length >= 3) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = const Color(0xFFE0F2FE)
+          ..style = PaintingStyle.fill,
+      );
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF0369A1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4,
+    );
+
+    void drawLabel(String text, Offset pos, Color color, {double size = 11}) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            color: color,
+            fontSize: size,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+    }
+
+    drawLabel('N', const Offset(w - 28, 22), const Color(0xFF0F172A), size: 13);
+    canvas.drawLine(
+      const Offset(w - 28, 46),
+      const Offset(w - 28, 30),
+      Paint()
+        ..color = const Color(0xFF0F172A)
+        ..strokeWidth = 2,
+    );
+
+    final segCount = pts.length >= 3 ? pts.length : pts.length - 1;
+    if (segCount <= 16) {
+      for (var i = 0; i < segCount; i++) {
+        final j = (i + 1) % pts.length;
+        final lenM = SurveyUnits.utmDistanceMeters(
+          points[i].latitude,
+          points[i].longitude,
+          points[j].latitude,
+          points[j].longitude,
+        );
+        final ft = lenM * 3.280839895;
+        if (ft < 2.0) continue;
+        final mid = Offset(
+          (pts[i].dx + pts[j].dx) / 2,
+          (pts[i].dy + pts[j].dy) / 2,
+        );
+        drawLabel("${ft.toStringAsFixed(1)}'", mid, const Color(0xFF1E3A8A),
+            size: 10);
+      }
+    }
+
+    for (var i = 0; i < pts.length; i++) {
+      canvas.drawCircle(
+        pts[i],
+        3.6,
+        Paint()..color = const Color(0xFFB91C1C),
+      );
+      final lbl = i < names.length ? names[i] : 'C${i + 1}';
+      drawLabel(lbl, pts[i] + const Offset(0, -12), const Color(0xFF7F1D1D),
+          size: 10.5);
+    }
+
+    final img = await recorder.endRecording().toImage(w.toInt(), h.toInt());
+    final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+    return byteData?.buffer.asUint8List();
+  }
+
+  static Future<Uint8List> buildPdfBytes({
+    required String projectName,
+    required List<LatLng> points,
+    required List<String> names,
+    required List<String> remarks,
+    required List<String> statuses,
+    required String areaUnitLabel,
+    required double katthaSqFt,
+    BiharKhatiyanDetails khatiyan = const BiharKhatiyanDetails(),
+  }) async {
+    final doc = pw.Document();
+    final sketchPng = await _renderPlotSketchPng(points, names);
+    final now = DateTime.now();
+    final dateStr =
+        '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year} '
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final isMap =
+        statuses.isNotEmpty && statuses.every((s) => s.toUpperCase() == 'PLOT');
+    final fixed = statuses.where((s) => s.toUpperCase().contains('FIX')).length;
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(24),
+        build: (pw.Context context) => [
+          pw.Header(
+            level: 0,
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text('M.F PLUS — BIHAR AMIN SURVEY PARCHA',
+                    style: pw.TextStyle(
+                        fontSize: 14, fontWeight: pw.FontWeight.bold)),
+                pw.Text(
+                    '$dateStr | ${isMap ? "Map (${points.length} pts)" : "Fixed $fixed/${points.length}"}',
+                    style: const pw.TextStyle(fontSize: 9)),
+              ],
+            ),
+          ),
+          pw.Text('Project: $projectName',
+              style: const pw.TextStyle(fontSize: 10)),
+          pw.SizedBox(height: 8),
+          if (sketchPng != null)
+            pw.Center(
+              child: pw.Image(pw.MemoryImage(sketchPng), height: 175),
+            ),
+          if (khatiyan.hasAny) ...[
+            pw.SizedBox(height: 8),
+            pw.TableHelper.fromTextArray(
+              cellStyle: const pw.TextStyle(fontSize: 9),
+              headerStyle:
+                  pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+              headers: const ['Khatiyan', 'Details', 'Chauhaddi', 'Details'],
+              data: [
+                ['Mouza', khatiyan.mouza, 'North', khatiyan.north],
+                [
+                  'Thana / Khata',
+                  '${khatiyan.thanaNo} / ${khatiyan.khataNo}',
+                  'South',
+                  khatiyan.south
+                ],
+                ['Khesra No.', khatiyan.khesraNo, 'East', khatiyan.east],
+                [
+                  'Raiyat / Amin',
+                  '${khatiyan.raiyatName} / ${khatiyan.aminName}',
+                  'West',
+                  khatiyan.west
+                ],
+              ],
+            ),
+          ],
+          if (points.length >= 3) ...[
+            pw.SizedBox(height: 8),
+            pw.Builder(builder: (c) {
+              final sqM = SurveySettings.polygonAreaSqM(points);
+              final sqFt = sqM * 10.7639104167;
+              final dismil = sqFt / 435.6;
+              final totK = katthaSqFt > 0 ? (sqFt / katthaSqFt) : 0.0;
+              final b = (totK / 20.0).floor();
+              final rk = totK - (b * 20.0);
+              final k = rk.floor();
+              final rd = (rk - k) * 20.0;
+              final d = rd.floor();
+              final dk = (rd - d) * 20.0;
+              return pw.TableHelper.fromTextArray(
+                cellStyle: const pw.TextStyle(fontSize: 9.5),
+                headerStyle:
+                    pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                headers: [
+                  'Local ($areaUnitLabel)',
+                  'Kattha',
+                  'Dismil',
+                  'Sq.Ft',
+                  'Sq.M'
+                ],
+                data: [
+                  [
+                    '$b Bigha, $k Kattha, $d Dhur, ${dk.toStringAsFixed(1)} Dhurki',
+                    totK.toStringAsFixed(3),
+                    dismil.toStringAsFixed(2),
+                    sqFt.toStringAsFixed(1),
+                    sqM.toStringAsFixed(2),
+                  ]
+                ],
+              );
+            }),
+          ],
+          if (points.length >= 3) ...[
+            pw.SizedBox(height: 8),
+            pw.TableHelper.fromTextArray(
+              cellStyle: const pw.TextStyle(fontSize: 8.5),
+              headerStyle:
+                  pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+              headers: const ['Side', 'Feet', 'Meter', 'Jarib / Kadi'],
+              data: [
+                for (var i = 0; i < points.length; i++)
+                  () {
+                    final j = (i + 1) % points.length;
+                    final m = SurveyUnits.utmDistanceMeters(
+                      points[i].latitude,
+                      points[i].longitude,
+                      points[j].latitude,
+                      points[j].longitude,
+                    );
+                    final n1 = i < names.length ? names[i] : 'C${i + 1}';
+                    final n2 = j < names.length ? names[j] : 'C${j + 1}';
+                    return [
+                      '$n1 -> $n2',
+                      (m * 3.280839895).toStringAsFixed(2),
+                      m.toStringAsFixed(2),
+                      SurveyUnits.jaribKadi(m)
+                    ];
+                  }(),
+              ],
+            ),
+          ],
+          if (points.isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.TableHelper.fromTextArray(
+              cellStyle: const pw.TextStyle(fontSize: 8),
+              headerStyle:
+                  pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+              headers: const [
+                '#',
+                'Corner',
+                'Latitude',
+                'Longitude',
+                'Easting (m)',
+                'Northing (m)'
+              ],
+              data: [
+                for (var i = 0; i < points.length; i++)
+                  () {
+                    final pt = points[i];
+                    final utm =
+                        SurveyUnits.latLonToUtm(pt.latitude, pt.longitude);
+                    return [
+                      '${i + 1}',
+                      i < names.length ? names[i] : 'C${i + 1}',
+                      pt.latitude.toStringAsFixed(7),
+                      pt.longitude.toStringAsFixed(7),
+                      utm[1].toStringAsFixed(2),
+                      utm[0].toStringAsFixed(2),
+                    ];
+                  }(),
+              ],
+            ),
+          ],
+          pw.SizedBox(height: 14),
+          pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: pw.Text('Amin / Surveyor Sign: ___________________',
+                style: const pw.TextStyle(fontSize: 9.5)),
+          ),
+        ],
+      ),
+    );
+    return doc.save();
   }
 
   static Future<void> showPlotParchaSheet(
@@ -517,6 +842,30 @@ class SurveyReportGenerator {
                       const SizedBox(height: 12),
                       Row(
                         children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.picture_as_pdf, size: 18),
+                              label: Text(hi ? 'PDF / Print' : 'PDF / Print'),
+                              onPressed: () async {
+                                final safeName = projectName.replaceAll(
+                                    RegExp(r'[^a-zA-Z0-9_-]+'), '_');
+                                await Printing.layoutPdf(
+                                  name: '${safeName}_Parcha.pdf',
+                                  onLayout: (_) => buildPdfBytes(
+                                    projectName: projectName,
+                                    points: points,
+                                    names: names,
+                                    remarks: remarks,
+                                    statuses: statuses,
+                                    areaUnitLabel: areaUnitLabel,
+                                    katthaSqFt: katthaSqFt,
+                                    khatiyan: khatiyan,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton.icon(
                               icon: const Icon(Icons.copy, size: 18),
