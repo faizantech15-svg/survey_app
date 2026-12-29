@@ -4177,6 +4177,17 @@ class MapPageState extends State<MapPage> {
       }
     }
     if (bestPt == null) return raw;
+    if (bestKind == 2 && _measurePts.isNotEmpty) {
+      final prev = _measurePts.last;
+      final dPrev = SurveyUnits.utmDistanceMeters(
+          prev.latitude, prev.longitude, bestPt.latitude, bestPt.longitude);
+      final dRaw = SurveyUnits.utmDistanceMeters(
+          raw.latitude, raw.longitude, bestPt.latitude, bestPt.longitude);
+      if (dPrev > 0.2 && dRaw <= lineTol) {
+        _snapNote = 'Snap: 90° perp';
+        return bestPt;
+      }
+    }
     _snapNote = bestKind == 0
         ? 'Snap: corner'
         : (bestKind == 1 ? 'Snap: line crossing' : 'Snap: centerline');
@@ -6541,7 +6552,7 @@ class MapPageState extends State<MapPage> {
       text = SurveySettings.formatSmartDistance(0);
     } else {
       final dM = _polylineLengthMeters(_measurePts);
-      text = '${(dM * 3.280839895).toStringAsFixed(2)} ft | '
+      text = '${SurveySettings.formatSmartDistance(dM)} | '
           '${SurveyUnits.jaribKadi(dM)}';
     }
     return Container(
