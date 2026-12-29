@@ -1552,7 +1552,26 @@ class KhesraSearchEngine {
       return da.compareTo(db);
     });
 
-    return matches;
+    if (matches.isNotEmpty) return matches;
+
+    // Built-in pre-trained Devanagari glyph shape-twin fallback (no manual training required).
+    final base = normQuery.split(RegExp(r'[/\-]')).first;
+    final pool = mauzaFilter == null
+        ? allKhesras
+        : allKhesras.where((k) => k.mauzaIndex == mauzaFilter).toList();
+    final twins = _findVisualShapeTwins(pool, base);
+    return [
+      for (final t in twins)
+        KhesraMatch(
+          rawText: '${t.rawText} ≈ संभावित',
+          normalizedDigits: t.normalizedDigits,
+          mauzaIndex: t.mauzaIndex,
+          mauzaLabel: t.mauzaLabel,
+          layerName: t.layerName,
+          latLng: t.latLng,
+          distanceMeters: t.distanceMeters,
+        ),
+    ];
   }
 
   static double _haversineMeters(LatLng a, LatLng b) {
