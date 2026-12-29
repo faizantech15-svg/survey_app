@@ -6936,8 +6936,8 @@ class MapPageState extends State<MapPage> {
             left: 10,
             bottom: 94,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              InkWell(
-                borderRadius: BorderRadius.circular(24),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTap: widget.onOpenAiChat,
                 child: Container(
                   padding: const EdgeInsets.fromLTRB(4, 3, 10, 3),
@@ -6958,8 +6958,8 @@ class MapPageState extends State<MapPage> {
                 ),
               ),
               const SizedBox(width: 6),
-              InkWell(
-                customBorder: const CircleBorder(),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTap: widget.onVoiceAiQuery,
                 child: Container(
                   width: 40,

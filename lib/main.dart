@@ -8502,6 +8502,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           fixListenable: _fixNotifier,
           roverPose: _roverPose,
           copilotButton: _buildCopilotButton(),
+          onOpenAiChat: () => _openCopilot(),
+          onVoiceAiQuery: () async {
+            final spoken = await CopilotVoiceService.listenOnce();
+            if (!mounted) return;
+            _openCopilot((spoken != null && spoken.trim().isNotEmpty)
+                ? spoken.trim()
+                : null);
+          },
         ),
         bottomNavigationBar: _buildDock(),
       ),
