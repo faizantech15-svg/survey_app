@@ -191,6 +191,78 @@ class SurveyTheme {
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
+      textTheme: ThemeData(brightness: brightness).textTheme.copyWith(
+            bodyMedium: TextStyle(
+              color: day ? dayTextPrimary : textPrimary,
+              fontSize: 14,
+            ),
+            bodySmall: TextStyle(
+              color: day ? dayTextSecondary : textSecondary,
+              fontSize: 12,
+            ),
+            titleMedium: TextStyle(
+              color: day ? dayTextPrimary : textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+            titleSmall: TextStyle(
+              color: day ? dayTextPrimary : textPrimary,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+            labelLarge: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.15,
+            ),
+          ),
+      iconTheme: IconThemeData(
+        color: day ? dayTextSecondary : textSecondary,
+        size: 22,
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: day ? dayTextSecondary : textSecondary,
+        textColor: day ? dayTextPrimary : textPrimary,
+        minLeadingWidth: 34,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: day ? dayBorder : border,
+        thickness: 1,
+        space: 1,
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: day ? dayBg : bgElevated,
+        selectedColor: primary.withOpacity(0.16),
+        side: BorderSide(color: day ? dayBorder : border),
+        shape: const StadiumBorder(),
+        labelStyle: TextStyle(
+          color: day ? dayTextPrimary : textPrimary,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.all(12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: primary,
+        foregroundColor: day ? Colors.white : const Color(0xFF061019),
+        elevation: 3,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+      ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: day ? dayTextPrimary : const Color(0xFF1A2638),
         contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),

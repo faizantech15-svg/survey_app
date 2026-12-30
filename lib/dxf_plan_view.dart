@@ -385,8 +385,9 @@ class _PinPainter extends CustomPainter {
     required this.bounds,
     required this.controller,
     required this.highlight,
-    required this.points,
-  }) : super(repaint: controller);
+    required List<Offset> points,
+  })  : points = List<Offset>.unmodifiable(points),
+        super(repaint: controller);
 
   final Rect bounds;
   final TransformationController controller;
@@ -431,5 +432,17 @@ class _PinPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _PinPainter old) => true;
+  bool shouldRepaint(covariant _PinPainter old) {
+    if (old.bounds != bounds ||
+        old.highlight != highlight ||
+        !identical(old.controller, controller) ||
+        old.points.length != points.length) {
+      return true;
+    }
+
+    for (var i = 0; i < points.length; i++) {
+      if (old.points[i] != points[i]) return true;
+    }
+    return false;
+  }
 }

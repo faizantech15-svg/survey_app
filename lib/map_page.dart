@@ -4832,7 +4832,7 @@ class MapPageState extends State<MapPage> {
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.near_me, color: SurveyTheme.cyan),
-                title: const Text('Navigate to this Point'),
+                title: const Text('Stakeout this Point'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _safeSetState(() {
@@ -5660,7 +5660,7 @@ class MapPageState extends State<MapPage> {
                       borderRadius: BorderRadius.circular(5),
                     ),
                     child: Text(
-                      'Navigate: $_stakeLabel',
+                      'Stakeout: $_stakeLabel',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -6275,7 +6275,7 @@ class MapPageState extends State<MapPage> {
                                       Icon(Icons.near_me,
                                           size: 15, color: Colors.black),
                                       SizedBox(width: 4),
-                                      Text('Navigate',
+                                      Text('Stakeout',
                                           style: TextStyle(
                                               color: Colors.black,
                                               fontSize: 11,

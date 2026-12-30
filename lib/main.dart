@@ -4136,7 +4136,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         remarks: List<String>.of(_savedRemarks),
         statuses: List<String>.of(_savedQualities),
         areaUnitLabel:
-            '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} डिसमिल/कट्ठा',
+            '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Decimal / Katha',
         katthaSqFt: SurveySettings.kathaSqFt,
       );
     }
@@ -4712,56 +4712,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     } catch (error) {
       _toast('KML export failed: $error');
     }
-  }
-
-  Future<void> _showExportProjectDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Export Project'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.table_chart),
-              title: const Text('CSV'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _exportCsv();
-              },
-            ),
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.architecture),
-              title: const Text('DXF (CAD drawing)'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _exportDxf();
-              },
-            ),
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.map),
-              title: const Text('KML'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _exportKml();
-              },
-            ),
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.data_object),
-              title: const Text('GeoJSON'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _exportGeoJson();
-              },
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   List<String> _parseCsvRow(String row) {
@@ -5709,7 +5659,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('COGO: 4th Corner (90° Offset)'),
+          title: const Text('Right Angle Offset (4th Corner)'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -5806,7 +5756,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 Navigator.pop(ctx);
                 _speak('COGO target set.');
               },
-              child: const Text('Navigate'),
+              child: const Text('Stakeout'),
             ),
           ],
         ),
@@ -8628,145 +8578,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                 ],
               ),
             ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('Project Management'),
-            ListTile(
-              leading: const Icon(Icons.create_new_folder_outlined),
-              title: const Text('New Project'),
-              onTap: () => closeAnd(_createSurvey),
-            ),
-            ListTile(
-              leading: const Icon(Icons.folder_open),
-              title: const Text('Project Manager'),
-              onTap: () => closeAnd(_openSurveyManager),
-            ),
-            ListTile(
-              leading: const Icon(Icons.assignment_outlined),
-              title: const Text('Project Information'),
-              onTap: () => closeAnd(_showProjectAttributes),
-            ),
-            ListTile(
-              leading: const Icon(Icons.description_outlined,
-                  color: SurveyTheme.cyan),
-              title: const Text('Survey Report'),
-              subtitle: const Text('Area, distances, diagonals and points'),
-              onTap: () => closeAnd(() {
-                SurveyReportGenerator.showReportSheet(
-                  context,
-                  projectName: _projectName,
-                  points: List<LatLng>.of(_savedPoints),
-                  names: List<String>.of(_savedNames),
-                  remarks: List<String>.of(_savedRemarks),
-                  statuses: List<String>.of(_savedQualities),
-                  areaUnitLabel:
-                      '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Decimal / Katha',
-                  katthaSqFt: SurveySettings.kathaSqFt,
-                );
-              }),
-            ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('Map & Features'),
-            ListTile(
-              leading: const Icon(Icons.search),
-              title: const Text('Search Features'),
-              onTap: () => closeAnd(_showSearchDialog),
-            ),
-            ListTile(
-              leading: const Icon(Icons.fit_screen),
-              title: const Text('Zoom to All Features'),
-              onTap: () =>
-                  closeAnd(() => _mapKey.currentState?.zoomToExtents()),
-            ),
-            ListTile(
-              leading: const Icon(Icons.storage),
-              title: const Text('Feature Database'),
-              onTap: () => closeAnd(_openPointsDatabase),
-            ),
-            ListTile(
-              leading: const Icon(Icons.straighten),
-              title: const Text('Measurement Units'),
-              onTap: () => closeAnd(_showUnitsDialog),
-            ),
-            ListTile(
-              leading: const Icon(Icons.map_outlined),
-              title: const Text('Map Navigation'),
-              onTap: () =>
-                  closeAnd(() => _mapKey.currentState?.activateTool('')),
-            ),
-            ListTile(
-              leading: const Icon(Icons.draw_outlined),
-              title: const Text('Area Digitizing'),
-              onTap: () =>
-                  closeAnd(() => _mapKey.currentState?.activateTool('area')),
-            ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('GNSS & Survey Instruments'),
-            ListTile(
-              leading: const Icon(Icons.sensors),
-              title: const Text('GNSS & NTRIP Configuration'),
-              subtitle: const Text('Receiver, base station and diagnostics'),
-              onTap: () => closeAnd(_openGnssSheet),
-            ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('Field Data Capture'),
-            ListTile(
-              leading: const Icon(Icons.polyline),
-              title: const Text('Record Feature'),
-              onTap: () => closeAnd(_showFeatureDialog),
-            ),
-            ListTile(
-              leading: const Icon(Icons.route),
-              title: const Text('Track Log'),
-              onTap: () => closeAnd(_showTrackDrawerSheet),
-            ),
-            ListTile(
-              leading: const Icon(Icons.add_a_photo_outlined),
-              title: const Text('Geotagged Photo'),
-              onTap: () => closeAnd(_captureGeotaggedPhoto),
-            ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('Import & Export'),
-            ListTile(
-              leading: const Icon(Icons.file_open),
-              title: const Text('Import Survey Data'),
-              subtitle: const Text('Automatic file type detection'),
-              onTap: () => closeAnd(_importProjectFile),
-            ),
-            ListTile(
-              leading: const Icon(Icons.share),
-              title: const Text('Share Project'),
-              onTap: () => closeAnd(_shareProject),
-            ),
-            ListTile(
-              leading: const Icon(Icons.file_download_outlined),
-              title: const Text('Export Project'),
-              onTap: () => closeAnd(_showExportProjectDialog),
-            ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('AI & Information'),
-            ListTile(
-              leading: const Icon(Icons.auto_awesome, color: SurveyTheme.cyan),
-              title: const Text('AI Field Copilot'),
-              subtitle: Text(
-                SurveySettings.aiCloudEnabled &&
-                        SurveySettings.aiApiKey.isNotEmpty
-                    ? 'Cloud AI Active'
-                    : 'Offline Copilot Active',
-              ),
-              onTap: () => closeAnd(_showAiSettingsDialog),
-            ),
-            ListTile(
-              leading: const Icon(Icons.business_outlined),
-              title: const Text('Company Information'),
-              subtitle: Text(_companyName),
-              onTap: () => closeAnd(_showCompanyName),
-            ),
-            ListTile(
-              leading: const Icon(Icons.info_outline),
-              title: const Text('About M.F PLUS'),
-              subtitle: const Text('RTK GNSS Land Survey • Version 2.4'),
-              onTap: () => closeAnd(_showAbout),
-            ),
+            for (final group in _toolCatalog()) ...[
+              const Divider(color: Colors.white24),
+              _drawerHeader(group.title),
+              for (final tool in group.tools)
+                ListTile(
+                  leading: Icon(tool.icon),
+                  title: Text(tool.label),
+                  onTap: () => closeAnd(tool.run),
+                ),
+            ],
           ],
         ),
       ),
@@ -8934,21 +8755,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             child: Row(
               children: [
                 _dockButton(Icons.straighten, 'Measure', _openMeasureSheet),
-                _dockButton(Icons.navigation, 'Stakeout', () {
-                  if (_savedPoints.isEmpty) {
-                    _toast('No saved survey points available for stakeout');
-                  } else {
-                    _openPointsDatabase(pickForStakeout: true);
-                  }
-                }),
+                _dockButton(Icons.assistant_navigation, 'Stakeout',
+                    _startPointStakeout),
                 _dockButton(
                   Icons.add_location_alt,
-                  'Record Point',
+                  'Capture Point',
                   _recordCurrentPoint,
                   primary: true,
                 ),
-                _dockButton(Icons.folder_open, 'Import', _openImportChooser),
-                _dockButton(Icons.grid_view_rounded, 'Tools', _openMenuSheet),
+                _dockButton(Icons.file_open, 'Import', _openImportChooser),
+                _dockButton(Icons.apps, 'Toolbox', _openMenuSheet),
               ],
             ),
           ),
@@ -9076,33 +8892,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
 
   void _openGnssSheet() => _openSheet((ctx) => [
-        _sheetHeader('GNSS and NTRIP'),
-        _sheetItem(ctx, Icons.sensors, 'Receiver connection',
+        _sheetHeader('GNSS and Corrections'),
+        _sheetItem(ctx, Icons.sensors, 'Receiver Connection',
             _showGnssConnectionDialog),
-        _sheetItem(ctx, Icons.cloud, 'Base Station (NTRIP)', _showCorsDialog),
+        _sheetItem(ctx, Icons.cell_tower, 'NTRIP Client', _showCorsDialog),
         _sheetItem(
-            ctx, Icons.info_outline, 'GNSS status', _showGnssStatusDialog),
-        _sheetItem(ctx, Icons.satellite_alt, 'Skyplot', _showSkyplotDialog),
-        _sheetItem(ctx, Icons.terminal, 'NMEA monitor', _showNmeaMonitor),
+            ctx, Icons.info_outline, 'GNSS Status', _showGnssStatusDialog),
+        _sheetItem(ctx, Icons.radar, 'Satellite Skyplot', _showSkyplotDialog),
+        _sheetItem(ctx, Icons.terminal, 'NMEA Monitor', _showNmeaMonitor),
       ]);
 
   void _openMeasureSheet() => _openSheet((ctx) => [
         _sheetHeader('Measure'),
+        _sheetItem(ctx, Icons.straighten, 'Distance Measurement',
+            () => _activateTool('dist')),
+        _sheetItem(ctx, Icons.square_foot, 'Area Measurement',
+            () => _activateTool('area')),
         _sheetItem(
-            ctx, Icons.straighten, 'Distance', () => _activateTool('dist')),
-        _sheetItem(ctx, Icons.square_foot, 'Area', () => _activateTool('area')),
-        _sheetItem(ctx, Icons.touch_app, 'Tap a plot for area',
-            () => _activateTool('plot')),
-        ListTile(
-          leading: const Icon(Icons.linear_scale,
-              size: 22, color: SurveyTheme.textPrimary),
-          title: const Text('Multi-Line'),
-          subtitle: const Text('5 live multi-lines'),
-          onTap: () {
-            Navigator.pop(ctx);
-            _activateTool('rubber');
-          },
-        ),
+            ctx, Icons.select_all, 'Parcel Area', () => _activateTool('plot')),
+        _sheetItem(ctx, Icons.multiline_chart, 'Multi-Line Measurement',
+            () => _activateTool('rubber')),
       ]);
 
   void _openImportChooser() {
@@ -9111,9 +8920,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       return;
     }
     _openSheet((ctx) => [
-          _sheetHeader('Import and georeference'),
-          _sheetItem(ctx, Icons.map, 'Map, CAD, or PDF', _openImportSheet),
-          _sheetItem(ctx, Icons.table_chart, 'Points CSV or project JSON',
+          _sheetHeader('Import and Georeference'),
+          _sheetItem(
+              ctx, Icons.map, 'Import Map, CAD or PDF', _openImportSheet),
+          _sheetItem(ctx, Icons.table_view, 'Import CSV or Project',
               _importProjectFile),
         ]);
   }
@@ -9400,30 +9210,30 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           child: Text(
             'नीचे के बटन (Bottom buttons)\n'
             '• Measure: Distance, Area या Plot चुनें, फिर नक्शे पर टैप करें। दूरी ft, Jarib और Kadi में दिखती है।\n'
-            '• Navigate: सेव किया हुआ Point चुनें। या नक्शे पर किसी प्लॉट के कोने पर सीधे टैप करें (Snap ON रखें)। × से बंद करें।\n'
-            '• Mark Pt: जहाँ खड़े हैं वह Point सेव करें। FIXED होने पर ही लें।\n'
-            '• Files: नक्शा (PDF, CAD, फोटो) या Points CSV खोलें।\n'
-            '• Tools: बाकी सभी टूल।\n\n'
-            'Field Tools\n'
-            '• New Project / Projects: नया काम बनाएँ या पुराना खोलें।\n'
-            '• Saved Pts / Search: Point देखें और खोजें।\n'
-            '• Export / Share: फाइल सेव करें या भेजें।\n'
-            '• Project Info: काम का विवरण भरें।\n'
+            '• Stakeout: सेव किया हुआ Point चुनें। या नक्शे पर किसी प्लॉट के कोने पर सीधे टैप करें (Snapping On रखें)। × से बंद करें।\n'
+            '• Capture Point: जहाँ खड़े हैं वह Point सेव करें। FIXED होने पर ही लें।\n'
+            '• Import: नक्शा (PDF, CAD, फोटो) या Points CSV खोलें।\n'
+            '• Toolbox: बाकी सभी टूल।\n\n'
+            'Toolbox\n'
+            '• New Project / Project Manager: नया काम बनाएँ या पुराना खोलें।\n'
+            '• Point Database / Feature Search: Point देखें और खोजें।\n'
+            '• Export / Share Project: फाइल सेव करें या भेजें।\n'
+            '• Project Properties: काम का विवरण भरें।\n'
             '• Plot Partition: प्लॉट का बंटवारा।\n'
-            '• Line Guide: सीधी रेखा (मेड़) पर चलें।\n'
-            '• Record Area/Line: खेत की सीमा या रेखा रिकॉर्ड करें।\n'
-            '• Area Calculator: रकबा बदलें।\n'
-            '• 90° Corner: समकोण से नया कोना निकालें।\n'
-            '• 2-Dist Point: दो दूरियों से नया कोना निकालें।\n'
-            '• Add Point / Undo Move: नक्शे पर Point जोड़ें या खिसकाना वापस लें।\n'
-            '• Snap: कोने पर अपने आप चिपकना ON/OFF।\n'
-            '• Zoom All: पूरा नक्शा देखें।\n\n'
-            'Advanced Setup\n'
-            '• GNSS Setup: Rover और Base Station जोड़ें।\n'
-            '• Calibration: ज्ञात Point से मिलान करें।\n'
-            '• Coord Convert: Lat/Lon और Easting/Northing बदलें।\n'
-            '• Auto-Topo / Track Log: चलते हुए Point या रास्ता रिकॉर्ड करें।\n'
-            '• Field Photo: लोकेशन वाली फोटो लें।\n\n'
+            '• Line Stakeout: सीधी रेखा (मेड़) पर चलें।\n'
+            '• Feature Survey: खेत की सीमा या रेखा रिकॉर्ड करें।\n'
+            '• Area Converter: रकबा बदलें।\n'
+            '• Right Angle Offset: समकोण से नया कोना निकालें।\n'
+            '• Distance Intersection: दो दूरियों से नया कोना निकालें।\n'
+            '• Add / Move / Delete Point: नक्शे पर Point जोड़ें या खिसकाना वापस लें।\n'
+            '• Snapping: कोने पर अपने आप चिपकना ON/OFF।\n'
+            '• Zoom Extents: पूरा नक्शा देखें।\n\n'
+            'Setup\n'
+            '• Receiver Connection / NTRIP Client: Rover और Base Station जोड़ें।\n'
+            '• Site Calibration: ज्ञात Point से मिलान करें।\n'
+            '• Coordinate Converter: Lat/Lon और Easting/Northing बदलें।\n'
+            '• Auto Topo / Track Recorder: चलते हुए Point या रास्ता रिकॉर्ड करें।\n'
+            '• Geotagged Photo: लोकेशन वाली फोटो लें।\n\n'
             'बिहार माप (Units)\n'
             '• 1 Jarib = 66 ft = 100 Kadi\n'
             '• 1 Katha = 4.366 Decimal = 1901.83 sq.ft\n'
@@ -9435,42 +9245,296 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _openMenuSheet() => _openSheet((ctx) => [
         _sheetHeader('Project: $_projectName'),
-        _sheetHeader('Field Tools'),
-        _tileGrid([
-          _menuTile(ctx, Icons.call_split, 'Plot Partition', _openCogo),
-          _menuTile(ctx, Icons.signpost, 'Line Guide', _openLineStakeout),
-          _menuTile(
-              ctx, Icons.calculate, 'Area Calculator', _showAreaCalculator),
-          _menuTile(
-              ctx, Icons.crop_square, '90° Corner', _openCogo4thCornerDialog),
-          _menuTile(ctx, Icons.join_inner, '2-Dist Point', _openCogoCalculator),
-          _menuTile(ctx, Icons.center_focus_strong,
-              'Snap: ${_mapKey.currentState?.snapEnabled ?? false ? 'on' : 'off'}',
-              () {
-            final map = _mapKey.currentState;
-            if (map == null) return;
-            map.toggleSnap();
-            _toast(map.snapEnabled ? 'Snap ON' : 'Snap OFF');
-          }),
-          if (!_projectLocked) ...[
-            _menuTile(ctx, Icons.add_location_alt, 'Add Point',
-                () => _mapKey.currentState?.startPointEdit('add')),
-            if (_moveUndoStack.isNotEmpty)
-              _menuTile(ctx, Icons.undo, 'Undo Move', _undoLastMove),
-          ],
-        ]),
-        _sheetHeader('Advanced Setup'),
-        _tileGrid([
-          _menuTile(ctx, Icons.explore, 'Calibration', _openCalibrationSheet),
-          _menuTile(
-              ctx, Icons.public, 'Coord Convert', _showCoordinateConverter),
-          _menuTile(ctx, Icons.auto_mode, 'Auto-Topo', _openAutoTopo),
-        ]),
-        _sheetHeader('Help'),
-        _tileGrid([
-          _menuTile(ctx, Icons.menu_book, 'User Manual', _showUserManualDialog),
-        ]),
+        for (final group in _toolCatalog()) ...[
+          _sheetHeader(group.title),
+          _tileGrid([
+            for (final tool in group.tools)
+              _menuTile(ctx, tool.icon, tool.label, tool.run),
+          ]),
+        ],
       ]);
+
+  void _startPointStakeout() {
+    if (_savedPoints.isEmpty) {
+      _toast('No saved survey points available for stakeout');
+      return;
+    }
+    _openPointsDatabase(pickForStakeout: true);
+  }
+
+  void _unlocked(VoidCallback action) {
+    if (_projectLocked) {
+      _showProjectLockedAlert();
+      return;
+    }
+    action();
+  }
+
+  void _openSurveyReport() {
+    SurveyReportGenerator.showReportSheet(
+      context,
+      projectName: _projectName,
+      points: List<LatLng>.of(_savedPoints),
+      names: List<String>.of(_savedNames),
+      remarks: List<String>.of(_savedRemarks),
+      statuses: List<String>.of(_savedQualities),
+      areaUnitLabel:
+          '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Decimal / Katha',
+      katthaSqFt: SurveySettings.kathaSqFt,
+    );
+  }
+
+  /// Single source for the Toolbox and the side menu.
+  List<_ToolGroup> _toolCatalog() {
+    final snap = _mapKey.currentState?.snapEnabled ?? false;
+    return [
+      (
+        title: 'Data Capture',
+        tools: [
+          (
+            icon: Icons.add_location_alt,
+            label: 'Capture Point',
+            run: _recordCurrentPoint
+          ),
+          (
+            icon: Icons.polyline,
+            label: 'Feature Survey',
+            run: _showFeatureDialog
+          ),
+          (icon: Icons.auto_mode, label: 'Auto Topo', run: _openAutoTopo),
+          (
+            icon: Icons.route,
+            label: 'Track Recorder',
+            run: _showTrackDrawerSheet
+          ),
+          (
+            icon: Icons.add_a_photo_outlined,
+            label: 'Geotagged Photo',
+            run: _captureGeotaggedPhoto
+          ),
+        ],
+      ),
+      (
+        title: 'Stakeout and COGO',
+        tools: [
+          (
+            icon: Icons.assistant_navigation,
+            label: 'Point Stakeout',
+            run: _startPointStakeout
+          ),
+          (
+            icon: Icons.linear_scale,
+            label: 'Line Stakeout',
+            run: _openLineStakeout
+          ),
+          (icon: Icons.call_split, label: 'Plot Partition', run: _openCogo),
+          (
+            icon: Icons.square_outlined,
+            label: 'Right Angle Offset',
+            run: _openCogo4thCornerDialog
+          ),
+          (
+            icon: Icons.join_inner,
+            label: 'Distance Intersection',
+            run: _openCogoCalculator
+          ),
+        ],
+      ),
+      (
+        title: 'Measure and Convert',
+        tools: [
+          (
+            icon: Icons.straighten,
+            label: 'Distance',
+            run: () => _activateTool('dist')
+          ),
+          (
+            icon: Icons.square_foot,
+            label: 'Area',
+            run: () => _activateTool('area')
+          ),
+          (
+            icon: Icons.select_all,
+            label: 'Parcel Area',
+            run: () => _activateTool('plot')
+          ),
+          (
+            icon: Icons.multiline_chart,
+            label: 'Multi-Line',
+            run: () => _activateTool('rubber')
+          ),
+          (
+            icon: Icons.calculate,
+            label: 'Area Converter',
+            run: _showAreaCalculator
+          ),
+          (
+            icon: Icons.swap_horiz,
+            label: 'Coordinate Converter',
+            run: _showCoordinateConverter
+          ),
+          (icon: Icons.tune, label: 'Measurement Units', run: _showUnitsDialog),
+        ],
+      ),
+      (
+        title: 'Map and Editing',
+        tools: [
+          (
+            icon: Icons.layers,
+            label: 'Layers',
+            run: () => _mapKey.currentState?.openCompactLayersDialog()
+          ),
+          (
+            icon: Icons.manage_search,
+            label: 'Feature Search',
+            run: _showSearchDialog
+          ),
+          (
+            icon: Icons.storage,
+            label: 'Point Database',
+            run: _openPointsDatabase
+          ),
+          (
+            icon: Icons.fit_screen,
+            label: 'Zoom Extents',
+            run: () => _mapKey.currentState?.zoomToExtents()
+          ),
+          (
+            icon: Icons.pan_tool_alt_outlined,
+            label: 'Pan Mode',
+            run: () => _mapKey.currentState?.activateTool('')
+          ),
+          (
+            icon: snap ? Icons.grid_on : Icons.grid_off,
+            label: snap ? 'Snapping: On' : 'Snapping: Off',
+            run: () {
+              final map = _mapKey.currentState;
+              if (map == null) return;
+              map.toggleSnap();
+              _toast(map.snapEnabled ? 'Snapping on' : 'Snapping off');
+            }
+          ),
+          if (!_projectLocked) ...[
+            (
+              icon: Icons.add_location,
+              label: 'Add Point',
+              run: () => _mapKey.currentState?.startPointEdit('add')
+            ),
+            (
+              icon: Icons.edit_location_alt,
+              label: 'Move Point',
+              run: () => _mapKey.currentState?.startPointEdit('move')
+            ),
+            (
+              icon: Icons.wrong_location,
+              label: 'Delete Point',
+              run: () => _mapKey.currentState?.startPointEdit('delete')
+            ),
+            if (_moveUndoStack.isNotEmpty)
+              (icon: Icons.undo, label: 'Undo Move', run: _undoLastMove),
+          ],
+        ],
+      ),
+      (
+        title: 'GNSS and Calibration',
+        tools: [
+          (
+            icon: Icons.sensors,
+            label: 'Receiver Connection',
+            run: _showGnssConnectionDialog
+          ),
+          (icon: Icons.cell_tower, label: 'NTRIP Client', run: _showCorsDialog),
+          (
+            icon: Icons.info_outline,
+            label: 'GNSS Status',
+            run: _showGnssStatusDialog
+          ),
+          (
+            icon: Icons.radar,
+            label: 'Satellite Skyplot',
+            run: _showSkyplotDialog
+          ),
+          (icon: Icons.terminal, label: 'NMEA Monitor', run: _showNmeaMonitor),
+          (
+            icon: Icons.explore,
+            label: 'Site Calibration',
+            run: _openCalibrationSheet
+          ),
+        ],
+      ),
+      (
+        title: 'Import and Export',
+        tools: [
+          (
+            icon: Icons.map_outlined,
+            label: 'Import Map / CAD / PDF',
+            run: () => _unlocked(_openImportSheet)
+          ),
+          (
+            icon: Icons.upload_file,
+            label: 'Import CSV / Project',
+            run: () => _unlocked(_importProjectFile)
+          ),
+          (icon: Icons.table_view, label: 'Export CSV', run: _exportCsv),
+          (icon: Icons.architecture, label: 'Export DXF', run: _exportDxf),
+          (icon: Icons.public, label: 'Export KML', run: _exportKml),
+          (
+            icon: Icons.data_object,
+            label: 'Export GeoJSON',
+            run: _exportGeoJson
+          ),
+          (icon: Icons.ios_share, label: 'Share Project', run: _shareProject),
+          (
+            icon: Icons.description_outlined,
+            label: 'Survey Report',
+            run: _openSurveyReport
+          ),
+        ],
+      ),
+      (
+        title: 'Project',
+        tools: [
+          (
+            icon: Icons.create_new_folder_outlined,
+            label: 'New Project',
+            run: _createSurvey
+          ),
+          (
+            icon: Icons.folder_open,
+            label: 'Project Manager',
+            run: _openSurveyManager
+          ),
+          (
+            icon: Icons.assignment_outlined,
+            label: 'Project Properties',
+            run: _showProjectAttributes
+          ),
+        ],
+      ),
+      (
+        title: 'Assistance',
+        tools: [
+          (icon: Icons.auto_awesome, label: 'AI Assistant', run: _openCopilot),
+          (
+            icon: Icons.smart_toy_outlined,
+            label: 'AI Configuration',
+            run: _showAiSettingsDialog
+          ),
+          (
+            icon: Icons.menu_book,
+            label: 'User Guide',
+            run: _showUserManualDialog
+          ),
+          (
+            icon: Icons.business_outlined,
+            label: 'Company Profile',
+            run: _showCompanyName
+          ),
+          (icon: Icons.info_outline, label: 'About', run: _showAbout),
+        ],
+      ),
+    ];
+  }
 
   Widget _tileGrid(List<Widget> tiles) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -9519,6 +9583,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ),
       );
 }
+
+typedef _Tool = ({IconData icon, String label, VoidCallback run});
+typedef _ToolGroup = ({String title, List<_Tool> tools});
 
 class AppSupervisorSnapshot {
   const AppSupervisorSnapshot({
