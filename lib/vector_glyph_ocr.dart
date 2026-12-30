@@ -941,7 +941,7 @@ class _DigitClassifier {
       if (g9[i] != 0) gPixels++;
     }
     if (gPixels == 0) {
-      return (ascii: '1', display: '1', confidence: 0.45);
+      return (ascii: '', display: '', confidence: 0.0);
     }
 
     final gDt = _distanceTransform9(g9);

@@ -575,21 +575,8 @@ class KhesraSearchEngine {
       );
     }
 
-    final targetNum = int.tryParse(base);
-    if (targetNum != null) {
-      final sorted = [...dict]..sort((a, b) {
-          final na =
-              int.tryParse(a.normalizedDigits.split(RegExp(r'[/\-]')).first) ??
-                  999999;
-          final nb =
-              int.tryParse(b.normalizedDigits.split(RegExp(r'[/\-]')).first) ??
-                  999999;
-          return (na - targetNum).abs().compareTo((nb - targetNum).abs());
-        });
-      final suggestions =
-          sorted.map((m) => m.normalizedDigits).toSet().take(5).toList();
-      return (exactOrCorrected: null, nearbyNumbers: suggestions);
-    }
+    // No arbitrary numeric-neighbour suggestions: an OCR/query typo must not
+    // make a different parcel look like a plausible exact result.
     return (exactOrCorrected: null, nearbyNumbers: const []);
   }
 
@@ -1498,11 +1485,14 @@ class KhesraSearchEngine {
       if (mauzaFilter != null && k.mauzaIndex != mauzaFilter) return false;
       final d = k.normalizedDigits.toLowerCase();
       final r = k.rawText.toLowerCase();
+      // Plot numbers are tokens. Substring matches can send a query for 12
+      // to an unrelated parcel such as 312 or 120.
       return d == normQuery ||
           d.startsWith('$normQuery/') ||
           d.startsWith('$normQuery-') ||
-          d.contains(normQuery) ||
-          r.contains(normQuery);
+          r == normQuery ||
+          r.startsWith('$normQuery/') ||
+          r.startsWith('$normQuery-');
     }).toList();
 
     matches.sort((a, b) {
@@ -1522,20 +1512,8 @@ class KhesraSearchEngine {
         ? allKhesras
         : allKhesras.where((k) => k.mauzaIndex == mauzaFilter).toList();
     final twins = _findVisualShapeTwins(pool, base);
-    if (twins.isEmpty) {
-      final n = int.tryParse(base);
-      if (n != null) {
-        final near = pool.where((k) {
-          final kn =
-              int.tryParse(k.normalizedDigits.split(RegExp(r'[/\-]')).first);
-          return kn != null && (kn - n).abs() <= 3;
-        }).toList()
-          ..sort((a, b) => ((int.tryParse(a.normalizedDigits) ?? 0) - n)
-              .abs()
-              .compareTo(((int.tryParse(b.normalizedDigits) ?? 0) - n).abs()));
-        if (near.isNotEmpty) return near.take(5).toList();
-      }
-    }
+    // No numeric-neighbour fallback: a different parcel number must never
+    // be returned as a match for the requested Khesra.
     return [
       for (final t in twins)
         KhesraMatch(

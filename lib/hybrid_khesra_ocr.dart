@@ -59,16 +59,33 @@ class HybridKhesraOcr {
     return out;
   }
 
-  static ({String raw, String norm})? _extractPlotFromMlText(String raw) {
+  /// Extract every plot token from an OCR line. A line can contain more than
+  /// one label; taking only firstMatch silently discarded the remaining plots.
+  static List<({String raw, String norm, int start, int end})>
+      _extractPlotTokensFromMlText(String raw) {
     final trimmed = raw.trim();
-    if (trimmed.isEmpty) return null;
+    if (trimmed.isEmpty) return const [];
     final normalized = _normalizeDigits(trimmed);
-    final match = _plotTokenRe.firstMatch(normalized);
-    if (match == null) return null;
-    final norm = match.group(0)!;
-    final devMatch =
-        RegExp(r'[०-९]{1,6}(?:[/\-][०-९]{1,4})?').firstMatch(trimmed);
-    return (raw: devMatch?.group(0) ?? norm, norm: norm);
+    final out = <({String raw, String norm, int start, int end})>[];
+    for (final match in _plotTokenRe.allMatches(normalized)) {
+      final norm = match.group(0)!;
+      final start = match.start;
+      final end = match.end;
+      // Preserve the source-script token where the original substring maps
+      // cleanly to the normalized token; otherwise retain the normalized form.
+      final rawToken = trimmed.length == normalized.length
+          ? trimmed.substring(start, end)
+          : norm;
+      out.add((raw: rawToken, norm: norm, start: start, end: end));
+    }
+    return out;
+  }
+
+  static ({String raw, String norm})? _extractPlotFromMlText(String raw) {
+    final tokens = _extractPlotTokensFromMlText(raw);
+    if (tokens.isEmpty) return null;
+    final token = tokens.first;
+    return (raw: token.raw, norm: token.norm);
   }
 
   /// Engine 3: Renders offscreen 320x240 high-contrast patches for ambiguous
@@ -436,18 +453,28 @@ class HybridKhesraOcr {
         for (var scriptIdx = 0; scriptIdx < 2; scriptIdx++) {
           for (final block in recResults[scriptIdx].blocks) {
             for (final line in block.lines) {
-              final parsed = _extractPlotFromMlText(line.text);
-              if (parsed == null) continue;
-              final px = crop.left + line.boundingBox.center.dx * sx;
-              final py = crop.top + line.boundingBox.center.dy * sy;
-              final ll = _imagePixelToLatLng(layer, px, py, imgW, imgH);
-              if (ll == null) continue;
-              hits.add(HybridOcrHit(
-                rawText: parsed.raw,
-                normalizedDigits: parsed.norm,
-                latLng: ll,
-                confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
-              ));
+              final tokens = _extractPlotTokensFromMlText(line.text);
+              if (tokens.isEmpty) continue;
+              final lineBox = line.boundingBox;
+              final lineWidth = math.max(1.0, lineBox.width).toDouble();
+              for (final token in tokens) {
+                // Approximate each token's horizontal centre within the OCR
+                // line. This is materially better than assigning every token
+                // on a multi-label line to the same map coordinate.
+                final charCount = math.max(1, line.text.length).toDouble();
+                final fraction = (token.start + token.end) / (2 * charCount);
+                final px =
+                    crop.left + (lineBox.left + lineWidth * fraction) * sx;
+                final py = crop.top + lineBox.center.dy * sy;
+                final ll = _imagePixelToLatLng(layer, px, py, imgW, imgH);
+                if (ll == null) continue;
+                hits.add(HybridOcrHit(
+                  rawText: token.raw,
+                  normalizedDigits: token.norm,
+                  latLng: ll,
+                  confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
+                ));
+              }
             }
           }
         }
