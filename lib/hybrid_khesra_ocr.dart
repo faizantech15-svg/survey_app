@@ -79,9 +79,9 @@ class HybridKhesraOcr {
       '',
     );
     final standalone = compact == tokenText &&
-        RegExp(r'^\\d{1,6}(?:[/\\-]\\d{1,4})?$').hasMatch(compact);
+        RegExp(r'^\d{1,6}(?:[/\-]\d{1,4})?$').hasMatch(compact);
     final labelled = RegExp(
-      r'(?:khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट|ख\\.?\\s*सं\\.?)',
+      r'(?:khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट|ख\.?\s*सं\.?)',
       caseSensitive: false,
     ).hasMatch(trimmed);
     if (!standalone && !labelled) return const [];
@@ -434,7 +434,7 @@ class HybridKhesraOcr {
       if (layer.sourcePath.toLowerCase().endsWith('.pdf')) {
         // PDF import names the selected page as "(p.N)".
         // OCR that same page; page 1 is not always the imported page.
-        final pageMatch = RegExp(r'\\(p\\.(\\d+)\\)$').firstMatch(layer.name);
+        final pageMatch = RegExp(r'\(p\.(\d+)\)$').firstMatch(layer.name);
         final pageNumber = int.tryParse(pageMatch?.group(1) ?? '') ?? 1;
         final pageIndex = math.max(0, pageNumber - 1);
         await for (final page in Printing.raster(
