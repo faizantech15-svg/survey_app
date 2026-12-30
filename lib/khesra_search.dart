@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:latlong2/latlong.dart';
@@ -502,22 +503,25 @@ class KhesraSearchEngine {
       addInt(count);
     }
 
-    void addDoubleList(Iterable<double> values) {
-      var count = 0;
-      for (final value in values) {
-        count++;
-        addDouble(value);
-      }
-      addInt(count);
-    }
+    // Hash typed-array storage directly. This avoids allocating decimal
+    // strings for millions of CAD coordinates during cache validation.
+    void addTypedData(TypedData values) {
+      addInt(values.lengthInBytes);
+      final bytes = ByteData.view(
+        values.buffer,
+        values.offsetInBytes,
+        values.lengthInBytes,
+      );
 
-    void addIntList(Iterable<int> values) {
-      var count = 0;
-      for (final value in values) {
-        count++;
-        addInt(value);
+      var offset = 0;
+      while (offset + 4 <= values.lengthInBytes) {
+        addInt(bytes.getUint32(offset, Endian.host));
+        offset += 4;
       }
-      addInt(count);
+      while (offset < values.lengthInBytes) {
+        addInt(bytes.getUint8(offset));
+        offset++;
+      }
     }
 
     addString('khesra-index-v2');
@@ -563,21 +567,21 @@ class KhesraSearchEngine {
         addDouble(ds.maxY);
 
         void addTier(VectorLodTier tier) {
-          addDoubleList(tier.vertices);
-          addIntList(tier.lineStarts);
+          addTypedData(tier.vertices);
+          addTypedData(tier.lineStarts);
         }
 
         addTier(ds.lod0);
         addTier(ds.lod1);
         addTier(ds.lod2);
 
-        addIntList(ds.styleIds);
-        addIntList(ds.closedFlags);
-        addDoubleList(ds.lineBounds);
-        addDoubleList(ds.pointCoords);
-        addIntList(ds.pointStyleIds);
-        addDoubleList(ds.labelCoords);
-        addIntList(ds.labelColors);
+        addTypedData(ds.styleIds);
+        addTypedData(ds.closedFlags);
+        addTypedData(ds.lineBounds);
+        addTypedData(ds.pointCoords);
+        addTypedData(ds.pointStyleIds);
+        addTypedData(ds.labelCoords);
+        addTypedData(ds.labelColors);
 
         addInt(ds.styles.length);
         for (final style in ds.styles) {
