@@ -33,9 +33,6 @@ class HybridKhesraOcr {
 
   static final Map<int, List<HybridOcrHit>> _layerCache =
       <int, List<HybridOcrHit>>{};
-  static final Expando<List<VectorGlyphLocalHit>> _verifiedVectorCache =
-      Expando<List<VectorGlyphLocalHit>>();
-
   static const Map<String, String> _devanagariToAscii = <String, String>{
     '०': '0',
     '१': '1',
@@ -73,17 +70,21 @@ class HybridKhesraOcr {
     // OCR lines instead of indexing unrelated numbers as parcel IDs.
     if (matches.length != 1) return const [];
     final only = matches.single;
-    final tokenText = only.group(0)!;
-    final compact = normalized.replaceAll(
-      RegExp(r'^[^0-9]+|[^0-9]+$'),
-      '',
-    );
-    final standalone = compact == tokenText &&
-        RegExp(r'^\d{1,6}(?:[/\-]\d{1,4})?$').hasMatch(compact);
+    // A number is standalone only when surrounding characters are
+    // punctuation. Words such as "Area", "Road" or "Width" disqualify it.
+    final punctuationOnly = RegExp(r'^[\s#().,:;{}\[\]]*$');
+    final before = normalized.substring(0, only.start);
+    final after = normalized.substring(only.end);
+    final standalone =
+        punctuationOnly.hasMatch(before) && punctuationOnly.hasMatch(after);
+
+    // The parcel label must precede and be associated with the number.
     final labelled = RegExp(
-      r'(?:khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट|ख\.?\s*सं\.?)',
+      r'(?:khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट|ख\.?\s*सं\.?)'
+      r'\s*(?:(?:no|number|संख्या|नं)\.?\s*)?[:#\-]?\s*'
+      r'\d{1,6}(?:[/\-]\d{1,4})?',
       caseSensitive: false,
-    ).hasMatch(trimmed);
+    ).hasMatch(normalized);
     if (!standalone && !labelled) return const [];
 
     final out = <({String raw, String norm, int start, int end})>[];
@@ -108,120 +109,179 @@ class HybridKhesraOcr {
     return (raw: token.raw, norm: token.norm);
   }
 
-  /// Engine 3: Renders offscreen 320x240 high-contrast patches for ambiguous
-  /// CAD vector clusters and verifies them using dual-script offline ML Kit.
+  /// Engine 3: Every CAD vector candidate must be independently verified
+  /// by offline ML Kit before it can enter the Khesra dictionary.
   static const int _cols = 6;
   static const int _rows = 8;
   static const double _cellW = 256;
   static const double _cellH = 128;
 
-  /// Decodes every located cluster with ML Kit, many per sprite sheet.
-  /// The vector (template) result is kept where ML Kit reads nothing.
+  /// Fail-closed verification:
+  /// - Every vector candidate is sent to both ML Kit scripts.
+  /// - A candidate is accepted only when a neural reading exactly matches it.
+  /// - If any recognizer returns a conflicting number, reject the candidate.
+  /// - Candidates missed in normal orientation are retried upside down.
+  /// - ML Kit never silently replaces a vector number with a different guess.
   static Future<List<VectorGlyphLocalHit>> verifyLowConfidenceClusters(
     CompactVectorDataset ds,
     List<VectorGlyphLocalHit> hits, {
     double? metersPerLocalUnit,
   }) async {
-    final cached = _verifiedVectorCache[ds];
-    if (cached != null) return cached;
-    if (hits.isEmpty || ds.lod0.lineCount == 0) return hits;
+    if (hits.isEmpty) return hits;
+    if (ds.lod0.lineCount == 0) return const [];
 
-    final updated = List<VectorGlyphLocalHit>.from(hits);
-    final done = List<bool>.filled(hits.length, false);
-    final tmp = await getTemporaryDirectory();
+    final Directory tmp;
+    try {
+      tmp = await getTemporaryDirectory();
+    } catch (_) {
+      return const [];
+    }
+
     final file = File(
-      '${tmp.path}/mf_ocr_sheet_${DateTime.now().microsecondsSinceEpoch}.png',
+      '${tmp.path}/mf_ocr_verify_${DateTime.now().microsecondsSinceEpoch}.png',
     );
     final dev = TextRecognizer(script: TextRecognitionScript.devanagiri);
     final lat = TextRecognizer(script: TextRecognitionScript.latin);
 
-    Future<void> pass(TextRecognizer rec, List<int> ids, bool flip) async {
+    Future<Map<int, String>> pass(
+      TextRecognizer recognizer,
+      List<int> ids,
+      bool flip,
+    ) async {
+      final readings = <int, String>{};
       const perSheet = _cols * _rows;
+
       for (var at = 0; at < ids.length; at += perSheet) {
         final batch = ids.sublist(at, math.min(at + perSheet, ids.length));
-        final png =
-            await _renderSheet(ds, [for (final i in batch) hits[i]], flip);
-        if (png == null) continue;
-        await file.writeAsBytes(png, flush: true);
-        final text = await rec.processImage(InputImage.fromFilePath(file.path));
-        final cells = <int, List<({double x, String t, double c})>>{};
-        for (final block in text.blocks) {
-          for (final line in block.lines) {
-            for (final el in line.elements) {
-              final p = el.boundingBox.center;
-              final col = p.dx ~/ _cellW;
-              final row = p.dy ~/ _cellH;
-              if (col < 0 || col >= _cols || row < 0 || row >= _rows) continue;
-              (cells[row * _cols + col] ??= []).add((
-                x: el.boundingBox.left,
-                t: el.text,
-                c: line.confidence ?? 0.78,
-              ));
+
+        try {
+          final png = await _renderSheet(
+            ds,
+            [for (final i in batch) hits[i]],
+            flip,
+          );
+          if (png == null) continue;
+
+          await file.writeAsBytes(png, flush: true);
+          final recognized = await recognizer.processImage(
+            InputImage.fromFilePath(file.path),
+          );
+
+          final cells = <int, List<({double x, String t})>>{};
+
+          for (final block in recognized.blocks) {
+            for (final line in block.lines) {
+              for (final element in line.elements) {
+                final center = element.boundingBox.center;
+                final col = center.dx ~/ _cellW;
+                final row = center.dy ~/ _cellH;
+
+                if (col < 0 || col >= _cols || row < 0 || row >= _rows) {
+                  continue;
+                }
+
+                (cells[row * _cols + col] ??= []).add((
+                  x: element.boundingBox.left,
+                  t: element.text,
+                ));
+              }
             }
           }
-        }
-        for (final entry in cells.entries) {
-          if (entry.key >= batch.length) continue;
-          final i = batch[entry.key];
-          final parts = entry.value..sort((a, b) => a.x.compareTo(b.x));
-          final parsed = _extractPlotFromMlText(parts.map((e) => e.t).join());
-          if (parsed == null) continue;
-          final old = hits[i];
-          // A shorter reading must not replace a confident longer one.
-          if (parsed.norm.length < old.digits.length &&
-              old.confidence >= 0.85) {
-            continue;
+
+          for (final entry in cells.entries) {
+            if (entry.key >= batch.length) continue;
+
+            final candidateIndex = batch[entry.key];
+            final parts = entry.value..sort((a, b) => a.x.compareTo(b.x));
+
+            // ML Kit may split a multi-digit number into separate elements.
+            // Join without spaces so "1", "2", "3" becomes "123".
+            final text = parts.map((part) => part.t).join();
+            final parsed = _extractPlotFromMlText(text);
+
+            if (parsed != null) {
+              readings[candidateIndex] = parsed.norm;
+            }
           }
-          final conf = parts.map((e) => e.c).reduce(math.min).clamp(0.4, 0.99);
-          done[i] = true;
-          updated[i] = VectorGlyphLocalHit(
-            digits: parsed.norm,
-            rawDigits: parsed.raw,
-            cx: old.cx,
-            cy: old.cy,
-            confidence: math.max(old.confidence, conf.toDouble()),
-            angleRad: flip ? old.angleRad + math.pi : old.angleRad,
-            minX: old.minX,
-            minY: old.minY,
-            maxX: old.maxX,
-            maxY: old.maxY,
-          );
+        } catch (_) {
+          // A failed sheet is unverified; it must not pass on vector score.
+          continue;
         }
+      }
+
+      return readings;
+    }
+
+    Future<Map<int, String>> safePass(
+      TextRecognizer recognizer,
+      List<int> ids,
+      bool flip,
+    ) async {
+      try {
+        return await pass(recognizer, ids, flip);
+      } catch (_) {
+        return <int, String>{};
       }
     }
 
-    List<int> open({double below = 0.94, int limit = 2400}) {
-      final ids = <int>[
-        for (var i = 0; i < hits.length; i++)
-          if (!done[i] && hits[i].confidence < below) i,
-      ];
-      if (ids.length <= limit) return ids;
-      ids.sort((a, b) => hits[a].confidence.compareTo(hits[b].confidence));
-      return ids.sublist(0, limit);
-    }
-
-    final initialIds = open(below: 0.94, limit: 2400);
-    if (initialIds.isEmpty) {
-      _verifiedVectorCache[ds] = updated;
-      return updated;
-    }
-
     try {
-      await pass(dev, initialIds, false);
-      await pass(lat, open(below: 0.85, limit: 800), false);
-      // Weak clusters may have been de-rotated upside down.
-      await pass(dev, open(below: 0.78, limit: 480), true);
-      _verifiedVectorCache[ds] = updated;
-    } catch (_) {
-      // Keep the vector result if ML Kit is unavailable.
+      final allIds = List<int>.generate(hits.length, (i) => i);
+
+      // First pass: verify every candidate in its detected orientation.
+      final devNormal = await safePass(dev, allIds, false);
+      final latinNormal = await safePass(lat, allIds, false);
+
+      // Only candidates missed by BOTH recognizers get the 180-degree retry.
+      final unresolved = <int>[
+        for (final i in allIds)
+          if (!devNormal.containsKey(i) && !latinNormal.containsKey(i)) i,
+      ];
+
+      final devFlipped = unresolved.isEmpty
+          ? <int, String>{}
+          : await safePass(dev, unresolved, true);
+      final latinFlipped = unresolved.isEmpty
+          ? <int, String>{}
+          : await safePass(lat, unresolved, true);
+
+      final verified = <VectorGlyphLocalHit>[];
+
+      for (var i = 0; i < hits.length; i++) {
+        final readings = <String>[];
+
+        for (final reading in <String?>[
+          devNormal[i],
+          latinNormal[i],
+          devFlipped[i],
+          latinFlipped[i],
+        ]) {
+          if (reading != null && reading.isNotEmpty) {
+            readings.add(reading);
+          }
+        }
+
+        // No neural reading, or even one disagreement, means reject.
+        if (readings.isEmpty ||
+            readings.any((reading) => reading != hits[i].digits)) {
+          continue;
+        }
+
+        // Keep the original vector geometry and confidence unchanged.
+        verified.add(hits[i]);
+      }
+
+      return verified;
     } finally {
-      await dev.close();
-      await lat.close();
+      try {
+        await dev.close();
+      } catch (_) {}
+      try {
+        await lat.close();
+      } catch (_) {}
       try {
         if (await file.exists()) await file.delete();
       } catch (_) {}
     }
-    return updated;
   }
 
   static Future<Uint8List?> _renderSheet(

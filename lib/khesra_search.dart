@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -206,21 +207,28 @@ class KhesraSearchEngine {
   /// Extracts numeric core (1 to 6 digits, e.g., "125", "1288", "125/2").
   static String extractPlotNumber(String input) {
     final norm = normalizeKhesraText(input);
-    final tokenPattern = RegExp(r'\b\d{1,6}(?:[/\-]\d{1,4})?\b');
+    final tokenPattern = RegExp(r"\b\d{1,6}(?:[/\-]\d{1,4})?\b");
     final matches = tokenPattern.allMatches(norm).toList();
 
-    // Never guess when a label/query contains multiple numeric values.
-    if (matches.length != 1) return '';
+    // Multiple numeric values are ambiguous: never guess.
+    if (matches.length != 1) return "";
 
     final token = matches.single.group(0)!;
     final trimmed = norm.trim();
-    final isStandalone = trimmed == token;
-    final hasExplicitContext = RegExp(
-      r'(khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट)',
-      caseSensitive: false,
-    ).hasMatch(input);
 
-    if (!isStandalone && !hasExplicitContext) return '';
+    // A number without surrounding text is safe to accept.
+    if (trimmed == token) return token;
+
+    // A parcel label must appear BEFORE its number. Allow common
+    // number markers between the label and number (e.g. "Plot No. 123").
+    final labelledNumber = RegExp(
+      r"(?:^|[^A-Za-z])(?:khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट)"
+      r"\s*(?:(?:no\.?|number|संख्या|नं\.?)\s*)?"
+      r"[:#.\-]?\s*\d{1,6}(?:[/\-]\d{1,4})?(?!\d)",
+      caseSensitive: false,
+    );
+
+    if (!labelledNumber.hasMatch(input)) return "";
     return token;
   }
 
@@ -444,16 +452,55 @@ class KhesraSearchEngine {
     return kept;
   }
 
-  static String _layersSignature(List<MapLayer> layers) {
-    final buf = StringBuffer();
+  static Future<String> _layersSignature(
+    List<MapLayer> layers, {
+    LatLng? currentGps,
+  }) async {
+    final buf = StringBuffer(
+      'gps:${currentGps?.latitude}:${currentGps?.longitude}|',
+    );
+
     for (final l in layers) {
       if (!l.visible) continue;
+
+      var sourceStamp = '';
+      if (l.sourcePath.isNotEmpty) {
+        try {
+          final sourceFile = File(l.sourcePath);
+          if (await sourceFile.exists()) {
+            final stat = await sourceFile.stat();
+            sourceStamp =
+                '${stat.size}:${stat.modified.microsecondsSinceEpoch}';
+          }
+        } catch (_) {
+          // Missing or inaccessible source files must not crash indexing.
+        }
+      }
+
       final bounds = l.imageBounds;
       final tiles = l.tiles;
+      final labelsHash = Object.hashAll(
+        l.textLabels.map(
+          (label) => Object.hash(
+            label.text,
+            label.point.latitude,
+            label.point.longitude,
+          ),
+        ),
+      );
+      final controlSignature = l.dxfControlPairs
+          .map(
+            (pair) => '${pair.active}:${pair.source.dx}:${pair.source.dy}:'
+                '${pair.target.latitude}:${pair.target.longitude}',
+          )
+          .join(';');
+
       buf.write(
         '${identityHashCode(l)}:${l.name}:${l.kind}:${l.sourcePath}:'
-        '${l.textLabels.length}:${identityHashCode(l.compactDataset)}:'
+        '$sourceStamp:${labelsHash}:${identityHashCode(l.compactDataset)}:'
         '${l.dxfSourceTexts.length}:${l.dxfSourceLines.length}:'
+        '${l.dxfExtraRotationDeg}:${l.dxfTransformModel}:'
+        '${l.isLocalDxf}:${l.dxfGeoreferenced}:$controlSignature:'
         '${bounds?.southWest.latitude}:${bounds?.southWest.longitude}:'
         '${bounds?.northEast.latitude}:${bounds?.northEast.longitude}:'
         '${l.imageTopLeft?.latitude}:${l.imageTopLeft?.longitude}:'
@@ -462,6 +509,7 @@ class KhesraSearchEngine {
         '${l.isGeoPdf}:${tiles?.minZoom}:${tiles?.maxZoom}|',
       );
     }
+
     return buf.toString();
   }
 
@@ -650,7 +698,10 @@ class KhesraSearchEngine {
     List<MapLayer> layers, {
     LatLng? currentGps,
   }) async {
-    final sig = _layersSignature(layers);
+    final sig = await _layersSignature(
+      layers,
+      currentGps: currentGps,
+    );
     final cached = _cachedAsyncMatches;
     if (cached != null && _cachedAsyncSig == sig) {
       return cached;

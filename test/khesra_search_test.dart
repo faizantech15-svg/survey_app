@@ -85,6 +85,11 @@ void main() {
       expect(KhesraSearchEngine.extractPlotNumber('Area 45'), isEmpty);
     });
 
+    test('does not let a trailing Plot label legitimize Area number', () {
+      expect(KhesraSearchEngine.extractPlotNumber('Area 45 Plot'), isEmpty);
+      expect(KhesraSearchEngine.extractPlotNumber('Plot No. 123'), '123');
+    });
+
     test('rejects labels containing multiple numeric values', () {
       expect(
         KhesraSearchEngine.extractPlotNumber('Plot 123 Area 45'),
