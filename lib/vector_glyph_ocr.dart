@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:latlong2/latlong.dart';
 
 import 'vector_engine.dart';
@@ -58,9 +59,14 @@ class VectorGlyphLocalHit {
 }
 
 class _CachedOcrResult {
-  const _CachedOcrResult({required this.scaleKey, required this.hits});
+  const _CachedOcrResult({
+    required this.scaleKey,
+    required this.fingerprint,
+    required this.hits,
+  });
 
   final double scaleKey;
+  final int fingerprint;
   final List<VectorGlyphLocalHit> hits;
 }
 
@@ -117,8 +123,11 @@ class VectorGlyphOcr {
   }) async {
     if (ds.lod0.lineCount == 0) return const [];
     final scaleKey = _effectiveScaleKey(ds, metersPerLocalUnit);
+    final fingerprint = _datasetFingerprint(ds);
     final cached = _cache[ds];
-    if (cached != null && (cached.scaleKey - scaleKey).abs() < 1e-9) {
+    if (cached != null &&
+        cached.fingerprint == fingerprint &&
+        (cached.scaleKey - scaleKey).abs() < 1e-9) {
       return cached.hits;
     }
 
@@ -135,7 +144,15 @@ class VectorGlyphOcr {
       metersPerLocalUnit: metersPerLocalUnit,
     );
     final hits = await Isolate.run(() => _extractLocalHitsWorker(input));
-    _cache[ds] = _CachedOcrResult(scaleKey: scaleKey, hits: hits);
+
+    // Do not cache results if mutable source buffers changed during OCR.
+    if (_datasetFingerprint(ds) == fingerprint) {
+      _cache[ds] = _CachedOcrResult(
+        scaleKey: scaleKey,
+        fingerprint: fingerprint,
+        hits: hits,
+      );
+    }
     return hits;
   }
 
@@ -145,8 +162,11 @@ class VectorGlyphOcr {
   }) {
     if (ds.lod0.lineCount == 0) return const [];
     final scaleKey = _effectiveScaleKey(ds, metersPerLocalUnit);
+    final fingerprint = _datasetFingerprint(ds);
     final cached = _cache[ds];
-    if (cached != null && (cached.scaleKey - scaleKey).abs() < 1e-9) {
+    if (cached != null &&
+        cached.fingerprint == fingerprint &&
+        (cached.scaleKey - scaleKey).abs() < 1e-9) {
       return cached.hits;
     }
     final hits = _extractLocalHitsWorker(_OcrWorkerInput(
@@ -161,9 +181,22 @@ class VectorGlyphOcr {
       isLocal: ds.isLocal,
       metersPerLocalUnit: metersPerLocalUnit,
     ));
-    _cache[ds] = _CachedOcrResult(scaleKey: scaleKey, hits: hits);
+    // Synchronous extraction cannot be interleaved by another Dart task.
+    _cache[ds] = _CachedOcrResult(
+      scaleKey: scaleKey,
+      fingerprint: fingerprint,
+      hits: hits,
+    );
     return hits;
   }
+
+  @visibleForTesting
+  static int fingerprintForTesting(CompactVectorDataset ds) =>
+      _datasetFingerprint(ds);
+
+  @visibleForTesting
+  static int? cachedFingerprintForTesting(CompactVectorDataset ds) =>
+      _cache[ds]?.fingerprint;
 
   static List<VectorGlyphDigitResult> mapLocalHitsToResults(
     CompactVectorDataset ds,
@@ -193,6 +226,46 @@ class VectorGlyphOcr {
       }
     }
     return results;
+  }
+
+  /// Content fingerprint of every typed buffer consumed by the OCR worker.
+  static int _datasetFingerprint(CompactVectorDataset ds) {
+    const mask = 0x7fffffffffffffff;
+    var hash = 0x4f1bbcdc1234567;
+
+    void addInt(int value) {
+      hash = ((hash ^ (value & mask)) * 0x100000001b3) & mask;
+    }
+
+    void addDouble(double value) => addInt(value.hashCode);
+
+    addInt(ds.isLocal ? 1 : 0);
+    addInt(ds.coordSystem.hashCode);
+    addDouble(ds.minX);
+    addDouble(ds.minY);
+    addDouble(ds.maxX);
+    addDouble(ds.maxY);
+
+    addInt(ds.lod0.vertices.length);
+    for (final value in ds.lod0.vertices) {
+      addDouble(value);
+    }
+
+    addInt(ds.lod0.lineStarts.length);
+    for (final value in ds.lod0.lineStarts) {
+      addInt(value);
+    }
+
+    addInt(ds.lineBounds.length);
+    for (final value in ds.lineBounds) {
+      addDouble(value);
+    }
+
+    addInt(ds.styleIds.length);
+    for (final value in ds.styleIds) {
+      addInt(value);
+    }
+    return hash;
   }
 
   static double _effectiveScaleKey(
