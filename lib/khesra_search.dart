@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,6 +12,7 @@ import 'georef.dart';
 import 'hybrid_khesra_ocr.dart';
 import 'map_page.dart';
 import 'vector_glyph_ocr.dart';
+import 'vector_engine.dart';
 
 /// Represents a Khesra / Plot label extracted from an imported CAD (DXF),
 /// GeoJSON/KML, PDF, Raster Image, or MBTiles layer, tagged with its Mauza zone.
@@ -456,62 +458,225 @@ class KhesraSearchEngine {
     List<MapLayer> layers, {
     LatLng? currentGps,
   }) async {
-    final buf = StringBuffer(
-      'gps:${currentGps?.latitude}:${currentGps?.longitude}|',
-    );
+    var hash = 0x4f1bbcdc1234567;
+    const mask = 0x7fffffffffffffff;
 
-    for (final l in layers) {
-      if (!l.visible) continue;
+    void addInt(int value) {
+      hash = ((hash ^ (value & mask)) * 0x100000001b3) & mask;
+    }
 
-      var sourceStamp = '';
-      if (l.sourcePath.isNotEmpty) {
+    void addString(String value) {
+      addInt(value.length);
+      for (final unit in value.codeUnits) {
+        addInt(unit);
+      }
+    }
+
+    void addDouble(double value) => addString(value.toString());
+
+    void addOffset(Offset point) {
+      addDouble(point.dx);
+      addDouble(point.dy);
+    }
+
+    void addLatLng(LatLng point) {
+      addDouble(point.latitude);
+      addDouble(point.longitude);
+    }
+
+    void addOffsets(Iterable<Offset> points) {
+      var count = 0;
+      for (final point in points) {
+        count++;
+        addOffset(point);
+      }
+      addInt(count);
+    }
+
+    void addLatLngs(Iterable<LatLng> points) {
+      var count = 0;
+      for (final point in points) {
+        count++;
+        addLatLng(point);
+      }
+      addInt(count);
+    }
+
+    void addDoubleList(Iterable<double> values) {
+      var count = 0;
+      for (final value in values) {
+        count++;
+        addDouble(value);
+      }
+      addInt(count);
+    }
+
+    void addIntList(Iterable<int> values) {
+      var count = 0;
+      for (final value in values) {
+        count++;
+        addInt(value);
+      }
+      addInt(count);
+    }
+
+    addString('khesra-index-v2');
+    if (currentGps != null) addLatLng(currentGps);
+
+    for (final layer in layers) {
+      if (!layer.visible) continue;
+
+      addInt(identityHashCode(layer));
+      addString(layer.name);
+      addString(layer.kind.toString());
+      addString(layer.sourcePath);
+      addInt(layer.visible ? 1 : 0);
+
+      if (layer.sourcePath.isNotEmpty) {
         try {
-          final sourceFile = File(l.sourcePath);
-          if (await sourceFile.exists()) {
-            final stat = await sourceFile.stat();
-            sourceStamp =
-                '${stat.size}:${stat.modified.microsecondsSinceEpoch}';
+          final file = File(layer.sourcePath);
+          if (await file.exists()) {
+            final stat = await file.stat();
+            addInt(stat.size);
+            addInt(stat.modified.microsecondsSinceEpoch);
+          } else {
+            addString('source-file-missing');
           }
         } catch (_) {
-          // Missing or inaccessible source files must not crash indexing.
+          addString('source-file-unavailable');
         }
       }
 
-      final bounds = l.imageBounds;
-      final tiles = l.tiles;
-      final labelsHash = Object.hashAll(
-        l.textLabels.map(
-          (label) => Object.hash(
-            label.text,
-            label.point.latitude,
-            label.point.longitude,
-          ),
-        ),
-      );
-      final controlSignature = l.dxfControlPairs
-          .map(
-            (pair) => '${pair.active}:${pair.source.dx}:${pair.source.dy}:'
-                '${pair.target.latitude}:${pair.target.longitude}',
-          )
-          .join(';');
+      // Compact CAD dataset: fingerprint all source arrays and text labels.
+      final ds = layer.compactDataset;
+      if (ds == null) {
+        addString('no-compact-dataset');
+      } else {
+        addString('compact-dataset');
+        addInt(identityHashCode(ds));
+        addInt(ds.isLocal ? 1 : 0);
+        addString(ds.coordSystem);
+        addInt(ds.rawVertexCount);
+        addDouble(ds.minX);
+        addDouble(ds.minY);
+        addDouble(ds.maxX);
+        addDouble(ds.maxY);
 
-      buf.write(
-        '${identityHashCode(l)}:${l.name}:${l.kind}:${l.sourcePath}:'
-        '$sourceStamp:${labelsHash}:${identityHashCode(l.compactDataset)}:'
-        '${l.dxfSourceTexts.length}:${l.dxfSourceLines.length}:'
-        '${l.dxfExtraRotationDeg}:${l.dxfTransformModel}:'
-        '${l.isLocalDxf}:${l.dxfGeoreferenced}:$controlSignature:'
-        '${bounds?.southWest.latitude}:${bounds?.southWest.longitude}:'
-        '${bounds?.northEast.latitude}:${bounds?.northEast.longitude}:'
-        '${l.imageTopLeft?.latitude}:${l.imageTopLeft?.longitude}:'
-        '${l.imageBottomLeft?.latitude}:${l.imageBottomLeft?.longitude}:'
-        '${l.imageBottomRight?.latitude}:${l.imageBottomRight?.longitude}:'
-        '${l.isGeoPdf}:${tiles?.minZoom}:${tiles?.maxZoom}|',
-      );
+        void addTier(VectorLodTier tier) {
+          addDoubleList(tier.vertices);
+          addIntList(tier.lineStarts);
+        }
+
+        addTier(ds.lod0);
+        addTier(ds.lod1);
+        addTier(ds.lod2);
+
+        addIntList(ds.styleIds);
+        addIntList(ds.closedFlags);
+        addDoubleList(ds.lineBounds);
+        addDoubleList(ds.pointCoords);
+        addIntList(ds.pointStyleIds);
+        addDoubleList(ds.labelCoords);
+        addIntList(ds.labelColors);
+
+        addInt(ds.styles.length);
+        for (final style in ds.styles) {
+          addInt(style.argb);
+          addDouble(style.strokeWidth);
+          addInt(style.fillArgb);
+          addString(style.name);
+        }
+
+        addInt(ds.labelTexts.length);
+        for (final text in ds.labelTexts) {
+          addString(text);
+        }
+
+        addInt(ds.importWarnings.length);
+        for (final warning in ds.importWarnings) {
+          addString(warning);
+        }
+      }
+
+      // Explicit map labels.
+      addInt(layer.textLabels.length);
+      for (final label in layer.textLabels) {
+        addString(label.text);
+        addLatLng(label.point);
+      }
+
+      // Original DXF TEXT/MTEXT entities: content AND coordinates.
+      addInt(layer.dxfSourceTexts.length);
+      for (final text in layer.dxfSourceTexts) {
+        addString(text.text);
+        addOffset(text.position);
+      }
+
+      // Original CAD geometry, including in-place list mutations.
+      addInt(layer.dxfSourceLines.length);
+      for (final line in layer.dxfSourceLines) {
+        addOffsets(line);
+      }
+      addOffsets(layer.dxfSourceVertices);
+
+      addInt(layer.lines.length);
+      for (final line in layer.lines) {
+        addLatLngs(line.points);
+      }
+
+      addInt(layer.polygons.length);
+      for (final polygon in layer.polygons) {
+        addLatLngs(polygon.points);
+      }
+
+      // Georeferencing / preview transform state.
+      addInt(layer.isLocalDxf ? 1 : 0);
+      addInt(layer.dxfGeoreferenced ? 1 : 0);
+      addDouble(layer.dxfExtraRotationDeg);
+      addString(layer.dxfTransformModel.toString());
+      addDouble(layer.dxfPreviewMetersPerUnit);
+      addOffset(layer.dxfSourceCenter);
+
+      if (layer.dxfPreviewCenter != null) {
+        addLatLng(layer.dxfPreviewCenter!);
+      }
+
+      addInt(layer.dxfControlPairs.length);
+      for (final pair in layer.dxfControlPairs) {
+        addInt(pair.active ? 1 : 0);
+        addOffset(pair.source);
+        addLatLng(pair.target);
+      }
+
+      final bounds = layer.imageBounds;
+      if (bounds != null) {
+        addLatLng(bounds.southWest);
+        addLatLng(bounds.northEast);
+      }
+
+      for (final point in [
+        layer.imageTopLeft,
+        layer.imageBottomLeft,
+        layer.imageBottomRight,
+      ]) {
+        if (point != null) addLatLng(point);
+      }
+
+      addDouble(layer.imageAspectRatio);
+      addInt(layer.isGeoPdf ? 1 : 0);
+      addInt(layer.tiles?.minZoom ?? -1);
+      addInt(layer.tiles?.maxZoom ?? -1);
     }
 
-    return buf.toString();
+    return hash.toRadixString(16);
   }
+
+  @visibleForTesting
+  static Future<String> layersSignatureForTesting(
+    List<MapLayer> layers, {
+    LatLng? currentGps,
+  }) =>
+      _layersSignature(layers, currentGps: currentGps);
 
   static String? _cachedAsyncSig;
   static List<KhesraMatch>? _cachedAsyncMatches;
@@ -714,10 +879,37 @@ class KhesraSearchEngine {
     _inFlightSig = sig;
     _inFlightFuture = future;
     try {
-      final res = await future;
-      _cachedAsyncSig = sig;
-      _cachedAsyncMatches = res;
-      return res;
+      var result = await future;
+      var resultSig = sig;
+      var verifiedSig = await _layersSignature(
+        layers,
+        currentGps: currentGps,
+      );
+
+      // Source changed while OCR/indexing was running. Rebuild once using
+      // the latest source snapshot instead of caching a mixed/stale result.
+      if (verifiedSig != sig) {
+        result = await _runIndexAllKhesrasAsync(
+          layers,
+          currentGps: currentGps,
+        );
+        resultSig = verifiedSig;
+        verifiedSig = await _layersSignature(
+          layers,
+          currentGps: currentGps,
+        );
+      }
+
+      if (verifiedSig == resultSig) {
+        _cachedAsyncSig = resultSig;
+        _cachedAsyncMatches = result;
+      } else {
+        // A second mutation occurred during retry. Do not preserve stale data.
+        _cachedAsyncSig = null;
+        _cachedAsyncMatches = null;
+      }
+
+      return result;
     } finally {
       if (_inFlightSig == sig) {
         _inFlightSig = null;
