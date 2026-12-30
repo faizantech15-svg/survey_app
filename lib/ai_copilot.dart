@@ -728,6 +728,27 @@ List<String> _geminiModelCandidates() {
   ];
 }
 
+String _safeCloudHttpError(int statusCode, String body, String apiKey) {
+  var message = '';
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is Map) {
+      final error = decoded['error'];
+      if (error is Map && error['message'] is String) {
+        message = (error['message'] as String).trim();
+      }
+    }
+  } catch (_) {}
+  if (apiKey.isNotEmpty) {
+    message = message.replaceAll(apiKey, '[redacted]');
+  }
+  message = message.replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
+  if (message.length > 180) {
+    message = '${message.substring(0, 180)}…';
+  }
+  return message.isEmpty ? 'HTTP $statusCode' : 'HTTP $statusCode: $message';
+}
+
 Future<CloudAnswerResult> cloudAnswerDetailed(
   String q,
   CopilotData rawData,
@@ -799,6 +820,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     if (isGemini) {
       final models = _geminiModelCandidates();
       var lastStatus = 0;
+      var lastGeminiError = '';
       for (final model in models) {
         final req = await client.postUrl(Uri.parse(
           'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
@@ -827,7 +849,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
             }
           ],
         })));
-        final res = await req.close().timeout(const Duration(seconds: 25));
+        final res = await req.close().timeout(const Duration(seconds: 20));
         final bodyBytes =
             await res.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
           if (b.length + chunk.length > 1024 * 1024) {
@@ -835,22 +857,25 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
           }
           b.add(chunk);
           return b;
-        }).timeout(const Duration(seconds: 25));
+        }).timeout(const Duration(seconds: 12));
         lastStatus = res.statusCode;
-        if (lastStatus == 400 ||
-            lastStatus == 404 ||
-            lastStatus == 429 ||
-            lastStatus == 503) {
-          continue; // Try next free-tier fallback Gemini model.
-        }
+        final responseBody =
+            utf8.decode(bodyBytes.takeBytes(), allowMalformed: true);
         if (lastStatus != 200) {
+          lastGeminiError = _safeCloudHttpError(lastStatus, responseBody, key);
+          if (lastStatus == 400 ||
+              lastStatus == 404 ||
+              lastStatus == 429 ||
+              lastStatus == 503) {
+            continue;
+          }
           return CloudAnswerResult(
             errorReason: hi
-                ? 'Cloud AI में समस्या आई (HTTP $lastStatus) — कृपया API Key या कोटा जाँचें। ऊपर ऑफ़लाइन जवाब दिया गया है।'
-                : 'Cloud AI error (HTTP $lastStatus) — check API key or quota. Offline result shown above.',
+                ? 'Gemini API त्रुटि: $lastGeminiError — ऑफ़लाइन उत्तर दिखाया गया है।'
+                : 'Gemini API error: $lastGeminiError — showing offline answer.',
           );
         }
-        final j = jsonDecode(utf8.decode(bodyBytes.takeBytes()));
+        final j = jsonDecode(responseBody);
         final text =
             ((j['candidates']?[0]?['content']?['parts'] as List?) ?? const [])
                 .map((part) => part['text'] ?? '')
@@ -865,10 +890,12 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         final parsed = _extractStructuredAction(text);
         return CloudAnswerResult(text: parsed.cleanText, action: parsed.action);
       }
+      final diagnostic =
+          lastGeminiError.isEmpty ? 'HTTP $lastStatus' : lastGeminiError;
       return CloudAnswerResult(
         errorReason: hi
-            ? 'Gemini मॉडल उपलब्ध नहीं हो सका (HTTP $lastStatus) — ऑफलाइन उत्तर दिखाया गया है।'
-            : 'Gemini model unavailable (HTTP $lastStatus) — showing offline result above.',
+            ? 'Gemini के सभी उपलब्ध model असफल रहे ($diagnostic) — ऑफ़लाइन उत्तर दिखाया गया है।'
+            : 'All Gemini model attempts failed ($diagnostic) — showing offline answer.',
       );
     }
 
