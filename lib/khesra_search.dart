@@ -206,8 +206,22 @@ class KhesraSearchEngine {
   /// Extracts numeric core (1 to 6 digits, e.g., "125", "1288", "125/2").
   static String extractPlotNumber(String input) {
     final norm = normalizeKhesraText(input);
-    final match = RegExp(r'\b(\d{1,6}(?:[/\-]\d{1,4})?)\b').firstMatch(norm);
-    return match?.group(1) ?? '';
+    final tokenPattern = RegExp(r'\b\d{1,6}(?:[/\-]\d{1,4})?\b');
+    final matches = tokenPattern.allMatches(norm).toList();
+
+    // Never guess when a label/query contains multiple numeric values.
+    if (matches.length != 1) return '';
+
+    final token = matches.single.group(0)!;
+    final trimmed = norm.trim();
+    final isStandalone = trimmed == token;
+    final hasExplicitContext = RegExp(
+      r'(khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट)',
+      caseSensitive: false,
+    ).hasMatch(input);
+
+    if (!isStandalone && !hasExplicitContext) return '';
+    return token;
   }
 
   static double? _estimateMetersPerLocalUnit(MapLayer layer) {
@@ -434,8 +448,19 @@ class KhesraSearchEngine {
     final buf = StringBuffer();
     for (final l in layers) {
       if (!l.visible) continue;
+      final bounds = l.imageBounds;
+      final tiles = l.tiles;
       buf.write(
-          '${identityHashCode(l)}:${l.name}:${l.textLabels.length}:${identityHashCode(l.compactDataset)}|');
+        '${identityHashCode(l)}:${l.name}:${l.kind}:${l.sourcePath}:'
+        '${l.textLabels.length}:${identityHashCode(l.compactDataset)}:'
+        '${l.dxfSourceTexts.length}:${l.dxfSourceLines.length}:'
+        '${bounds?.southWest.latitude}:${bounds?.southWest.longitude}:'
+        '${bounds?.northEast.latitude}:${bounds?.northEast.longitude}:'
+        '${l.imageTopLeft?.latitude}:${l.imageTopLeft?.longitude}:'
+        '${l.imageBottomLeft?.latitude}:${l.imageBottomLeft?.longitude}:'
+        '${l.imageBottomRight?.latitude}:${l.imageBottomRight?.longitude}:'
+        '${l.isGeoPdf}:${tiles?.minZoom}:${tiles?.maxZoom}|',
+      );
     }
     return buf.toString();
   }

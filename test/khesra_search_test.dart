@@ -70,5 +70,26 @@ void main() {
       );
       expect(results, isEmpty);
     });
+
+    test('accepts a standalone plot number', () {
+      expect(KhesraSearchEngine.extractPlotNumber('123'), '123');
+    });
+
+    test('accepts an explicitly labelled Khesra number', () {
+      expect(KhesraSearchEngine.extractPlotNumber('Khesra No. 123'), '123');
+      expect(KhesraSearchEngine.extractPlotNumber('खेसरा १२३'), '123');
+    });
+
+    test('rejects unrelated road and area annotations', () {
+      expect(KhesraSearchEngine.extractPlotNumber('Road 123'), isEmpty);
+      expect(KhesraSearchEngine.extractPlotNumber('Area 45'), isEmpty);
+    });
+
+    test('rejects labels containing multiple numeric values', () {
+      expect(
+        KhesraSearchEngine.extractPlotNumber('Plot 123 Area 45'),
+        isEmpty,
+      );
+    });
   });
 }

@@ -66,8 +66,28 @@ class HybridKhesraOcr {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return const [];
     final normalized = _normalizeDigits(trimmed);
+    final matches = _plotTokenRe.allMatches(normalized).toList();
+
+    // Accept a standalone plot number, or one number explicitly labelled
+    // as Khesra/Plot. Reject road names, dimensions and ambiguous multi-number
+    // OCR lines instead of indexing unrelated numbers as parcel IDs.
+    if (matches.length != 1) return const [];
+    final only = matches.single;
+    final tokenText = only.group(0)!;
+    final compact = normalized.replaceAll(
+      RegExp(r'^[^0-9]+|[^0-9]+$'),
+      '',
+    );
+    final standalone = compact == tokenText &&
+        RegExp(r'^\\d{1,6}(?:[/\\-]\\d{1,4})?$').hasMatch(compact);
+    final labelled = RegExp(
+      r'(?:khesra|khasra|plot|खेसरा|खसरा|प्लॉट|प्लाट|ख\\.?\\s*सं\\.?)',
+      caseSensitive: false,
+    ).hasMatch(trimmed);
+    if (!standalone && !labelled) return const [];
+
     final out = <({String raw, String norm, int start, int end})>[];
-    for (final match in _plotTokenRe.allMatches(normalized)) {
+    for (final match in matches) {
       final norm = match.group(0)!;
       final start = match.start;
       final end = match.end;
@@ -412,9 +432,14 @@ class HybridKhesraOcr {
     try {
       final bytes = await file.readAsBytes();
       if (layer.sourcePath.toLowerCase().endsWith('.pdf')) {
+        // PDF import names the selected page as "(p.N)".
+        // OCR that same page; page 1 is not always the imported page.
+        final pageMatch = RegExp(r'\\(p\\.(\\d+)\\)$').firstMatch(layer.name);
+        final pageNumber = int.tryParse(pageMatch?.group(1) ?? '') ?? 1;
+        final pageIndex = math.max(0, pageNumber - 1);
         await for (final page in Printing.raster(
           bytes,
-          pages: const [0],
+          pages: [pageIndex],
           dpi: 220,
         )) {
           fullImage = await page.toImage();
@@ -599,13 +624,6 @@ class HybridKhesraOcr {
     if (mbt == null) return const <HybridOcrHit>[];
 
     final z = mbt.maxZoom;
-    final rows = await mbt.db.rawQuery(
-      'SELECT tile_column, tile_row, tile_data FROM tiles '
-      'WHERE zoom_level = ? ORDER BY tile_column, tile_row LIMIT 1200',
-      [z],
-    );
-    if (rows.isEmpty) return const <HybridOcrHit>[];
-
     final hits = <HybridOcrHit>[];
     final tmpDir = await getTemporaryDirectory();
     final tileFile = File(
@@ -617,55 +635,96 @@ class HybridKhesraOcr {
 
     try {
       final maxTmsY = (1 << z) - 1;
-      for (final row in rows) {
-        final tx = (row['tile_column'] as num?)?.toInt();
-        final tmsY = (row['tile_row'] as num?)?.toInt();
-        final data = row['tile_data'];
-        if (tx == null || tmsY == null || data is! Uint8List || data.isEmpty) {
-          continue;
-        }
-        final xyzY = maxTmsY - tmsY;
+      const batchSize = 128;
+      var offset = 0;
 
-        ui.Image? tileImg;
-        try {
-          final codec = await ui.instantiateImageCodec(data);
-          final frame = await codec.getNextFrame();
-          tileImg = frame.image;
-          codec.dispose();
+      // Paginate through every available tile at the best stored zoom.
+      // This avoids both the old 1200-tile cutoff and loading the whole
+      // MBTiles database into memory at once.
+      while (true) {
+        final rows = await mbt.db.rawQuery(
+          'SELECT tile_column, tile_row, tile_data FROM tiles '
+          'WHERE zoom_level = ? ORDER BY tile_column, tile_row '
+          'LIMIT $batchSize OFFSET ?',
+          [z, offset],
+        );
+        if (rows.isEmpty) break;
+        offset += rows.length;
 
-          final renderW = math.max(512, tileImg.width);
-          final renderH = math.max(512, tileImg.height);
-          final pngBytes = await _renderImageCropPng(
-            tileImg,
-            ui.Rect.fromLTWH(
-              0,
-              0,
-              tileImg.width.toDouble(),
-              tileImg.height.toDouble(),
-            ),
-            renderW,
-            renderH,
-          );
-          if (pngBytes == null) continue;
-          await tileFile.writeAsBytes(pngBytes, flush: true);
+        for (final row in rows) {
+          final tx = (row['tile_column'] as num?)?.toInt();
+          final tmsY = (row['tile_row'] as num?)?.toInt();
+          final data = row['tile_data'];
+          if (tx == null ||
+              tmsY == null ||
+              data is! Uint8List ||
+              data.isEmpty) {
+            continue;
+          }
+          final xyzY = maxTmsY - tmsY;
 
-          final input = InputImage.fromFilePath(tileFile.path);
-          final recResults = await Future.wait<RecognizedText>([
-            devRecognizer.processImage(input),
-            latRecognizer.processImage(input),
-          ]);
+          ui.Image? tileImg;
+          try {
+            final codec = await ui.instantiateImageCodec(data);
+            final frame = await codec.getNextFrame();
+            tileImg = frame.image;
+            codec.dispose();
 
-          for (var scriptIdx = 0; scriptIdx < 2; scriptIdx++) {
-            for (final block in recResults[scriptIdx].blocks) {
-              for (final line in block.lines) {
-                final elements = line.elements;
-                if (elements.isNotEmpty) {
-                  for (final element in elements) {
-                    final tokens = _extractPlotTokensFromMlText(element.text);
+            final renderW = math.max(512, tileImg.width);
+            final renderH = math.max(512, tileImg.height);
+            final pngBytes = await _renderImageCropPng(
+              tileImg,
+              ui.Rect.fromLTWH(
+                0,
+                0,
+                tileImg.width.toDouble(),
+                tileImg.height.toDouble(),
+              ),
+              renderW,
+              renderH,
+            );
+            if (pngBytes == null) continue;
+            await tileFile.writeAsBytes(pngBytes, flush: true);
+
+            final input = InputImage.fromFilePath(tileFile.path);
+            final recResults = await Future.wait<RecognizedText>([
+              devRecognizer.processImage(input),
+              latRecognizer.processImage(input),
+            ]);
+
+            for (var scriptIdx = 0; scriptIdx < 2; scriptIdx++) {
+              for (final block in recResults[scriptIdx].blocks) {
+                for (final line in block.lines) {
+                  final elements = line.elements;
+                  if (elements.isNotEmpty) {
+                    for (final element in elements) {
+                      final tokens = _extractPlotTokensFromMlText(element.text);
+                      for (final token in tokens) {
+                        final u = (element.boundingBox.center.dx / renderW)
+                            .clamp(0.0, 1.0);
+                        final v = (element.boundingBox.center.dy / renderH)
+                            .clamp(0.0, 1.0);
+                        final ll =
+                            _webMercatorTileUvToLatLng(z, tx, xyzY, u, v);
+                        hits.add(HybridOcrHit(
+                          rawText: token.raw,
+                          normalizedDigits: token.norm,
+                          latLng: ll,
+                          confidence:
+                              (line.confidence ?? 0.80).clamp(0.4, 0.99),
+                        ));
+                      }
+                    }
+                  } else {
+                    final tokens = _extractPlotTokensFromMlText(line.text);
                     for (final token in tokens) {
-                      final u = (element.boundingBox.center.dx / renderW)
+                      final fraction = (token.start + token.end) /
+                          (2 * math.max(1, line.text.length));
+                      final u = ((line.boundingBox.left +
+                                  line.boundingBox.width * fraction) /
+                              renderW)
                           .clamp(0.0, 1.0);
-                      final v = (element.boundingBox.center.dy / renderH)
+                      final v = (line.boundingBox.center.dy / renderH)
                           .clamp(0.0, 1.0);
                       final ll = _webMercatorTileUvToLatLng(z, tx, xyzY, u, v);
                       hits.add(HybridOcrHit(
@@ -676,32 +735,17 @@ class HybridKhesraOcr {
                       ));
                     }
                   }
-                } else {
-                  final tokens = _extractPlotTokensFromMlText(line.text);
-                  for (final token in tokens) {
-                    final fraction = (token.start + token.end) /
-                        (2 * math.max(1, line.text.length));
-                    final u = ((line.boundingBox.left +
-                                line.boundingBox.width * fraction) /
-                            renderW)
-                        .clamp(0.0, 1.0);
-                    final v =
-                        (line.boundingBox.center.dy / renderH).clamp(0.0, 1.0);
-                    final ll = _webMercatorTileUvToLatLng(z, tx, xyzY, u, v);
-                    hits.add(HybridOcrHit(
-                      rawText: token.raw,
-                      normalizedDigits: token.norm,
-                      latLng: ll,
-                      confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
-                    ));
-                  }
                 }
               }
             }
+          } finally {
+            tileImg?.dispose();
           }
-        } finally {
-          tileImg?.dispose();
         }
+
+        // Yield between batches so a large offline map does not monopolize
+        // the UI isolate for the entire indexing operation.
+        await Future<void>.delayed(Duration.zero);
       }
     } catch (_) {
       // Gracefully keep partial hits.
