@@ -37,5 +37,38 @@ void main() {
       );
       expect(results, isEmpty);
     });
+
+    test('extracts Khesra from Hindi natural-language query', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('663')],
+        'खेसरा 663 दिखाओ',
+      );
+      expect(results, hasLength(1));
+      expect(results.single.normalizedDigits, '663');
+    });
+
+    test('extracts Khesra from English natural-language query', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('1278')],
+        'Show Khesra number 1278',
+      );
+      expect(results, hasLength(1));
+    });
+
+    test('does not interpret coordinates as Khesra number', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('25')],
+        '25.123, 86.123',
+      );
+      expect(results, isEmpty);
+    });
+
+    test('does not guess when query contains multiple plot numbers', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('663'), _match('1278')],
+        'खेसरा 663 और 1278',
+      );
+      expect(results, isEmpty);
+    });
   });
 }

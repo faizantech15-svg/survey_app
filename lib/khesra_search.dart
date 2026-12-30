@@ -1471,6 +1471,64 @@ class KhesraSearchEngine {
     return seen.length;
   }
 
+  /// Extracts one unambiguous Khesra number from a user query.
+  static String _extractSearchPlotNumber(String input) {
+    final value = input.trim();
+    if (value.isEmpty) return '';
+
+    // Coordinates must never be interpreted as plot numbers.
+    if (RegExp(
+      r'^[+-]?\d{1,3}\.\d+\s*[,;]\s*[+-]?\d{1,3}\.\d+$',
+    ).hasMatch(value)) {
+      return '';
+    }
+
+    // Search queries are normal user text, not legacy-font OCR records.
+    // Do not pass the whole sentence through decodeLegacyHindiFont().
+    var normalized = value.toLowerCase();
+
+    _devanagariDigits.forEach((hi, en) {
+      normalized = normalized.replaceAll(hi, en);
+    });
+
+    normalized = normalized.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    if (RegExp(r'^\d{1,6}(?:[/\-]\d{1,4})?$').hasMatch(normalized)) {
+      return normalized;
+    }
+
+    final hasKeyword = RegExp(
+      r'(?:khesra|khasra|plot|खेसरा|खसरा|खे\.?|प्लॉट|प्लाट|नंबर|संख्या|no\.?)',
+      caseSensitive: false,
+    ).hasMatch(normalized);
+
+    if (!hasKeyword) return '';
+
+    final matches = RegExp(
+      r'\d{1,6}(?:[/\-]\d{1,4})?',
+    ).allMatches(normalized);
+
+    final numbers = <String>{};
+
+    for (final m in matches) {
+      final start = m.start;
+      final end = m.end;
+
+      if (start > 0 && RegExp(r'[\d.]').hasMatch(normalized[start - 1])) {
+        continue;
+      }
+
+      if (end < normalized.length &&
+          RegExp(r'[\d.]').hasMatch(normalized[end])) {
+        continue;
+      }
+
+      numbers.add(m.group(0)!);
+    }
+
+    return numbers.length == 1 ? numbers.single : '';
+  }
+
   /// Searches Khesra numbers (accepting both १२५ and 125), optionally filtered by Mauza,
   /// and ranks exact matches + nearest GPS Mauza first.
   static List<KhesraMatch> searchKhesra(
@@ -1478,15 +1536,13 @@ class KhesraSearchEngine {
     String query, {
     int? mauzaFilter,
   }) {
-    final normQuery = normalizeKhesraText(query).toLowerCase();
+    final normQuery = _extractSearchPlotNumber(query);
     if (normQuery.isEmpty) return const <KhesraMatch>[];
 
     final matches = allKhesras.where((k) {
       if (mauzaFilter != null && k.mauzaIndex != mauzaFilter) return false;
-      final d = k.normalizedDigits.toLowerCase();
-      final r = k.rawText.toLowerCase();
-      // Plot numbers are tokens. Substring matches can send a query for 12
-      // to an unrelated parcel such as 312 or 120.
+      final d = normalizeKhesraText(k.normalizedDigits).toLowerCase();
+      final r = normalizeKhesraText(k.rawText).toLowerCase();
       return d == normQuery ||
           d.startsWith('$normQuery/') ||
           d.startsWith('$normQuery-') ||
