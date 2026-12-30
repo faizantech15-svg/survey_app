@@ -8599,16 +8599,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('M.F PLUS',
-                      style: TextStyle(
+                  const Row(
+                    children: [
+                      Icon(Icons.satellite_alt,
+                          color: SurveyTheme.cyan, size: 28),
+                      SizedBox(width: 10),
+                      Text(
+                        'M.F PLUS',
+                        style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w900,
-                          color: SurveyTheme.cyan)),
-                  const SizedBox(height: 4),
+                          color: SurveyTheme.cyan,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   Text(_companyName,
                       style:
                           const TextStyle(fontSize: 12, color: Colors.white70)),
@@ -8619,27 +8629,27 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               ),
             ),
             const Divider(color: Colors.white24),
-            _drawerHeader('Projects'),
+            _drawerHeader('Project Management'),
             ListTile(
-              leading: const Icon(Icons.create_new_folder),
+              leading: const Icon(Icons.create_new_folder_outlined),
               title: const Text('New Project'),
               onTap: () => closeAnd(_createSurvey),
             ),
             ListTile(
               leading: const Icon(Icons.folder_open),
-              title: const Text('Open / Manage Projects'),
+              title: const Text('Project Manager'),
               onTap: () => closeAnd(_openSurveyManager),
             ),
             ListTile(
-              leading: const Icon(Icons.assignment),
-              title: const Text('Project Attributes'),
+              leading: const Icon(Icons.assignment_outlined),
+              title: const Text('Project Information'),
               onTap: () => closeAnd(_showProjectAttributes),
             ),
             ListTile(
               leading: const Icon(Icons.description_outlined,
                   color: SurveyTheme.cyan),
-              title: const Text('1-Tap नापी रिपोर्ट (Survey Report)'),
-              subtitle: const Text('रकबा, भुजाएं, विकर्ण व पॉइंट्स शेयर करें'),
+              title: const Text('Survey Report'),
+              subtitle: const Text('Area, distances, diagonals and points'),
               onTap: () => closeAnd(() {
                 SurveyReportGenerator.showReportSheet(
                   context,
@@ -8649,141 +8659,112 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                   remarks: List<String>.of(_savedRemarks),
                   statuses: List<String>.of(_savedQualities),
                   areaUnitLabel:
-                      '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} डिसमिल/कट्ठा',
+                      '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Decimal / Katha',
                   katthaSqFt: SurveySettings.kathaSqFt,
                 );
               }),
             ),
+            const Divider(color: Colors.white24),
+            _drawerHeader('Map & Features'),
             ListTile(
               leading: const Icon(Icons.search),
-              title: const Text('Search'),
+              title: const Text('Search Features'),
               onTap: () => closeAnd(_showSearchDialog),
             ),
             ListTile(
-              leading: const Icon(Icons.zoom_out_map),
-              title: const Text('Zoom Extents'),
+              leading: const Icon(Icons.fit_screen),
+              title: const Text('Zoom to All Features'),
               onTap: () =>
                   closeAnd(() => _mapKey.currentState?.zoomToExtents()),
             ),
             ListTile(
-              leading: const Icon(Icons.list_alt),
-              title: const Text('Feature List'),
+              leading: const Icon(Icons.storage),
+              title: const Text('Feature Database'),
               onTap: () => closeAnd(_openPointsDatabase),
             ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('UI Mode'),
             ListTile(
-              leading: const Icon(Icons.map),
-              title: const Text('Map Mode'),
+              leading: const Icon(Icons.straighten),
+              title: const Text('Measurement Units'),
+              onTap: () => closeAnd(_showUnitsDialog),
+            ),
+            ListTile(
+              leading: const Icon(Icons.map_outlined),
+              title: const Text('Map Navigation'),
               onTap: () =>
                   closeAnd(() => _mapKey.currentState?.activateTool('')),
             ),
             ListTile(
-              leading: const Icon(Icons.edit),
-              title: const Text('Drawing Mode'),
+              leading: const Icon(Icons.draw_outlined),
+              title: const Text('Area Digitizing'),
               onTap: () =>
                   closeAnd(() => _mapKey.currentState?.activateTool('area')),
             ),
             const Divider(color: Colors.white24),
-            _drawerHeader('Instruments'),
+            _drawerHeader('GNSS & Survey Instruments'),
             ListTile(
-              leading: const Icon(Icons.settings_input_antenna),
-              title: const Text('External GNSS Connection'),
-              onTap: () => closeAnd(_openGnssSheet),
-            ),
-            ListTile(
-              leading: const Icon(Icons.satellite_alt),
-              title: const Text('GNSS Status'),
-              onTap: () => closeAnd(_openGnssSheet),
-            ),
-            ListTile(
-              leading: const Icon(Icons.explore),
-              title: const Text('Skyplot'),
-              onTap: () => closeAnd(_openGnssSheet),
-            ),
-            ListTile(
-              leading: const Icon(Icons.cell_tower),
-              title: const Text('Base Station Client'),
+              leading: const Icon(Icons.sensors),
+              title: const Text('GNSS & NTRIP Configuration'),
+              subtitle: const Text('Receiver, base station and diagnostics'),
               onTap: () => closeAnd(_openGnssSheet),
             ),
             const Divider(color: Colors.white24),
-            _drawerHeader('Record'),
+            _drawerHeader('Field Data Capture'),
             ListTile(
               leading: const Icon(Icons.polyline),
-              title: const Text('Feature'),
+              title: const Text('Record Feature'),
               onTap: () => closeAnd(_showFeatureDialog),
             ),
             ListTile(
-              leading: const Icon(Icons.timeline),
-              title: const Text('Track'),
+              leading: const Icon(Icons.route),
+              title: const Text('Track Log'),
               onTap: () => closeAnd(_showTrackDrawerSheet),
             ),
             ListTile(
-              leading: const Icon(Icons.photo_camera),
-              title: const Text('Photo'),
+              leading: const Icon(Icons.add_a_photo_outlined),
+              title: const Text('Geotagged Photo'),
               onTap: () => closeAnd(_captureGeotaggedPhoto),
             ),
             const Divider(color: Colors.white24),
-            _drawerHeader('Import'),
+            _drawerHeader('Import & Export'),
             ListTile(
               leading: const Icon(Icons.file_open),
-              title: const Text('Any Supported File (Auto-Detect)'),
+              title: const Text('Import Survey Data'),
+              subtitle: const Text('Automatic file type detection'),
               onTap: () => closeAnd(_importProjectFile),
             ),
-            const Divider(color: Colors.white24),
-            _drawerHeader('Share Project'),
             ListTile(
               leading: const Icon(Icons.share),
               title: const Text('Share Project'),
               onTap: () => closeAnd(_shareProject),
             ),
             ListTile(
-              leading: const Icon(Icons.save_alt),
+              leading: const Icon(Icons.file_download_outlined),
               title: const Text('Export Project'),
               onTap: () => closeAnd(_showExportProjectDialog),
             ),
             const Divider(color: Colors.white24),
-            _drawerHeader('Settings'),
-            ListTile(
-              leading: const Icon(Icons.straighten),
-              title: const Text('Units'),
-              onTap: () => closeAnd(_showUnitsDialog),
-            ),
-            ValueListenableBuilder<bool>(
-              valueListenable: SurveyTheme.sunlightMode,
-              builder: (_, isSun, __) => ListTile(
-                leading: Icon(
-                  isSun ? Icons.dark_mode : Icons.wb_sunny,
-                  color: isSun ? Colors.indigo : Colors.amber,
-                ),
-                title: Text(isSun ? 'Tactical Dark Mode' : 'Sunlight Day Mode'),
-                subtitle: Text(isSun
-                    ? 'High-contrast white screen active'
-                    : 'Switch to glare-free outdoor screen'),
-                onTap: () => closeAnd(() {
-                  SurveyTheme.sunlightMode.value = !isSun;
-                }),
-              ),
-            ),
+            _drawerHeader('AI & Information'),
             ListTile(
               leading: const Icon(Icons.auto_awesome, color: SurveyTheme.cyan),
-              title: const Text('AI Copilot & Cloud Key'),
-              subtitle: Text(SurveySettings.aiCloudEnabled &&
-                      SurveySettings.aiApiKey.isNotEmpty
-                  ? 'Cloud AI Active (${SurveySettings.aiCloudModel})'
-                  : 'Offline Copilot Active • Tap to set API Key'),
+              title: const Text('AI Field Copilot'),
+              subtitle: Text(
+                SurveySettings.aiCloudEnabled &&
+                        SurveySettings.aiApiKey.isNotEmpty
+                    ? 'Cloud AI Active'
+                    : 'Offline Copilot Active',
+              ),
               onTap: () => closeAnd(_showAiSettingsDialog),
             ),
             ListTile(
-              leading: const Icon(Icons.business),
-              title: const Text('Company Name'),
+              leading: const Icon(Icons.business_outlined),
+              title: const Text('Company Information'),
               subtitle: Text(_companyName),
               onTap: () => closeAnd(_showCompanyName),
             ),
             ListTile(
               leading: const Icon(Icons.info_outline),
-              title: const Text('About'),
-              subtitle: const Text('M.F PLUS RTK Survey v2.4 (UTM 45N)'),
+              title: const Text('About M.F PLUS'),
+              subtitle: const Text('RTK GNSS Land Survey • Version 2.4'),
               onTap: () => closeAnd(_showAbout),
             ),
           ],
@@ -8952,65 +8933,99 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
             child: Row(
               children: [
-                _dockButton(Icons.route, 'Measure', _openMeasureSheet),
-                _dockButton(Icons.near_me, 'Navigate', () {
+                _dockButton(Icons.straighten, 'Measure', _openMeasureSheet),
+                _dockButton(Icons.navigation, 'Stakeout', () {
                   if (_savedPoints.isEmpty) {
-                    _toast('Tap any plot corner on map or save a point first');
+                    _toast('No saved survey points available for stakeout');
                   } else {
                     _openPointsDatabase(pickForStakeout: true);
                   }
                 }),
-                _dockButton(Icons.pin_drop, 'Mark Pt', _recordCurrentPoint,
-                    primary: true),
-                _dockButton(Icons.map, 'Files', _openImportChooser),
-                _dockButton(Icons.grid_view, 'Tools', _openMenuSheet),
+                _dockButton(
+                  Icons.add_location_alt,
+                  'Record Point',
+                  _recordCurrentPoint,
+                  primary: true,
+                ),
+                _dockButton(Icons.folder_open, 'Import', _openImportChooser),
+                _dockButton(Icons.grid_view_rounded, 'Tools', _openMenuSheet),
               ],
             ),
           ),
         ),
       );
 
-  Widget _dockButton(IconData icon, String label, VoidCallback onTap,
-      {bool primary = false}) {
+  Widget _dockButton(
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    bool primary = false,
+  }) {
     final isActive = !primary && _dockActiveLabel == label;
-    final fg = isActive ? SurveyTheme.cyan : SurveyTheme.textSecondary;
+    final foreground = isActive ? SurveyTheme.cyan : SurveyTheme.textSecondary;
+
     return Expanded(
       child: Semantics(
         button: true,
         label: label,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () {
-            setState(() => _dockActiveLabel = label);
-            onTap();
-          },
-          child: SizedBox(
-            height: 66,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: primary ? 64 : 52,
-                  height: primary ? 44 : 32,
-                  decoration: BoxDecoration(
-                    color: primary
-                        ? SurveyTheme.cyan
-                        : (isActive ? SurveyTheme.cyanSoft : null),
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: Icon(icon,
-                      size: primary ? 28 : 24,
-                      color: primary ? Colors.black : fg),
+        child: Tooltip(
+          message: label,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () {
+                setState(() => _dockActiveLabel = label);
+                onTap();
+              },
+              child: SizedBox(
+                height: 68,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      width: primary ? 58 : 46,
+                      height: primary ? 42 : 34,
+                      decoration: BoxDecoration(
+                        color: primary
+                            ? SurveyTheme.cyan
+                            : isActive
+                                ? SurveyTheme.cyanSoft
+                                : Colors.transparent,
+                        borderRadius: BorderRadius.circular(13),
+                        border: primary
+                            ? null
+                            : Border.all(
+                                color: isActive
+                                    ? SurveyTheme.cyan.withOpacity(0.5)
+                                    : Colors.transparent,
+                              ),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: primary ? 27 : 23,
+                        color: primary ? Colors.black : foreground,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: primary ? SurveyTheme.cyan : foreground,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                FittedBox(
-                  child: Text(label,
-                      style: TextStyle(
-                          color: primary ? SurveyTheme.cyan : fg,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700)),
-                ),
-              ],
+              ),
             ),
           ),
         ),
