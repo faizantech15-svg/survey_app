@@ -338,12 +338,33 @@ class HybridKhesraOcr {
       return const <HybridOcrHit>[];
     }
 
+    final sourceFile =
+        layer.sourcePath.isNotEmpty ? File(layer.sourcePath) : null;
+    var sourceStamp = '';
+    if (sourceFile != null) {
+      try {
+        if (await sourceFile.exists()) {
+          final stat = await sourceFile.stat();
+          sourceStamp = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
+        }
+      } catch (_) {}
+    }
     final cacheKey = Object.hash(
       layer.id,
       layer.kind,
       layer.sourcePath,
+      sourceStamp,
       layer.imageBounds?.south,
+      layer.imageBounds?.north,
       layer.imageBounds?.west,
+      layer.imageBounds?.east,
+      layer.imageTopLeft?.latitude,
+      layer.imageTopLeft?.longitude,
+      layer.imageBottomLeft?.latitude,
+      layer.imageBottomLeft?.longitude,
+      layer.imageBottomRight?.latitude,
+      layer.imageBottomRight?.longitude,
+      layer.tiles?.minZoom,
       layer.tiles?.maxZoom,
     );
     final cached = _layerCache[cacheKey];
@@ -453,27 +474,44 @@ class HybridKhesraOcr {
         for (var scriptIdx = 0; scriptIdx < 2; scriptIdx++) {
           for (final block in recResults[scriptIdx].blocks) {
             for (final line in block.lines) {
-              final tokens = _extractPlotTokensFromMlText(line.text);
-              if (tokens.isEmpty) continue;
-              final lineBox = line.boundingBox;
-              final lineWidth = math.max(1.0, lineBox.width).toDouble();
-              for (final token in tokens) {
-                // Approximate each token's horizontal centre within the OCR
-                // line. This is materially better than assigning every token
-                // on a multi-label line to the same map coordinate.
-                final charCount = math.max(1, line.text.length).toDouble();
-                final fraction = (token.start + token.end) / (2 * charCount);
-                final px =
-                    crop.left + (lineBox.left + lineWidth * fraction) * sx;
-                final py = crop.top + lineBox.center.dy * sy;
-                final ll = _imagePixelToLatLng(layer, px, py, imgW, imgH);
-                if (ll == null) continue;
-                hits.add(HybridOcrHit(
-                  rawText: token.raw,
-                  normalizedDigits: token.norm,
-                  latLng: ll,
-                  confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
-                ));
+              // Prefer ML Kit element boxes: a line may contain multiple
+              // plot labels at different map positions.
+              final elements = line.elements;
+              if (elements.isNotEmpty) {
+                for (final element in elements) {
+                  final tokens = _extractPlotTokensFromMlText(element.text);
+                  for (final token in tokens) {
+                    final box = element.boundingBox;
+                    final px = crop.left + box.center.dx * sx;
+                    final py = crop.top + box.center.dy * sy;
+                    final ll = _imagePixelToLatLng(layer, px, py, imgW, imgH);
+                    if (ll == null) continue;
+                    hits.add(HybridOcrHit(
+                      rawText: token.raw,
+                      normalizedDigits: token.norm,
+                      latLng: ll,
+                      confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
+                    ));
+                  }
+                }
+              } else {
+                final tokens = _extractPlotTokensFromMlText(line.text);
+                if (tokens.isEmpty) continue;
+                final box = line.boundingBox;
+                for (final token in tokens) {
+                  final fraction = (token.start + token.end) /
+                      (2 * math.max(1, line.text.length));
+                  final px = crop.left + (box.left + box.width * fraction) * sx;
+                  final py = crop.top + box.center.dy * sy;
+                  final ll = _imagePixelToLatLng(layer, px, py, imgW, imgH);
+                  if (ll == null) continue;
+                  hits.add(HybridOcrHit(
+                    rawText: token.raw,
+                    normalizedDigits: token.norm,
+                    latLng: ll,
+                    confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
+                  ));
+                }
               }
             }
           }
@@ -563,7 +601,7 @@ class HybridKhesraOcr {
     final z = mbt.maxZoom;
     final rows = await mbt.db.rawQuery(
       'SELECT tile_column, tile_row, tile_data FROM tiles '
-      'WHERE zoom_level = ? ORDER BY tile_column, tile_row LIMIT 80',
+      'WHERE zoom_level = ? ORDER BY tile_column, tile_row LIMIT 1200',
       [z],
     );
     if (rows.isEmpty) return const <HybridOcrHit>[];
@@ -620,19 +658,44 @@ class HybridKhesraOcr {
           for (var scriptIdx = 0; scriptIdx < 2; scriptIdx++) {
             for (final block in recResults[scriptIdx].blocks) {
               for (final line in block.lines) {
-                final parsed = _extractPlotFromMlText(line.text);
-                if (parsed == null) continue;
-                final u =
-                    (line.boundingBox.center.dx / renderW).clamp(0.0, 1.0);
-                final v =
-                    (line.boundingBox.center.dy / renderH).clamp(0.0, 1.0);
-                final ll = _webMercatorTileUvToLatLng(z, tx, xyzY, u, v);
-                hits.add(HybridOcrHit(
-                  rawText: parsed.raw,
-                  normalizedDigits: parsed.norm,
-                  latLng: ll,
-                  confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
-                ));
+                final elements = line.elements;
+                if (elements.isNotEmpty) {
+                  for (final element in elements) {
+                    final tokens = _extractPlotTokensFromMlText(element.text);
+                    for (final token in tokens) {
+                      final u = (element.boundingBox.center.dx / renderW)
+                          .clamp(0.0, 1.0);
+                      final v = (element.boundingBox.center.dy / renderH)
+                          .clamp(0.0, 1.0);
+                      final ll = _webMercatorTileUvToLatLng(z, tx, xyzY, u, v);
+                      hits.add(HybridOcrHit(
+                        rawText: token.raw,
+                        normalizedDigits: token.norm,
+                        latLng: ll,
+                        confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
+                      ));
+                    }
+                  }
+                } else {
+                  final tokens = _extractPlotTokensFromMlText(line.text);
+                  for (final token in tokens) {
+                    final fraction = (token.start + token.end) /
+                        (2 * math.max(1, line.text.length));
+                    final u = ((line.boundingBox.left +
+                                line.boundingBox.width * fraction) /
+                            renderW)
+                        .clamp(0.0, 1.0);
+                    final v =
+                        (line.boundingBox.center.dy / renderH).clamp(0.0, 1.0);
+                    final ll = _webMercatorTileUvToLatLng(z, tx, xyzY, u, v);
+                    hits.add(HybridOcrHit(
+                      rawText: token.raw,
+                      normalizedDigits: token.norm,
+                      latLng: ll,
+                      confidence: (line.confidence ?? 0.80).clamp(0.4, 0.99),
+                    ));
+                  }
+                }
               }
             }
           }
