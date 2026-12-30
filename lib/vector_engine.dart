@@ -3722,16 +3722,27 @@ void _parseKmlCoordsBytes(Uint8List b, int start, int end, _F64Buf out) {
 // ---------------------------------------------------------------------------
 
 CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
-  if (bytes.length <= 300 * 1024 * 1024) {
-    bytes = expandDxf(bytes);
-  } // blocks, MINSERT, bulges, INSUNITS
-  if (bytes.length > 22 &&
+  // Reject binary CAD formats before the ASCII DXF expander scans the file.
+  final dwgVersion = detectBinaryDwgVersion(bytes);
+  if (dwgVersion != null) {
+    throw FormatException(
+      'Binary DWG detected ($dwgVersion). '
+      'This version cannot be decoded directly yet. '
+      'Open the drawing in a CAD application and export it as ASCII DXF.',
+    );
+  }
+
+  if (bytes.length >= 22 &&
       utf8.decode(bytes.sublist(0, 22), allowMalformed: true) ==
           'AutoCAD Binary DXF\r\n') {
     throw const FormatException(
-      'Binary DXF is not supported. Save as ASCII DXF.',
+      'Binary DXF is not supported. Export or save the drawing as ASCII DXF.',
     );
   }
+
+  if (bytes.length <= 300 * 1024 * 1024) {
+    bytes = expandDxf(bytes);
+  } // blocks, MINSERT, bulges, INSUNITS
 
   final rawVerts = _F64Buf(16384);
   final rawStarts = _I32Buf(4096);
