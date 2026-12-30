@@ -9111,11 +9111,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final keyCtrl = TextEditingController(text: SurveySettings.aiApiKey);
     var obscure = true;
     const models = <String>[
-      'claude-haiku-5-5',
-      'claude-sonnet-4-6',
-      'gemini-2.5-flash',
+      'gemini-3.5-flash-lite',
     ];
-    if (!models.contains(model)) model = models.first;
+    if (!models.contains(model)) {
+      model = SurveySettings.defaultGeminiModel;
+    }
 
     await showDialog<void>(
       context: context,
@@ -9173,8 +9173,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     controller: keyCtrl,
                     obscureText: obscure,
                     decoration: InputDecoration(
-                      labelText: 'API Key (Android Keystore)',
-                      hintText: 'sk-ant-... or AIza...',
+                      labelText: 'Google AI Studio API Key (Android Keystore)',
+                      hintText: 'AIza...',
                       suffixIcon: IconButton(
                         icon: Icon(
                             obscure ? Icons.visibility : Icons.visibility_off),

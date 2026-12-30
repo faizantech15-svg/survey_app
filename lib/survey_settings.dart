@@ -108,7 +108,12 @@ class SurveySettings {
             (legacy == null || legacy.isEmpty || secureKeyAvailable));
   }
 
-  static String aiCloudModel = 'claude-haiku-5-5';
+  // Google AI Studio Free-tier model.
+  static const String defaultGeminiModel = 'gemini-3.5-flash-lite';
+  static const List<String> geminiModelFallbacks = [
+    'gemini-3.5-flash-lite',
+  ];
+  static String aiCloudModel = defaultGeminiModel;
 
   static String get zoneLabel => '${zone}N';
   static double get centralMeridianDeg => (zone - 1) * 6.0 - 180.0 + 3.0;

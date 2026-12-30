@@ -715,16 +715,14 @@ class CloudAnswerResult {
 
 List<String> _geminiModelCandidates() {
   final configured = SurveySettings.aiCloudModel.trim();
-  final list = <String>[
-    if (configured.startsWith('gemini-')) configured,
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-2.0-flash',
-  ];
-  final seen = <String>{};
+  final allowed = SurveySettings.geminiModelFallbacks;
+  final selected = allowed.contains(configured)
+      ? configured
+      : SurveySettings.defaultGeminiModel;
   return [
-    for (final m in list)
-      if (seen.add(m)) m,
+    selected,
+    for (final model in allowed)
+      if (model != selected) model,
   ];
 }
 

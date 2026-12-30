@@ -1514,6 +1514,27 @@ class SurveyAudit {
 // Optional cloud AI (opt-in: needs API key in Settings -> AI Co-Pilot)
 // Only the diagnostic text is sent — never coordinates or project data.
 // ---------------------------------------------------------------------------
+String _safeSurveyCloudError(int statusCode, String body, String apiKey) {
+  var message = '';
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is Map) {
+      final error = decoded['error'];
+      if (error is Map && error['message'] is String) {
+        message = (error['message'] as String).trim();
+      }
+    }
+  } catch (_) {}
+  if (apiKey.isNotEmpty) {
+    message = message.replaceAll(apiKey, '[redacted]');
+  }
+  message = message.replaceAll(RegExp(r'[\\r\\n\\t]+'), ' ').trim();
+  if (message.length > 180) {
+    message = '${message.substring(0, 180)}…';
+  }
+  return message.isEmpty ? 'HTTP $statusCode' : 'HTTP $statusCode: $message';
+}
+
 class SurveyCloudAi {
   const SurveyCloudAi._();
 
@@ -1544,7 +1565,9 @@ class SurveyCloudAi {
       final HttpClientRequest req;
       final List<int> body;
       if (isGemini) {
-        final model = cfg.startsWith('gemini-') ? cfg : 'gemini-2.5-flash';
+        final model = SurveySettings.geminiModelFallbacks.contains(cfg)
+            ? cfg
+            : SurveySettings.defaultGeminiModel;
         req = await client.postUrl(Uri.parse(
             'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent'));
         req.headers.set('content-type', 'application/json');
@@ -1608,7 +1631,7 @@ class SurveyCloudAi {
       }).timeout(const Duration(seconds: 15));
       final text = utf8.decode(responseBytes.takeBytes());
       if (resp.statusCode != 200) {
-        return 'Cloud AI error ${resp.statusCode}';
+        return 'Gemini API error: ${_safeSurveyCloudError(resp.statusCode, text, key)}';
       }
       final j = jsonDecode(text);
       if (j is Map) {
