@@ -99,7 +99,7 @@ class SurveyReportGenerator {
     final isMapParcel =
         statuses.isNotEmpty && statuses.every((s) => s.toUpperCase() == 'PLOT');
     final fixedCount =
-        statuses.where((s) => s.toUpperCase().contains('FIX')).length;
+        statuses.where((s) => s.trim().toUpperCase() == 'FIXED').length;
     if (points.isNotEmpty) {
       if (isMapParcel) {
         buf.writeln(hi
@@ -486,7 +486,8 @@ class SurveyReportGenerator {
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
     final isMap =
         statuses.isNotEmpty && statuses.every((s) => s.toUpperCase() == 'PLOT');
-    final fixed = statuses.where((s) => s.toUpperCase().contains('FIX')).length;
+    final fixed =
+        statuses.where((s) => s.trim().toUpperCase() == 'FIXED').length;
 
     final projectLine = await _pdfText(
       'Project: ${projectName.replaceAll(RegExp(r'[—–]'), '-')}',

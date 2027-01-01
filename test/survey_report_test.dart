@@ -8,6 +8,19 @@ import 'package:survey_app/survey_report.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('report counts only exact FIXED statuses', () {
+    final report = SurveyReportGenerator.buildReport(
+      projectName: 'Test',
+      points: const [LatLng(25.88, 86.60)],
+      names: const ['P1'],
+      remarks: const [],
+      statuses: const ['FIXED', 'NOT FIXED', 'FLOAT', 'FIX?'],
+      areaUnitLabel: 'Katha',
+      katthaSqFt: 1901.83,
+    );
+    expect(report, contains('1 / 1'));
+  });
+
   test('buildPdfBytes generates valid 1-page A4 amin parcha PDF', () async {
     final pts = [
       const LatLng(25.8800, 86.6000),

@@ -9,6 +9,8 @@ import 'cogo_tools.dart' show En;
 import 'nmea.dart';
 import 'units.dart';
 
+String lineStakeoutSide(double offset) => offset > 0 ? "left" : "right";
+
 class LineStakeoutPage extends StatefulWidget {
   const LineStakeoutPage(
       {super.key,
@@ -112,7 +114,7 @@ class _LineStakeoutState extends State<LineStakeoutPage> {
     if (c.s > c.len + 0.1) return 'Past end point';
     final d = c.off.abs();
     if (d <= 0.03) return 'On line';
-    return 'Move ${c.off > 0 ? 'right' : 'left'} ${d.toStringAsFixed(d < 1 ? 2 : 1)} meters';
+    return 'Move ${lineStakeoutSide(c.off)} ${d.toStringAsFixed(d < 1 ? 2 : 1)} meters';
   }
 
   Future<void> _choose(bool isA) async {
@@ -200,8 +202,8 @@ class _LineStakeoutState extends State<LineStakeoutPage> {
               c.off.abs() <= 0.03
                   ? 'ON LINE  ${c.off.abs().toStringAsFixed(3)} m'
                   : c.off > 0
-                      ? 'MOVE RIGHT ${c.off.toStringAsFixed(2)} m  →'
-                      : '←  MOVE LEFT ${(-c.off).toStringAsFixed(2)} m',
+                      ? 'MOVE LEFT ${c.off.toStringAsFixed(2)} m  →'
+                      : 'MOVE RIGHT ${(-c.off).toStringAsFixed(2)} m  →',
               textAlign: TextAlign.center,
               style: big),
           const Text('Left / right as you face B', textAlign: TextAlign.center),
