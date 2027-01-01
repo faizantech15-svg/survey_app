@@ -46,8 +46,7 @@ String? resolveKhesraReading({
   for (var i = 0; i < vector.length; i++) {
     if (vector[i] != devanagari[i]) diff++;
   }
-  return diff == 1 && (devanagariConfidence ?? 0) >= 0.8 ? devanagari
-      : strong;
+  return diff == 1 && (devanagariConfidence ?? 0) >= 0.8 ? devanagari : strong;
 }
 
 VectorGlyphLocalHit _withDigits(VectorGlyphLocalHit h, String digits) =>
