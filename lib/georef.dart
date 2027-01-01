@@ -88,6 +88,13 @@ GeorefTransform? fitGeorefTransform(
   List<GcpSample> points, {
   GeorefModel? model,
 }) {
+  final fit = _fitModel(points, model);
+  if (fit != null || model != null) return fit;
+  // Automatic mode: if the higher model is rejected, fall back to Helmert.
+  return _fitModel(points, GeorefModel.helmert);
+}
+
+GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
   if (points.length < 2 ||
       points.any((p) =>
           !p.x.isFinite || !p.y.isFinite || !p.e.isFinite || !p.n.isFinite)) {

@@ -39,6 +39,27 @@ void main() {
     expectField(t, affine, 25, -40);
   });
 
+  test('automatic fit falls back to Helmert when affine is rejected', () {
+    const List<GcpSample> pins = [
+      (x: 0, y: 0, e: 0, n: 0),
+      (x: 100, y: 0, e: 100, n: 0),
+      (x: 0, y: 100, e: 0, n: 120),
+    ];
+    final t = fitGeorefTransform(pins)!;
+    expect(t.model, GeorefModel.helmert);
+    expect(t.rms, greaterThan(1));
+    expect(fitGeorefTransform(pins, model: GeorefModel.affine), isNull);
+  });
+
+  test('automatic fit handles pins on a straight line', () {
+    const List<GcpSample> pins = [
+      (x: 0, y: 0, e: 0, n: 0),
+      (x: 50, y: 0, e: 50, n: 0),
+      (x: 100, y: 0, e: 100, n: 0),
+    ];
+    expect(fitGeorefTransform(pins)!.model, GeorefModel.helmert);
+  });
+
   test('grid fits second order polynomial', () {
     final t = fitGeorefTransform(samples(quad, grid))!;
     expect(t.model, GeorefModel.polynomial2);
