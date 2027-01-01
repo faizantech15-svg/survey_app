@@ -8381,7 +8381,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                               ListTile(
                                 dense: true,
                                 leading: const Icon(Icons.auto_awesome),
-                                title: Text('खेसरा ${place.raw} (${place.digits})'),
+                                title: Text(
+                                    'खेसरा ${place.raw} (${place.digits})'),
                                 subtitle: const Text('AI Vision ≈ संभावित'),
                                 onTap: () => jumpToAi(ctx, place),
                               ),

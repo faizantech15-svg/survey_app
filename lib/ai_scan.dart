@@ -24,7 +24,9 @@ class AiScanPlace {
   final LatLng at;
 }
 
-String asciiDigits(String text) => String.fromCharCodes(text.trim().codeUnits
+String asciiDigits(String text) => String.fromCharCodes(text
+    .trim()
+    .codeUnits
     .map((c) => c >= 0x0966 && c <= 0x096F ? c - 0x0966 + 48 : c));
 
 List<AiScanHit> parseAiScan(String text) {
