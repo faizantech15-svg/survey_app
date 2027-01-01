@@ -3786,8 +3786,13 @@ class MapPageState extends State<MapPage> {
       final boundary = _mapCaptureKey.currentContext?.findRenderObject()
           as RenderRepaintBoundary?;
       if (boundary == null) return null;
-      final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 2.0;
-      final image = await boundary.toImage(pixelRatio: dpr.clamp(1.0, 2.0));
+      final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.5;
+      final size = boundary.size;
+      final maxSide = size.width > size.height ? size.width : size.height;
+      final targetRatio =
+          maxSide > 0 ? (1024.0 / maxSide).clamp(0.75, 1.5) : 1.15;
+      final image = await boundary.toImage(
+          pixelRatio: dpr < targetRatio ? dpr.clamp(0.75, 1.5) : targetRatio);
       try {
         final bd = await image.toByteData(format: ui.ImageByteFormat.png);
         return bd?.buffer.asUint8List();

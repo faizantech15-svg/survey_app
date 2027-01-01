@@ -816,7 +816,9 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
       })}\nLOCAL RESULT: ${offlineAnswer(q, d).text}\n$history\nQuestion: $q';
 
   final imgB64 = mapSnapshotPng == null ? null : base64Encode(mapSnapshotPng);
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  final hasImage = imgB64 != null && imgB64.isNotEmpty;
+  final reqTimeout = Duration(seconds: hasImage ? 45 : 22);
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
 
   try {
     if (isGemini) {
@@ -851,7 +853,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
             }
           ],
         })));
-        final res = await req.close().timeout(const Duration(seconds: 20));
+        final res = await req.close().timeout(reqTimeout);
         final bodyBytes =
             await res.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
           if (b.length + chunk.length > 1024 * 1024) {
@@ -859,7 +861,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
           }
           b.add(chunk);
           return b;
-        }).timeout(const Duration(seconds: 12));
+        }).timeout(reqTimeout);
         lastStatus = res.statusCode;
         final responseBody =
             utf8.decode(bodyBytes.takeBytes(), allowMalformed: true);

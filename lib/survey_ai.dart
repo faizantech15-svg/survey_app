@@ -1642,7 +1642,7 @@ class SurveyCloudAi {
       }
       req.contentLength = body.length;
       req.add(body);
-      final resp = await req.close().timeout(const Duration(seconds: 15));
+      final resp = await req.close().timeout(const Duration(seconds: 30));
       final responseBytes =
           await resp.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
         if (b.length + chunk.length > 1024 * 1024) {
@@ -1650,7 +1650,7 @@ class SurveyCloudAi {
         }
         b.add(chunk);
         return b;
-      }).timeout(const Duration(seconds: 15));
+      }).timeout(const Duration(seconds: 30));
       final text = utf8.decode(responseBytes.takeBytes());
       if (resp.statusCode != 200) {
         return 'Cloud AI API error: ${_safeSurveyCloudError(resp.statusCode, text, key)}';
