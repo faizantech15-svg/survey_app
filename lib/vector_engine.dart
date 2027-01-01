@@ -88,6 +88,8 @@ class CompactVectorDataset {
     required this.isLocal,
     required this.coordSystem,
     required this.rawVertexCount,
+    this.lineZ,
+    this.pointZ,
     this.importWarnings = const <String>[],
   });
 
@@ -121,6 +123,11 @@ class CompactVectorDataset {
   final bool isLocal;
   final String coordSystem; // 'WGS84', 'UTM45N', 'LOCAL'
   final int rawVertexCount;
+
+  /// Elevation per lod0 vertex and per point; NaN = unknown. Null when the
+  /// source file had none at all.
+  final Float64List? lineZ;
+  final Float64List? pointZ;
 
   /// Set when the last plot trace could not be completed reliably.
   String? plotWarning;
@@ -842,6 +849,8 @@ class CompactVectorDataset {
       isLocal: false,
       coordSystem: 'GEOREF',
       rawVertexCount: rawVertexCount,
+      lineZ: lineZ,
+      pointZ: pointZ,
     );
   }
 
@@ -875,6 +884,8 @@ class CompactVectorDataset {
         'isLocal': isLocal,
         'coordSystem': coordSystem,
         'rawVertexCount': rawVertexCount,
+        'lineZ': lineZ,
+        'pointZ': pointZ,
         'importWarnings': importWarnings,
       };
 
@@ -927,6 +938,8 @@ class CompactVectorDataset {
       isLocal: m['isLocal']! as bool,
       coordSystem: m['coordSystem']! as String,
       rawVertexCount: m['rawVertexCount']! as int,
+      lineZ: m['lineZ'] as Float64List?,
+      pointZ: m['pointZ'] as Float64List?,
       importWarnings:
           (m['importWarnings'] as List?)?.cast<String>() ?? const <String>[],
     );
@@ -2172,6 +2185,15 @@ class _F64Buf {
     _d[len++] = y;
   }
 
+  void add(double v) {
+    if (len == _d.length) {
+      final g = Float64List(math.max(_d.length * 2, len + 1));
+      g.setRange(0, len, _d);
+      _d = g;
+    }
+    _d[len++] = v;
+  }
+
   void addAll(Float64List src, int from, int to) {
     final n = to - from;
     if (n <= 0) return;
@@ -2259,7 +2281,11 @@ CompactVectorDataset _finalizeCompactDataset({
   required double maxX,
   required double maxY,
   List<String> importWarnings = const <String>[],
+  _F64Buf? vertZ,
+  _F64Buf? pointZ,
 }) {
+  Float64List? known(_F64Buf? z) =>
+      z != null && z._d.take(z.len).any((v) => v.isFinite) ? z.freeze() : null;
   final rawV = Float64List.sublistView(rawVerts._d, 0, rawVerts.len);
   final rawS = Int32List.sublistView(rawStarts._d, 0, rawStarts.len);
   final lineCount = rawS.length > 1 ? rawS.length - 1 : 0;
@@ -2506,6 +2532,8 @@ CompactVectorDataset _finalizeCompactDataset({
     maxY: maxY,
     isLocal: isLocal,
     coordSystem: coordSystem,
+    lineZ: known(vertZ),
+    pointZ: known(pointZ),
     rawVertexCount: rawVertexCount,
     importWarnings: importWarnings,
   );
@@ -2603,6 +2631,8 @@ CompactVectorDataset _finalizeCompactDataset({
   double maxX,
   double maxY,
   bool droppedOriginOutliers,
+  _F64Buf? vertZ,
+  _F64Buf? pointZ,
 }) _filterOriginOutliers({
   required _F64Buf rawVerts,
   required _I32Buf rawStarts,
@@ -2613,6 +2643,8 @@ CompactVectorDataset _finalizeCompactDataset({
   required _F64Buf labelCoords,
   required List<String> labelTexts,
   required _I32Buf labelColors,
+  _F64Buf? vertZ,
+  _F64Buf? pointZ,
 }) {
   bool nearOrigin(double x, double y) => x.abs() <= 1000.0 && y.abs() <= 1000.0;
   bool midBand(double x, double y) =>
@@ -2687,6 +2719,8 @@ CompactVectorDataset _finalizeCompactDataset({
       maxX: maxX,
       maxY: maxY,
       droppedOriginOutliers: false,
+      vertZ: vertZ,
+      pointZ: pointZ,
     );
   }
 
@@ -2694,6 +2728,8 @@ CompactVectorDataset _finalizeCompactDataset({
   final nS = _I32Buf(math.max(32, rawStarts.len));
   final nSt = _U16Buf(math.max(32, styleIds.len));
   final nCl = _U8Buf(math.max(32, closedFlags.len));
+  final nZ = vertZ == null ? null : _F64Buf(math.max(64, vertZ.len));
+  final nPZ = pointZ == null ? null : _F64Buf(math.max(32, pointZ.len));
   final lineCount = rawStarts.len > 1 ? rawStarts.len - 1 : 0;
   for (var i = 0; i < lineCount; i++) {
     final s = rawStarts._d[i], e = rawStarts._d[i + 1];
@@ -2711,6 +2747,7 @@ CompactVectorDataset _finalizeCompactDataset({
     for (var v = s; v < e; v++) {
       final x = rawVerts._d[v * 2], y = rawVerts._d[v * 2 + 1];
       nV.addPair(x, y);
+      nZ?.add(vertZ!._d[v]);
       visit(x, y);
     }
   }
@@ -2722,6 +2759,7 @@ CompactVectorDataset _finalizeCompactDataset({
     final x = pointCoords._d[i * 2], y = pointCoords._d[i * 2 + 1];
     if (nearOrigin(x, y)) continue;
     nP.addPair(x, y);
+    nPZ?.add(pointZ!._d[i]);
     nPSt.add(i < pointStyles.len ? pointStyles._d[i] : 0);
     visit(x, y);
   }
@@ -2753,6 +2791,8 @@ CompactVectorDataset _finalizeCompactDataset({
     maxX: maxX,
     maxY: maxY,
     droppedOriginOutliers: true,
+    vertZ: nZ,
+    pointZ: nPZ,
   );
 }
 
@@ -3750,8 +3790,9 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     );
   }
 
+  final skipped = <String, int>{};
   if (bytes.length <= 300 * 1024 * 1024) {
-    bytes = expandDxf(bytes);
+    bytes = expandDxf(bytes, skipped: skipped);
   } // blocks, MINSERT, bulges, INSUNITS
 
   final rawVerts = _F64Buf(16384);
@@ -3763,6 +3804,8 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
   final labelCoordsBuf = _F64Buf(256);
   final labelTexts = <String>[];
   final labelColorBuf = _I32Buf(128);
+  final vertZ = _F64Buf(8192);
+  final pointZ = _F64Buf(128);
 
   final styles = <VectorStyle>[
     const VectorStyle(argb: 0xFF00E5FF, strokeWidth: 1.25, name: '0'),
@@ -3839,7 +3882,7 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
   }
 
   String strAt(int s, int e) =>
-      utf8.decode(Uint8List.sublistView(bytes, s, e), allowMalformed: true);
+      decodeDxfText(Uint8List.sublistView(bytes, s, e));
 
   String section = '';
   bool inLayerTable = false;
@@ -3870,7 +3913,11 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
   String polyLayer = '0';
   int polyAci = 0;
   int polyTrueColor = 0;
-  StringBuffer? textBuf;
+  // Bytes, not strings: an MTEXT chunk may end inside a UTF-8 character.
+  BytesBuilder? textBuf;
+  var z30 = double.nan, z31 = double.nan, z38 = double.nan;
+  var polyElevation = double.nan;
+  final polyZ = _F64Buf(32);
 
   // HATCH boundary-path state
   bool hatchInLoops = false;
@@ -4032,6 +4079,13 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     hatchLoopPts.len = 0;
   }
 
+  // One elevation per vertex added so far.
+  void padZ(double z) {
+    while (vertZ.len < rawVerts.len ~/ 2) {
+      vertZ.add(z);
+    }
+  }
+
   void flushEntity() {
     if (curType.isEmpty) return;
 
@@ -4054,12 +4108,16 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     // Skip Paper Space (67 == 1) and off/frozen layers (62 < 0 or 70 & 1).
     if (curType == 'VERTEX' || curType == 'SEQEND') {
       if (polySkip) {
-        if (curType == 'SEQEND') polyPts.len = 0;
+        if (curType == 'SEQEND') {
+          polyPts.len = 0;
+          polyZ.len = 0;
+        }
         return;
       }
     } else if (curSpace == 1 || hiddenLayers.contains(curLayer) || curAci < 0) {
       if (curType == 'POLYLINE') {
         polyPts.len = 0;
+        polyZ.len = 0;
         polySkip = true;
       }
       return;
@@ -4073,6 +4131,8 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
         closedFlagsBuf.add(0);
         rawVerts.addPair(x10, y20);
         rawVerts.addPair(x11, y21);
+        vertZ.add(z30);
+        vertZ.add(z31);
         visitBounds(x10, y20);
         visitBounds(x11, y21);
       }
@@ -4104,8 +4164,14 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
       polyLayer = curLayer;
       polyAci = curAci;
       polyTrueColor = curTrueColor;
+      polyZ.len = 0;
+      polyElevation =
+          (curFlags & 8) == 0 && z30.isFinite && z30 != 0 ? z30 : double.nan;
     } else if (curType == 'VERTEX') {
-      if (has10 && has20) polyPts.addPair(x10, y20);
+      if (has10 && has20) {
+        polyPts.addPair(x10, y20);
+        polyZ.add(polyElevation.isFinite ? polyElevation : z30);
+      }
     } else if (curType == 'SEQEND') {
       final n = polyPts.len ~/ 2;
       if (n >= 2) {
@@ -4117,6 +4183,7 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
           final px = polyPts._d[k * 2];
           final py = polyPts._d[k * 2 + 1];
           rawVerts.addPair(px, py);
+          vertZ.add(polyZ._d[k]);
           visitBounds(px, py);
         }
         if (polyClosed &&
@@ -4124,9 +4191,11 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
             !_approxSame(polyPts._d[0], polyPts._d[1], polyPts._d[(n - 1) * 2],
                 polyPts._d[(n - 1) * 2 + 1])) {
           rawVerts.addPair(polyPts._d[0], polyPts._d[1]);
+          vertZ.add(polyZ._d[0]);
         }
       }
       polyPts.len = 0;
+      polyZ.len = 0;
     } else if (curType == 'CIRCLE') {
       if (has10 && has20 && has40 && r40 > 0) {
         addArcPts(x10, y20, r40, 0, 360,
@@ -4173,7 +4242,9 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
           visitBounds(x10, y20);
         }
       }
-      final rawText = textBuf == null ? '' : _cleanDxfLabel(textBuf.toString());
+      final rawText = textBuf == null
+          ? ''
+          : _cleanDxfLabel(decodeDxfText(textBuf.toBytes()));
       final label = (rawText.isEmpty || rawText == '<>')
           ? (has42 && p42.isFinite ? p42.toStringAsFixed(2) : '')
           : rawText;
@@ -4188,11 +4259,12 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
         final sIdx = getStyleIndex(curLayer, curAci, curTrueColor);
         pointCoordsBuf.addPair(x10, y20);
         pointStyleBuf.add(sIdx);
+        pointZ.add(z30);
         visitBounds(x10, y20);
       }
     } else if (curType == 'TEXT' || curType == 'MTEXT') {
       if (has10 && has20 && textBuf != null) {
-        final cleaned = _cleanDxfLabel(textBuf.toString());
+        final cleaned = _cleanDxfLabel(decodeDxfText(textBuf.toBytes()));
         if (cleaned.isNotEmpty) {
           final sIdx = getStyleIndex(curLayer, curAci, curTrueColor);
           labelCoordsBuf.addPair(x10, y20);
@@ -4244,6 +4316,14 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
 
     if (code == 0) {
       flushEntity();
+      padZ(switch (curType) {
+        'LWPOLYLINE' => z38,
+        'CIRCLE' || 'ARC' || 'ELLIPSE' => z30,
+        _ => double.nan,
+      });
+      z30 = double.nan;
+      z31 = double.nan;
+      z38 = double.nan;
       has10 = false;
       has20 = false;
       has11 = false;
@@ -4452,6 +4532,15 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
       }
 
       switch (code) {
+        case 30:
+          z30 = _parseAsciiDouble(bytes, vs, ve) ?? double.nan;
+          break;
+        case 31:
+          z31 = _parseAsciiDouble(bytes, vs, ve) ?? double.nan;
+          break;
+        case 38:
+          z38 = _parseAsciiDouble(bytes, vs, ve) ?? double.nan;
+          break;
         case 8:
           curLayer = strAt(vs, ve);
           break;
@@ -4585,13 +4674,15 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
           if (curType == 'TEXT' ||
               curType == 'MTEXT' ||
               curType == 'DIMENSION') {
-            (textBuf ??= StringBuffer()).write(strAt(vs, ve));
+            (textBuf ??= BytesBuilder())
+                .add(Uint8List.sublistView(bytes, vs, ve));
           }
           break;
       }
     }
   }
   flushEntity();
+  padZ(double.nan);
   rawStarts.add(rawVerts.len ~/ 2);
 
   if (rawStarts.len <= 1 && pointCoordsBuf.len == 0 && labelTexts.isEmpty) {
@@ -4608,6 +4699,8 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     labelCoords: labelCoordsBuf,
     labelTexts: labelTexts,
     labelColors: labelColorBuf,
+    vertZ: vertZ,
+    pointZ: pointZ,
   );
   final dVerts = clean.rawVerts;
   final dStarts = clean.rawStarts;
@@ -4634,6 +4727,10 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     if (clean.droppedOriginOutliers)
       'Filtered stray near-(0,0) outlier entities before CRS check.',
   ];
+  if (skipped.isNotEmpty) {
+    final list = [for (final e in skipped.entries) '${e.key} x${e.value}'];
+    warnings.add('Not shown from DXF blocks: ${list.join(', ')}');
+  }
   if (crs == 'LOCAL') {
     warnings.add(
         'DXF outside Bihar UTM 45N bounds — opening georeference alignment.');
@@ -4680,7 +4777,27 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     maxX: maxX,
     maxY: maxY,
     importWarnings: warnings,
+    vertZ: clean.vertZ,
+    pointZ: clean.pointZ,
   );
+}
+
+// Windows-1252 bytes 0x80-0x9F; the rest of the range matches Latin-1.
+const _cp1252High = '\u20AC\u0081\u201A\u0192\u201E\u2026\u2020\u2021'
+    '\u02C6\u2030\u0160\u2039\u0152\u008D\u017D\u008F\u0090\u2018'
+    '\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A'
+    '\u0153\u009D\u017E\u0178';
+
+/// DXF 2007+ text is UTF-8; older ANSI_1252 drawings are read as such.
+String decodeDxfText(Uint8List bytes) {
+  try {
+    return utf8.decode(bytes);
+  } on FormatException {
+    return String.fromCharCodes([
+      for (final b in bytes)
+        b >= 0x80 && b <= 0x9F ? _cp1252High.codeUnitAt(b - 0x80) : b
+    ]);
+  }
 }
 
 String _cleanDxfLabel(String value) => value

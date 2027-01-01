@@ -186,7 +186,7 @@ class _AveragingDialogState extends State<AveragingDialog> {
                     final ll = SurveyUnits.utmToLatLon(_n, _e);
                     final validAlts = _s.where((x) => x[2].isFinite).toList();
                     final alt = validAlts.isEmpty
-                        ? 0.0
+                        ? double.nan // unknown
                         : validAlts.fold(0.0, (a, x) => a + x[2]) /
                             validAlts.length;
                     Navigator.pop(context, <double>[ll[0], ll[1], alt]);

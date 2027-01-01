@@ -13,11 +13,11 @@ typedef DxfLine = ({List<LatLng> pts, bool closed});
 String buildDxf({
   required List<LatLng> points,
   required List<String> names,
-  required List<double> alts,
+  required List<double?> alts,
   List<String> remarks = const [],
   required List<DxfLine> boundaries,
   required List<LatLng> track,
-  List<double> trackAlts = const [],
+  List<double?> trackAlts = const [],
 }) {
   final sb = StringBuffer();
   final all = <LatLng>[
@@ -54,10 +54,11 @@ String buildDxf({
             r'\U+' +
             lo.toRadixString(16).toUpperCase();
       }).join();
-  void xyz(double e, double n, double z) {
+  // An unknown elevation is left out, never written as a measured 0.000.
+  void xyz(double e, double n, double? z) {
     g(10, f(e));
     g(20, f(n));
-    g(30, f(z));
+    if (z != null && z.isFinite) g(30, f(z));
   }
 
   g(0, 'SECTION');
@@ -101,7 +102,8 @@ String buildDxf({
   g(2, 'ENTITIES');
   for (var i = 0; i < points.length; i++) {
     final p = En.of(points[i]);
-    final z = i < alts.length ? alts[i] : 0.0;
+    final raw = i < alts.length ? alts[i] : null;
+    final z = raw != null && raw.isFinite ? raw : null;
     final name = dxfText((i < names.length ? names[i] : 'P${i + 1}')
         .replaceAll(RegExp(r'[\r\n\x00-\x08\x0B\x0C\x0E-\x1F]'), ' '));
     g(0, 'POINT');
@@ -111,7 +113,7 @@ String buildDxf({
       name,
       'E ${p.e.toStringAsFixed(3)}',
       'N ${p.n.toStringAsFixed(3)}',
-      'Z ${z.toStringAsFixed(3)}',
+      if (z != null) 'Z ${z.toStringAsFixed(3)}',
     ];
     for (var k = 0; k < rows.length; k++) {
       g(0, 'TEXT');
@@ -134,9 +136,9 @@ String buildDxf({
     }
   }
   void poly(List<LatLng> pts, String layer, bool closed,
-      [List<double>? zList]) {
+      [List<double?>? zList]) {
     if (pts.length < 2) return;
-    final has3d = zList != null && zList.isNotEmpty;
+    final has3d = zList != null && zList.any((z) => z != null && z.isFinite);
     g(0, 'POLYLINE');
     g(8, layer);
     g(66, 1);
@@ -144,9 +146,7 @@ String buildDxf({
     g(70, (closed ? 1 : 0) | (has3d ? 8 : 0));
     for (var i = 0; i < pts.length; i++) {
       final p = En.of(pts[i]);
-      final z = (zList != null && i < zList.length && zList[i].isFinite)
-          ? zList[i]
-          : 0.0;
+      final z = (zList != null && i < zList.length) ? zList[i] : null;
       g(0, 'VERTEX');
       g(8, layer);
       xyz(p.e, p.n, z);
