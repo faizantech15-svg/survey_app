@@ -177,9 +177,14 @@ Future<Uint8List?> renderDxfOverviewPng(
     cancelled: () => false,
   );
   if (image == null) return null;
-  final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  return data?.buffer.asUint8List();
+  try {
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    return data?.buffer.asUint8List();
+  } finally {
+    // ui.Image owns a native image resource; release it even if PNG encoding
+    // throws or returns no ByteData.
+    image.dispose();
+  }
 }
 
 /// Plan view for 2-Point Georeferencing. During a gesture only cached bitmaps
@@ -214,6 +219,7 @@ class _DxfPlanViewState extends State<DxfPlanView> {
   double _dpr = 1.0;
   Timer? _idle;
   int _generation = 0;
+  int _overviewGeneration = 0;
 
   @override
   void initState() {
@@ -228,11 +234,34 @@ class _DxfPlanViewState extends State<DxfPlanView> {
       old.controller.removeListener(_schedule);
       widget.controller.addListener(_schedule);
     }
+
+    final datasetChanged = !identical(old.dataset, widget.dataset);
+    final viewportChanged = old.viewport != widget.viewport;
+    if (datasetChanged) {
+      // Cached ui.Images represent the old dataset and must not remain visible
+      // after the parent supplies a replacement drawing.
+      _generation++;
+      _overviewGeneration++;
+      _idle?.cancel();
+      _overview?.dispose();
+      _overview = null;
+      _detail?.dispose();
+      _detail = null;
+      _detailRect = Rect.zero;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_renderOverview());
+        _schedule();
+      });
+    } else if (viewportChanged) {
+      _schedule();
+    }
   }
 
   @override
   void dispose() {
     _generation++;
+    _overviewGeneration++;
     _idle?.cancel();
     widget.controller.removeListener(_schedule);
     _overview?.dispose();
@@ -248,16 +277,24 @@ class _DxfPlanViewState extends State<DxfPlanView> {
 
   Future<void> _renderOverview() async {
     final box = _box;
+    final dataset = widget.dataset;
+    final generation = ++_overviewGeneration;
     final image = await _renderRegion(
-      ds: widget.dataset,
-      fit: _Fit(widget.dataset.localBounds, box),
+      ds: dataset,
+      fit: _Fit(dataset.localBounds, box),
       region: Offset.zero & box,
       k: math.min(_dpr * 2, 2048 / math.max(box.longestSide, 1)),
       strokePx: 1.5,
-      cancelled: () => !mounted || box != _box,
+      cancelled: () => !mounted ||
+          box != _box ||
+          generation != _overviewGeneration ||
+          !identical(dataset, widget.dataset),
     );
     if (image == null) return;
-    if (!mounted || box != _box) {
+    if (!mounted ||
+        box != _box ||
+        generation != _overviewGeneration ||
+        !identical(dataset, widget.dataset)) {
       image.dispose();
       return;
     }
