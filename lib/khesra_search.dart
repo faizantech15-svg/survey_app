@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hybrid_khesra_ocr.dart';
 import 'map_page.dart';
+import 'symbol_digit_decoder.dart';
 import 'vector_glyph_ocr.dart';
 import 'vector_engine.dart';
 
@@ -640,6 +641,9 @@ class KhesraSearchEngine {
   }) =>
       _layersSignature(layers, currentGps: currentGps);
 
+  /// True when the last index was read exactly from digit outlines.
+  static bool _exactIndex = false;
+
   static String? _cachedAsyncSig;
   static List<KhesraMatch>? _cachedAsyncMatches;
   static String? _inFlightSig;
@@ -924,6 +928,7 @@ class KhesraSearchEngine {
   }) async {
     final rawItems = <_RawKhesraItem>[];
     final mauzaHeaders = <_MauzaHeader>[];
+    _exactIndex = false;
 
     for (final layer in layers) {
       if (!layer.visible) continue;
@@ -933,7 +938,13 @@ class KhesraSearchEngine {
 
       // Engine 2 + Engine 3: PCA Vector Glyph OCR + ML Kit Neural Verification.
       final cds = layer.compactDataset;
-      if (cds != null && cds.lod0.lineCount > 0) {
+      final exact = cds == null
+          ? const <VectorGlyphLocalHit>[]
+          : SymbolDigitDecoder.decode(cds);
+      if (exact.isNotEmpty) {
+        _exactIndex = true;
+        _addGlyphHits(layer, cds!, exact, rawItems);
+      } else if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
         final localHits = await VectorGlyphOcr.extractLocalHitsAsync(
           cds,
@@ -978,11 +989,13 @@ class KhesraSearchEngine {
 
     await loadLearnedCorrections();
     final deduped = _deduplicateRawItems(rawItems, radiusMeters: 6.0);
-    return _applyLearnedCorrections(_buildClusteredMatches(
+    final matches = _buildClusteredMatches(
       deduped,
       mauzaHeaders,
       currentGps: currentGps,
-    ));
+    );
+    // Old OCR corrections must not rewrite exactly decoded numbers.
+    return _exactIndex ? matches : _applyLearnedCorrections(matches);
   }
 
   /// Synchronous fallback (Engines 1 + 2).
@@ -992,13 +1005,20 @@ class KhesraSearchEngine {
   }) {
     final rawItems = <_RawKhesraItem>[];
     final mauzaHeaders = <_MauzaHeader>[];
+    _exactIndex = false;
 
     for (final layer in layers) {
       if (!layer.visible) continue;
       _collectExplicitTextItems(layer, rawItems, mauzaHeaders);
 
       final cds = layer.compactDataset;
-      if (cds != null && cds.lod0.lineCount > 0) {
+      final exact = cds == null
+          ? const <VectorGlyphLocalHit>[]
+          : SymbolDigitDecoder.decode(cds);
+      if (exact.isNotEmpty) {
+        _exactIndex = true;
+        _addGlyphHits(layer, cds!, exact, rawItems);
+      } else if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
         final glyphHits = VectorGlyphOcr.extractFromCompactDataset(
           cds,
@@ -1138,6 +1158,11 @@ class KhesraSearchEngine {
       if (y < minMy) minMy = y;
       if (y > maxMy) maxMy = y;
     }
+
+    // Numbering restarts in every Mauza, so copies of one number must fall
+    // in different Mauzas.
+    final repeated = _splitByRepeats(items, mx, my);
+    if (repeated != null) return repeated;
 
     // Large joined sheets: headers and number pockets over-split them.
     if (n > 800 && math.max(maxMx - minMx, maxMy - minMy) > 1200.0) {
@@ -1440,6 +1465,101 @@ class KhesraSearchEngine {
   }
 
   static const int _villageCount = 5;
+
+  static void _addGlyphHits(
+    MapLayer layer,
+    CompactVectorDataset cds,
+    List<VectorGlyphLocalHit> hits,
+    List<_RawKhesraItem> out,
+  ) {
+    for (final gh in VectorGlyphOcr.mapLocalHitsToResults(
+      cds,
+      hits,
+      localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),
+    )) {
+      out.add((
+        layer: layer,
+        text: gh.digits,
+        plotNum: gh.digits,
+        latLng: gh.latLng,
+        confidence: 1.0,
+      ));
+    }
+  }
+
+  /// k-means into [_villageCount] regions, with one copy of each number per
+  /// region. Returns null unless the sheet clearly repeats its numbering.
+  static List<int>? _splitByRepeats(
+    List<_RawKhesraItem> items,
+    List<double> mx,
+    List<double> my,
+  ) {
+    final n = items.length;
+    final same = <String, List<int>>{};
+    for (var i = 0; i < n; i++) {
+      (same[items[i].plotNum] ??= []).add(i);
+    }
+    if (n < 2000 || same.values.where((v) => v.length >= 3).length < 300) {
+      return null;
+    }
+    List<int>? best;
+    var bestCost = double.infinity;
+    for (var seed = 0; seed < 6; seed++) {
+      final random = math.Random(seed);
+      final picks = List<int>.generate(n, (i) => i)..shuffle(random);
+      final cx = [for (final i in picks.take(_villageCount)) mx[i]];
+      final cy = [for (final i in picks.take(_villageCount)) my[i]];
+      final labels = List<int>.filled(n, 0);
+      double dist(int i, int c) => math.sqrt((mx[i] - cx[c]) * (mx[i] - cx[c]) +
+          (my[i] - cy[c]) * (my[i] - cy[c]));
+      var cost = 0.0;
+      for (var round = 0; round < 30; round++) {
+        for (final members in same.values) {
+          final pairs = [
+            for (final i in members)
+              for (var c = 0; c < _villageCount; c++) (dist(i, c), i, c)
+          ]..sort((a, b) => a.$1.compareTo(b.$1));
+          final done = <int>{}, used = <int>{};
+          for (final (_, i, c) in pairs) {
+            if (done.contains(i) || used.contains(c)) continue;
+            labels[i] = c;
+            done.add(i);
+            used.add(c);
+          }
+          // More than five copies: the rest go to their nearest region.
+          for (final i in members) {
+            if (done.contains(i)) continue;
+            var near = 0;
+            for (var c = 1; c < _villageCount; c++) {
+              if (dist(i, c) < dist(i, near)) near = c;
+            }
+            labels[i] = near;
+          }
+        }
+        cost = 0;
+        final sx = List<double>.filled(_villageCount, 0);
+        final sy = List<double>.filled(_villageCount, 0);
+        final count = List<int>.filled(_villageCount, 0);
+        for (var i = 0; i < n; i++) {
+          final c = labels[i];
+          cost += dist(i, c);
+          sx[c] += mx[i];
+          sy[c] += my[i];
+          count[c]++;
+        }
+        for (var c = 0; c < _villageCount; c++) {
+          if (count[c] == 0) continue;
+          cx[c] = sx[c] / count[c];
+          cy[c] = sy[c] / count[c];
+        }
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = List<int>.from(labels);
+      }
+    }
+    return _renumberDense(best!);
+  }
 
   /// Splits a large joined sheet into [_villageCount] nearest-seed regions.
   /// Seeds start where low plot numbers are densest. Borders are approximate.
@@ -1829,7 +1949,8 @@ class KhesraSearchEngine {
       return da.compareTo(db);
     });
 
-    if (matches.isNotEmpty) return matches;
+    // With exact numbers, never offer a look-alike plot instead.
+    if (matches.isNotEmpty || _exactIndex) return matches;
 
     // Built-in pre-trained Devanagari glyph shape-twin fallback (no manual training required).
     final base = normQuery.split(RegExp(r'[/\-]')).first;
