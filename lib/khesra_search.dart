@@ -781,16 +781,16 @@ class KhesraSearchEngine {
   }
 
   static const Map<String, String> _devanagariVisualTwins = <String, String>{
-    '0': '69',
-    '1': '97',
-    '2': '36',
-    '3': '26',
-    '4': '589',
-    '5': '467',
-    '6': '7809',
-    '7': '56891',
-    '8': '674',
-    '9': '10467',
+    '0': '9',
+    '1': '9',
+    '2': '3',
+    '3': '2',
+    '4': '5',
+    '5': '47',
+    '6': '0',
+    '7': '5',
+    '8': '6',
+    '9': '01',
   };
 
   static List<KhesraMatch> _findVisualShapeTwins(
@@ -798,23 +798,61 @@ class KhesraSearchEngine {
     String base,
   ) {
     if (base.isEmpty || base.length > 5) return const [];
-    final variants = <String>{};
+    final oneEditVariants = <String>{};
     for (var i = 0; i < base.length; i++) {
       final ch = base[i];
       final twins = _devanagariVisualTwins[ch];
       if (twins == null) continue;
       for (var k = 0; k < twins.length; k++) {
-        variants
+        oneEditVariants
             .add('${base.substring(0, i)}${twins[k]}${base.substring(i + 1)}');
       }
     }
-    final seen = <String>{};
-    final out = <KhesraMatch>[];
+
+    // Also allow 2-digit Devanagari shape-twins for 3-5 digit plot numbers
+    // (e.g., Bihar cadastral ७/५ + ५/४/६ double-glyph confusion across the map).
+    final twoEditVariants = <String>{};
+    if (base.length >= 3) {
+      for (final v1 in oneEditVariants) {
+        for (var i = 0; i < v1.length; i++) {
+          final twins = _devanagariVisualTwins[v1[i]];
+          if (twins == null) continue;
+          for (var k = 0; k < twins.length; k++) {
+            final v2 = '${v1.substring(0, i)}${twins[k]}${v1.substring(i + 1)}';
+            if (v2 != base && !oneEditVariants.contains(v2)) {
+              twoEditVariants.add(v2);
+            }
+          }
+        }
+      }
+    }
+
+    final scored = <(int tier, double dist, KhesraMatch match)>[];
     for (final m in dict) {
       final mBase = m.normalizedDigits.split(RegExp(r'[/\-]')).first;
-      if (variants.contains(mBase) && seen.add(m.normalizedDigits)) {
-        out.add(m);
-        if (out.length >= 5) break;
+      int? tier;
+      if (oneEditVariants.contains(mBase)) {
+        tier = 1;
+      } else if (twoEditVariants.contains(mBase)) {
+        tier = 2;
+      }
+      if (tier != null) {
+        scored.add((tier, m.distanceMeters ?? double.infinity, m));
+      }
+    }
+    scored.sort((a, b) {
+      final t = a.$1.compareTo(b.$1);
+      if (t != 0) return t;
+      return a.$2.compareTo(b.$2);
+    });
+
+    final seen = <String>{};
+    final out = <KhesraMatch>[];
+    for (final item in scored) {
+      final key = '${item.$3.mauzaIndex}:${item.$3.normalizedDigits}';
+      if (seen.add(key)) {
+        out.add(item.$3);
+        if (out.length >= 12) break;
       }
     }
     return out;
