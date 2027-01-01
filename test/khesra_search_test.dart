@@ -96,5 +96,50 @@ void main() {
         isEmpty,
       );
     });
+
+    test('normalizes OCR visual twins in standalone search queries', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('1278')],
+        'I278',
+      );
+      expect(results, hasLength(1));
+      expect(results.single.normalizedDigits, '1278');
+    });
+
+    test('normalizes OCR visual twins in labelled search queries', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('663')],
+        'Khesra G63',
+      );
+      expect(results, hasLength(1));
+      expect(results.single.normalizedDigits, '663');
+    });
+
+    test('does not convert OCR-like letters inside ordinary words', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('1278')],
+        'Show Khesra number I278',
+      );
+      expect(results, hasLength(1));
+    });
+
+    test('uses visual-twin fallback when exact search has no result', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('9278')],
+        '1278',
+      );
+      expect(results, hasLength(1));
+      expect(results.single.normalizedDigits, '9278');
+      expect(results.single.rawText, contains('संभावित'));
+    });
+
+    test('does not use visual-twin fallback when exact match exists', () {
+      final results = KhesraSearchEngine.searchKhesra(
+        [_match('1278'), _match('9278')],
+        '1278',
+      );
+      expect(results, hasLength(1));
+      expect(results.single.normalizedDigits, '1278');
+    });
   });
 }

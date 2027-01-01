@@ -641,9 +641,6 @@ class KhesraSearchEngine {
   }) =>
       _layersSignature(layers, currentGps: currentGps);
 
-  /// True when the last index was read exactly from digit outlines.
-  static bool _exactIndex = false;
-
   static String? _cachedAsyncSig;
   static List<KhesraMatch>? _cachedAsyncMatches;
   static String? _inFlightSig;
@@ -928,7 +925,7 @@ class KhesraSearchEngine {
   }) async {
     final rawItems = <_RawKhesraItem>[];
     final mauzaHeaders = <_MauzaHeader>[];
-    _exactIndex = false;
+    var exactIndex = false;
 
     for (final layer in layers) {
       if (!layer.visible) continue;
@@ -942,7 +939,7 @@ class KhesraSearchEngine {
           ? const <VectorGlyphLocalHit>[]
           : SymbolDigitDecoder.decode(cds);
       if (exact.isNotEmpty) {
-        _exactIndex = true;
+        exactIndex = true;
         _addGlyphHits(layer, cds!, exact, rawItems);
       } else if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
@@ -995,7 +992,7 @@ class KhesraSearchEngine {
       currentGps: currentGps,
     );
     // Old OCR corrections must not rewrite exactly decoded numbers.
-    return _exactIndex ? matches : _applyLearnedCorrections(matches);
+    return exactIndex ? matches : _applyLearnedCorrections(matches);
   }
 
   /// Synchronous fallback (Engines 1 + 2).
@@ -1005,7 +1002,7 @@ class KhesraSearchEngine {
   }) {
     final rawItems = <_RawKhesraItem>[];
     final mauzaHeaders = <_MauzaHeader>[];
-    _exactIndex = false;
+    var exactIndex = false;
 
     for (final layer in layers) {
       if (!layer.visible) continue;
@@ -1016,7 +1013,7 @@ class KhesraSearchEngine {
           ? const <VectorGlyphLocalHit>[]
           : SymbolDigitDecoder.decode(cds);
       if (exact.isNotEmpty) {
-        _exactIndex = true;
+        exactIndex = true;
         _addGlyphHits(layer, cds!, exact, rawItems);
       } else if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
@@ -1038,11 +1035,12 @@ class KhesraSearchEngine {
     }
 
     final deduped = _deduplicateRawItems(rawItems, radiusMeters: 6.0);
-    return _buildClusteredMatches(
+    final matches = _buildClusteredMatches(
       deduped,
       mauzaHeaders,
       currentGps: currentGps,
     );
+    return exactIndex ? matches : _applyLearnedCorrections(matches);
   }
 
   static List<KhesraMatch> _buildClusteredMatches(
@@ -1872,49 +1870,58 @@ class KhesraSearchEngine {
       return '';
     }
 
-    // Search queries are normal user text, not legacy-font OCR records.
-    // Do not pass the whole sentence through decodeLegacyHindiFont().
     var normalized = value.toLowerCase();
-
     _devanagariDigits.forEach((hi, en) {
       normalized = normalized.replaceAll(hi, en);
     });
-
     normalized = normalized.replaceAll(RegExp(r'\s+'), ' ').trim();
 
-    if (RegExp(r'^\d{1,6}(?:[/\-]\d{1,4})?$').hasMatch(normalized)) {
-      return normalized;
+    // OCR engines commonly confuse these Latin glyphs with digits. Convert
+    // them only inside digit-like tokens so ordinary words are never changed.
+    String normalizeOcrDigitToken(String token) => token
+        .replaceAll(RegExp(r'[oO]'), '0')
+        .replaceAll(RegExp(r'[iIl|]'), '1')
+        .replaceAll(RegExp(r'[zZ]'), '2')
+        .replaceAll(RegExp(r'[sS]'), '5')
+        .replaceAll(RegExp(r'[gG]'), '6')
+        .replaceAll(RegExp(r'[bB]'), '8');
+
+    final standalone = RegExp(
+      r'^[0-9oOil|zZsSgGbB]{1,6}(?:[/\-][0-9oOil|zZsSgGbB]{1,4})?$',
+    );
+    if (standalone.hasMatch(normalized)) {
+      final converted = normalizeOcrDigitToken(normalized);
+      if (RegExp(r'^\d{1,6}(?:[/\-]\d{1,4})?$').hasMatch(converted)) {
+        return converted;
+      }
     }
 
     final hasKeyword = RegExp(
       r'(?:khesra|khasra|plot|खेसरा|खसरा|खे\.?|प्लॉट|प्लाट|नंबर|संख्या|no\.?)',
       caseSensitive: false,
     ).hasMatch(normalized);
-
     if (!hasKeyword) return '';
 
     final matches = RegExp(
-      r'\d{1,6}(?:[/\-]\d{1,4})?',
+      r'[0-9oOil|zZsSgGbB]{1,6}(?:[/\-][0-9oOil|zZsSgGbB]{1,4})?',
     ).allMatches(normalized);
 
     final numbers = <String>{};
-
-    for (final m in matches) {
-      final start = m.start;
-      final end = m.end;
-
-      if (start > 0 && RegExp(r'[\d.]').hasMatch(normalized[start - 1])) {
+    for (final match in matches) {
+      final start = match.start;
+      final end = match.end;
+      if (start > 0 && RegExp(r'[\w.]').hasMatch(normalized[start - 1])) {
         continue;
       }
-
       if (end < normalized.length &&
-          RegExp(r'[\d.]').hasMatch(normalized[end])) {
+          RegExp(r'[\w.]').hasMatch(normalized[end])) {
         continue;
       }
-
-      numbers.add(m.group(0)!);
+      final converted = normalizeOcrDigitToken(match.group(0)!);
+      if (RegExp(r'^\d{1,6}(?:[/\-]\d{1,4})?$').hasMatch(converted)) {
+        numbers.add(converted);
+      }
     }
-
     return numbers.length == 1 ? numbers.single : '';
   }
 
@@ -1950,7 +1957,7 @@ class KhesraSearchEngine {
     });
 
     // With exact numbers, never offer a look-alike plot instead.
-    if (matches.isNotEmpty || _exactIndex) return matches;
+    if (matches.isNotEmpty) return matches;
 
     // Built-in pre-trained Devanagari glyph shape-twin fallback (no manual training required).
     final base = normQuery.split(RegExp(r'[/\-]')).first;
