@@ -237,7 +237,79 @@ class SatelliteTracker {
   }
 }
 
+/// Accepts each GGA measurement time once, and only moving forward.
+class GgaEpochGate {
+  static const Duration rebaseAfter = Duration(seconds: 10);
+
+  double? _last;
+  DateTime? _at;
+
+  bool accept(String time, DateTime now) {
+    final t = _seconds(time);
+    if (t == null) return false;
+    final last = _last;
+    if (last != null) {
+      // Seconds ahead of the last epoch, wrapping at UTC midnight.
+      final ahead = (t - last) % 86400;
+      if (ahead == 0) return false;
+      if (ahead > 43200) {
+        // Older time. After a long silence take it as the new reference, but
+        // stay stale until a later epoch follows it.
+        if (now.difference(_at!) >= rebaseAfter) {
+          _last = t;
+          _at = now;
+        }
+        return false;
+      }
+    }
+    _last = t;
+    _at = now;
+    return true;
+  }
+
+  void reset() {
+    _last = null;
+    _at = null;
+  }
+
+  static double? _seconds(String v) {
+    if (!RegExp(r'^\d{6}(\.\d+)?$').hasMatch(v)) return null;
+    final h = int.parse(v.substring(0, 2));
+    final m = int.parse(v.substring(2, 4));
+    final s = double.parse(v.substring(4));
+    if (h > 23 || m > 59 || s >= 61) return null;
+    return h * 3600 + m * 60 + s;
+  }
+}
+
 class NmeaParser {
+  NmeaParser({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+
+  static const Duration positionTimeout = Duration(seconds: 3);
+
+  final DateTime Function() _clock;
+  final GgaEpochGate _epochs = GgaEpochGate();
+  DateTime? _ggaAt;
+
+  /// Arrival time of the last accepted GGA (new valid epoch, or No Fix).
+  DateTime? get lastGgaAt => _ggaAt;
+
+  bool get hasLivePosition {
+    final at = _ggaAt;
+    return at != null &&
+        _current.lat != null &&
+        _current.lon != null &&
+        _clock().difference(at) < positionTimeout;
+  }
+
+  void _dropStalePosition() {
+    if (hasLivePosition) return;
+    _current.lat = null;
+    _current.lon = null;
+    _current.alt = null;
+    _current.fixQuality = 0;
+  }
+
   GnssFix _current = GnssFix();
   final SatelliteTracker tracker = SatelliteTracker();
   int _ggaSats = 0;
@@ -247,6 +319,8 @@ class NmeaParser {
   void reset() {
     _hasGst = false;
     _gstAt = null;
+    _ggaAt = null;
+    _epochs.reset();
     tracker.reset();
     _ggaSats = 0;
     // Replace the complete state object: no field from the previous receiver
@@ -273,6 +347,8 @@ class NmeaParser {
     final body = line.substring(1, starIdx);
     final parts = body.split(',');
     if (parts.isEmpty) return null;
+    // GSA / GST / RMC must never republish an expired position.
+    _dropStalePosition();
 
     final type = parts[0];
     if (type.length >= 5 && type.endsWith('GSV')) {
@@ -280,7 +356,6 @@ class NmeaParser {
       return null;
     }
     if (type.endsWith('GGA') && parts.length >= 10) {
-      _current.utcTime = parts[1];
       final lat = _parseDegMin(parts[2], parts[3]);
       final lon = _parseDegMin(parts[4], parts[5]);
       final q = int.tryParse(parts[6]) ?? 0;
@@ -303,6 +378,10 @@ class NmeaParser {
 
       final valid =
           const {1, 2, 4, 5}.contains(q) && lat != null && lon != null;
+      // A repeated or older epoch changes nothing. No Fix always applies.
+      if (valid && !_epochs.accept(parts[1], _clock())) return null;
+      _ggaAt = _clock();
+      _current.utcTime = parts[1];
       _current.lat = valid ? lat : null;
       _current.lon = valid ? lon : null;
       final nextFq = valid ? q : 0;
@@ -312,7 +391,7 @@ class NmeaParser {
       final gst = _gstAt;
       if (qualityChanged ||
           gst == null ||
-          DateTime.now().difference(gst).inSeconds >= 3) {
+          _clock().difference(gst).inSeconds >= 3) {
         _hasGst = false;
         _current.hasMeasuredAccuracy = false;
         _current.usesProvisionalAccuracy = false;
@@ -400,7 +479,7 @@ class NmeaParser {
           sigmaEast >= 0 &&
           sigmaUp >= 0) {
         _hasGst = true;
-        _gstAt = DateTime.now();
+        _gstAt = _clock();
         _current.hAcc = math.sqrt(
           sigmaNorth * sigmaNorth + sigmaEast * sigmaEast,
         );
@@ -423,25 +502,17 @@ class NmeaParser {
       return null;
     } else if (type.endsWith('RMC') && parts.length >= 7) {
       if (parts.length > 9) _current.date = parts[9];
-      if (parts[2] == 'A' && _current.fixQuality > 0) {
-        final lat = _parseDegMin(parts[3], parts[4]);
-        final lon = _parseDegMin(parts[5], parts[6]);
-        if (lat != null && lon != null) {
-          _current.lat = lat;
-          _current.lon = lon;
-          final speedKnots =
-              parts.length > 7 ? double.tryParse(parts[7]) : null;
-          final course = parts.length > 8 ? double.tryParse(parts[8]) : null;
-          if (speedKnots != null && speedKnots.isFinite) {
-            _current.speedMetersPerSecond = speedKnots * 0.514444;
-          }
-          if (course != null && course.isFinite) {
-            _current.bearingDegrees = course;
-          }
-          if (_current.fixQuality == 0) _current.fixQuality = 1;
-          if (!_hasGst) _estimateAccuracyFromQuality();
-          return _snapshot();
+      // Position comes only from GGA; RMC adds date, speed and course.
+      if (parts[2] == 'A' && hasLivePosition) {
+        final speedKnots = parts.length > 7 ? double.tryParse(parts[7]) : null;
+        final course = parts.length > 8 ? double.tryParse(parts[8]) : null;
+        if (speedKnots != null && speedKnots.isFinite) {
+          _current.speedMetersPerSecond = speedKnots * 0.514444;
         }
+        if (course != null && course.isFinite) {
+          _current.bearingDegrees = course;
+        }
+        return _snapshot();
       }
     }
     return null;
