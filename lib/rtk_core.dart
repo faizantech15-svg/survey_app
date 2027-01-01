@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'nmea.dart';
+
 enum RtkStatus { none, single, dgps, float, fixed }
 
 class RtkMonitor {
@@ -13,7 +15,7 @@ class RtkMonitor {
   final DateTime Function() _clock;
   RtkStatus _status = RtkStatus.none;
   DateTime? _ggaAt;
-  String? _epoch;
+  final GgaEpochGate _epochs = GgaEpochGate();
   int _fixedStreak = 0;
 
   void onLine(String line) {
@@ -33,13 +35,12 @@ class RtkMonitor {
         age != null && age.isFinite && age >= 0 && age <= maxDiffAgeSeconds;
     // Only a new measurement time is a new epoch. A repeated sentence must not
     // build up the Fixed streak or keep an old fix alive.
-    final newEpoch = f[1].isNotEmpty && f[1] != _epoch;
+    final now = _clock();
+    final newEpoch = hasCoords && _epochs.accept(f[1], now);
     if (!newEpoch && _qualifies(quality, sats, ageOk)) return;
-    if (newEpoch && hasCoords) {
-      final now = _clock();
+    if (newEpoch) {
       final last = _ggaAt;
       if (last != null && now.difference(last) >= ggaTimeout) _fixedStreak = 0;
-      _epoch = f[1];
       _ggaAt = now;
     }
     _status = _resolveStatus(quality, sats, ageOk);
@@ -86,7 +87,7 @@ class RtkMonitor {
   void reset() {
     _status = RtkStatus.none;
     _ggaAt = null;
-    _epoch = null;
+    _epochs.reset();
     _fixedStreak = 0;
   }
 }

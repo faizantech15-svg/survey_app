@@ -403,7 +403,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool _usingInternalGps = false;
   bool _phoneGpsWanted = false;
   DateTime? _lastRoverPacketTime;
-  DateTime? _lastGgaPacketTime;
+  DateTime? get _lastGgaPacketTime => _nmea.lastGgaAt;
+  DateTime? _lastPhoneFixAt;
   DateTime? _lastCorrectionPacketTime;
   final RtkMonitor _rtk = RtkMonitor();
   late final RtcmPump _rtcmPump = RtcmPump(_writeToRover);
@@ -756,11 +757,31 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
   }
 
+  /// One rule for point and photo capture.
+  bool get _positionIsCurrent {
+    if (!_usingInternalGps) return _liveRover != null;
+    final at = _lastPhoneFixAt;
+    return at != null && DateTime.now().difference(at).inSeconds < 10;
+  }
+
+  /// Removes a rover position that no new GGA epoch has confirmed.
+  void _expireStaleRover() {
+    if (!mounted || !_roverConnected || _usingInternalGps) return;
+    if (_nmea.hasLivePosition) return;
+    if (_fix.lat == null && _roverNotifier.value.lat == null) return;
+    setState(() {
+      _roverNotifier.value = GnssFix();
+      _rawRoverNotifier.value = GnssFix();
+      _resetLiveFix();
+    });
+  }
+
   GnssFix? get _liveRover {
     final f = _roverNotifier.value;
     final t = _lastGgaPacketTime;
     if (!_roverConnected ||
         _usingInternalGps ||
+        !_nmea.hasLivePosition ||
         t == null ||
         DateTime.now().difference(t).inSeconds >= 3 ||
         f.fixQuality == 0 ||
@@ -779,7 +800,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _rejectedMultipathSats = 0;
     _dismissSignalBanner();
     _nmeaBuffer = '';
-    _lastGgaPacketTime = null;
     _roverNotifier.value = GnssFix();
     _rawRoverNotifier.value = GnssFix();
     _resetLiveFix();
@@ -1910,6 +1930,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (now.difference(_lastBatteryRead).inSeconds >= 10) {
         unawaited(_readBatteryLevel());
       }
+      _expireStaleRover();
       _feedRtkDiagnostics();
       _updateSignalBanner(checkMistakes: true);
       if (_lastRtkFixed != _isRtkFixed) {
@@ -2226,6 +2247,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           vAcc: pos.altitudeAccuracy > 0 ? pos.altitudeAccuracy : 99.9,
           hasMeasuredAccuracy: true,
         );
+        _lastPhoneFixAt = DateTime.now();
         _recordTrack(fix);
         _updateFix(fix);
       }, onError: (_) {
@@ -2387,9 +2409,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (_recentNmea.length > 100) _recentNmea.removeAt(0);
       if (_nmeaLineStream.hasListener)
         _nmeaLineStream.add(List<String>.unmodifiable(_recentNmea));
-      final receivedAt = DateTime.now();
       _rtk.onLine(line);
-      if (line.contains('GGA')) _lastGgaPacketTime = receivedAt;
+      _expireStaleRover();
       final updated = _nmea.parseLine(line);
       if (line.contains('GGA')) _syncSatelliteSignals();
       if (updated == null || !mounted) continue;
@@ -2405,7 +2426,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
       if (_usingInternalGps) continue;
       _rawFix = updated;
-      _recordTrack(shifted);
+      if (_liveRover != null) _recordTrack(shifted);
       _updateFix(shifted);
       if (line.contains('GGA')) _forwardGga(line);
     }
@@ -2589,8 +2610,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _roverConnected = true;
         _usingInternalGps = false;
         _lastRoverPacketTime = DateTime.now();
-        _lastGgaPacketTime = null;
       });
+      _nmea.reset();
+      _rtk.reset();
       _sendLg290pAntiMultipathConfig(usb: port);
       _feedRtkDiagnostics();
       _handleFixQualityTransition();
@@ -2711,8 +2733,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _roverConnected = true;
         _usingInternalGps = false;
         _lastRoverPacketTime = DateTime.now();
-        _lastGgaPacketTime = null;
       });
+      _nmea.reset();
+      _rtk.reset();
       _sendLg290pAntiMultipathConfig(bt: conn);
       _feedRtkDiagnostics();
       _handleFixQualityTransition();
@@ -3746,8 +3769,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _toast('No GPS position available');
       return;
     }
-    if (!_usingInternalGps && _liveRover == null) {
-      _toast('Rover position is not live');
+    if (!_positionIsCurrent) {
+      _toast('Position is not live');
       return;
     }
     var fix = _fix; // snapshot at button press
@@ -5922,9 +5945,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _showProjectLockedAlert();
       return;
     }
-    final latitude = _fix.lat;
-    final longitude = _fix.lon;
-    if (latitude == null || longitude == null) {
+    final fix = _fix; // position and quality at button press
+    final latitude = fix.lat;
+    final longitude = fix.lon;
+    if (latitude == null || longitude == null || !_positionIsCurrent) {
       _toast('A valid GNSS or phone GPS position is required for a photo');
       return;
     }
@@ -5955,10 +5979,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final metadata = {
         'latitude': latitude,
         'longitude': longitude,
-        'altitude': _fix.alt,
-        'horizontalAccuracyM': _fix.hAcc,
-        'verticalAccuracyM': _fix.vAcc,
-        'quality': _qualityText(_fix.fixQuality),
+        'altitude': fix.alt,
+        'horizontalAccuracyM': fix.hAcc,
+        'verticalAccuracyM': fix.vAcc,
+        'quality': _qualityText(fix.fixQuality),
         'capturedAt': DateTime.now().toIso8601String(),
         'coordinateSystem': 'WGS84 / UTM Zone ${SurveySettings.zoneLabel}',
       };
