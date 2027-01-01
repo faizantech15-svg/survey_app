@@ -9,7 +9,6 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'georef.dart';
 import 'hybrid_khesra_ocr.dart';
 import 'map_page.dart';
 import 'vector_glyph_ocr.dart';
@@ -263,65 +262,23 @@ class KhesraSearchEngine {
     Offset pt, {
     bool allowRawGeoFallback = false,
   }) {
-    final activePairs =
-        layer.dxfControlPairs.where((p) => p.active).toList(growable: false);
-    if (activePairs.length >= 2) {
-      var sumLat = 0.0;
-      var sumLon = 0.0;
-      for (final p in activePairs) {
-        sumLat += p.target.latitude;
-        sumLon += p.target.longitude;
-      }
-      final refLat = sumLat / activePairs.length;
-      final refLon = sumLon / activePairs.length;
-      const mPerDegLat = 111320.0;
-      final mPerDegLon =
-          mPerDegLat * math.cos(refLat * math.pi / 180.0).abs().clamp(0.1, 1.0);
-      final samples = <GcpSample>[
-        for (final p in activePairs)
-          (
-            x: p.source.dx,
-            y: p.source.dy,
-            e: (p.target.longitude - refLon) * mPerDegLon,
-            n: (p.target.latitude - refLat) * mPerDegLat,
-          ),
-      ];
-      final fit = fitGeorefTransform(samples,
-          model: layer.dxfTransformModel, strict: false);
-      if (fit != null) {
-        var (e, n) = fit.transform(pt.dx, pt.dy);
-        if (layer.dxfExtraRotationDeg != 0.0) {
-          final rad = layer.dxfExtraRotationDeg * math.pi / 180.0;
-          final c = math.cos(rad);
-          final s = math.sin(rad);
-          final re = e * c - n * s;
-          final rn = e * s + n * c;
-          e = re;
-          n = rn;
-        }
-        final lat = refLat + n / mPerDegLat;
-        final lon = refLon + e / mPerDegLon;
-        if (lat.isFinite &&
-            lon.isFinite &&
-            lat.abs() <= 90 &&
-            lon.abs() <= 180) {
-          return LatLng(lat, lon);
-        }
+    final mapper = layerGeorefMapper(layer);
+    if (mapper != null) {
+      final ll = mapper(pt);
+      if (ll.latitude.isFinite &&
+          ll.longitude.isFinite &&
+          ll.latitude.abs() <= 90 &&
+          ll.longitude.abs() <= 180) {
+        return ll;
       }
     }
     final center = layer.dxfPreviewCenter;
     if (center != null) {
-      const metersPerDegLat = 111320.0;
-      final cosLat = math.cos(center.latitude * math.pi / 180.0).abs();
-      final metersPerDegLon = metersPerDegLat * (cosLat < 0.1 ? 0.1 : cosLat);
-      final scale = layer.dxfPreviewMetersPerUnit;
-      final dLat =
-          ((pt.dy - layer.dxfSourceCenter.dy) * scale) / metersPerDegLat;
-      final dLon =
-          ((pt.dx - layer.dxfSourceCenter.dx) * scale) / metersPerDegLon;
-      final lat = center.latitude + dLat;
-      final lon = center.longitude + dLon;
-      if (lat.abs() <= 90 && lon.abs() <= 180) return LatLng(lat, lon);
+      final ll = offsetByMetres(
+        center,
+        (pt - layer.dxfSourceCenter) * layer.dxfPreviewMetersPerUnit,
+      );
+      if (ll.latitude.abs() <= 90 && ll.longitude.abs() <= 180) return ll;
     }
     if (allowRawGeoFallback &&
         pt.dy.abs() <= 90 &&

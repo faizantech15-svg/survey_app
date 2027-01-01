@@ -23,6 +23,7 @@ import 'package:printing/printing.dart' show Printing;
 import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'crs_record.dart';
 import 'dxf.dart';
 import 'georef.dart';
 import 'georef_preview.dart';
@@ -74,6 +75,9 @@ class MapLayer {
   double dxfExtraRotationDeg = 0.0; // FIX66
   // Persist the solver used for newly georeferenced layers; null means legacy project.
   GeorefModel? dxfTransformModel;
+  // UTM zone / hemisphere the source file was read with.
+  int utmZone = 45;
+  bool utmNorth = true;
 
   // Primary high-speed multi-LOD vector store (DXF / KML / KMZ / GeoJSON)
   CompactVectorDataset? compactDataset;
@@ -668,6 +672,30 @@ _SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs,
   );
 }
 
+/// The fit that rebuilds a saved georeference.
+_SimilarityFit? _restoreFit(List<DxfControlPair> pairs, GeorefModel? model) {
+  if (pairs.length < 2) return null;
+  return model == null
+      ? _fitSimilarityTransform(pairs)
+      : _fitAdvancedTransform(pairs, model: model, strict: false);
+}
+
+/// Source-to-map function of a georeferenced layer, identical to the one that
+/// places its geometry. Null when the layer has no usable control pairs.
+LatLng Function(Offset source)? layerGeorefMapper(MapLayer layer) {
+  final fit = _restoreFit(
+    layer.dxfControlPairs.where((p) => p.active).toList(),
+    layer.dxfTransformModel,
+  );
+  if (fit == null) return null;
+  final rotation = layer.dxfExtraRotationDeg * math.pi / 180.0;
+  return (source) => fit.transform(source, extraRotationRad: rotation);
+}
+
+/// [metres] east (dx) and north (dy) of [origin], as used by the map.
+LatLng offsetByMetres(LatLng origin, Offset metres) =>
+    _localMetersToLatLng(metres, origin);
+
 String _errText(Object e) {
   if (e is String) return e;
   if (e is FormatException) return e.message;
@@ -1052,7 +1080,10 @@ class _ImportSheet extends StatelessWidget {
 
     if (!host.mounted || layer == null) return;
     final imported = layer;
-    imported.sourcePath = path; // FIX66: linked to active project
+    imported
+      ..sourcePath = path // FIX66: linked to active project
+      ..utmZone = SurveySettings.zone
+      ..utmNorth = SurveySettings.north;
 
     final impWarnings =
         imported.compactDataset?.importWarnings ?? const <String>[];
@@ -7553,6 +7584,9 @@ Map<String, dynamic>? mapLayerToProjectJson(MapLayer l) {
     'kind': l.kind.name,
     'visible': l.visible,
     'opacity': l.opacity,
+    'zone': l.utmZone,
+    'hemisphere': l.utmNorth ? 'N' : 'S',
+    if (l.coordSystem == 'WGS84') 'crs': 'WGS84',
   };
   final pm = RegExp(r'\(p\.(\d+)\)$').firstMatch(l.name);
   if (pm != null) j['page'] = int.tryParse(pm.group(1)!) ?? 1;
@@ -7596,12 +7630,16 @@ Future<MapLayer?> mapLayerFromProjectJson(
   final name = j['name']?.toString() ?? baseName;
   final ext =
       baseName.contains('.') ? baseName.split('.').last.toLowerCase() : '';
+  final crs = savedLayerCrs(j);
   MapLayer? layer;
 
   if (const {'dxf', 'dwg', 'kml', 'kmz', 'geojson', 'json'}.contains(ext)) {
     final ds = await parseVectorPathIsolate(
       path: path,
       extension: ext == 'dwg' ? 'dxf' : ext,
+      zone: crs.zone,
+      north: crs.north,
+      allowSmallWgs84: crs.smallWgs84,
     );
     for (final w in ds.importWarnings) {
       SurveyAI.warn('Import Warning', w, source: 'Import');
@@ -7625,11 +7663,7 @@ Future<MapLayer?> mapLayerFromProjectJson(
         }
       }
       final used = pairs.where((p) => p.active).toList();
-      final fit = used.length >= 2
-          ? (savedModel == null
-              ? _fitSimilarityTransform(used)
-              : _fitAdvancedTransform(used, model: savedModel, strict: false))
-          : null;
+      final fit = _restoreFit(used, savedModel);
       if (fit == null) return null;
       final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
       final rad = rotDeg * math.pi / 180.0;
@@ -7682,11 +7716,7 @@ Future<MapLayer?> mapLayerFromProjectJson(
         }
       }
       final used = pairs.where((p) => p.active).toList();
-      final fit = used.length >= 2
-          ? (savedModel == null
-              ? _fitSimilarityTransform(used)
-              : _fitAdvancedTransform(used, model: savedModel, strict: false))
-          : null;
+      final fit = _restoreFit(used, savedModel);
       if (fit != null) {
         final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
         final rad = rotDeg * math.pi / 180.0;
@@ -7754,6 +7784,8 @@ Future<MapLayer?> mapLayerFromProjectJson(
 
   layer
     ..sourcePath = path
+    ..utmZone = crs.zone
+    ..utmNorth = crs.north
     ..visible = j['visible'] != false
     ..opacity = ((j['opacity'] as num?)?.toDouble() ?? layer.opacity)
         .clamp(0.0, 1.0)

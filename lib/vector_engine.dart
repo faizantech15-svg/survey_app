@@ -991,13 +991,18 @@ double _latLngRingAreaSqM(List<LatLng> pts) =>
 Future<CompactVectorDataset> parseVectorPathIsolate({
   required String path,
   required String extension,
+  int? zone,
+  bool? north,
+  bool allowSmallWgs84 = false,
 }) async {
   final ext = extension.toLowerCase();
-  final zone = SurveySettings.zone;
-  final north = SurveySettings.north;
+  // A saved layer passes its own zone; a new import uses the current setting.
+  final utmZone = zone ?? SurveySettings.zone;
+  final utmNorth = north ?? SurveySettings.north;
   final transfer = await Isolate.run(() {
-    _vecZone = zone;
-    _vecNorth = north;
+    _vecZone = utmZone;
+    _vecNorth = utmNorth;
+    _vecSmallWgs84 = allowSmallWgs84;
     final file = File(path);
     final len = file.lengthSync();
     const maxBytes = 350 * 1024 * 1024; // guard against OOM on low-RAM devices
@@ -2759,6 +2764,7 @@ CompactVectorDataset _finalizeCompactDataset({
 // state, so parseVectorPathIsolate copies SurveySettings into these first.
 int _vecZone = 45;
 bool _vecNorth = true;
+bool _vecSmallWgs84 = false; // only for layers saved by older builds
 
 LatLng _fastUtm45NToLatLng(double easting, double northing) {
   const a = 6378137.0;
@@ -2857,7 +2863,11 @@ String _classifyCrs({
   if (inGeo) {
     final nearZero = cx.abs() < 0.5 && cy.abs() < 0.5;
     final originAnchored = minX.abs() < 1e-4 && minY.abs() < 1e-4;
-    if (!nearZero && !originAnchored && spanX < 5.0 && spanY < 5.0) {
+    if (_vecSmallWgs84 &&
+        !nearZero &&
+        !originAnchored &&
+        spanX < 5.0 &&
+        spanY < 5.0) {
       return 'WGS84';
     }
     if (!originAnchored &&
