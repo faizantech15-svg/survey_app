@@ -4285,22 +4285,51 @@ class MapPageState extends State<MapPage> {
         bestKind = 0;
       }
     }
-    if (bestPt == null) return raw;
-    if (bestKind == 2 && _measurePts.isNotEmpty) {
-      final prev = _measurePts.last;
-      final dPrev = SurveyUnits.utmDistanceMeters(
-          prev.latitude, prev.longitude, bestPt.latitude, bestPt.longitude);
-      final dRaw = SurveyUnits.utmDistanceMeters(
-          raw.latitude, raw.longitude, bestPt.latitude, bestPt.longitude);
-      if (dPrev > 0.2 && dRaw <= lineTol) {
-        _snapNote = 'Snap: 90° perp';
-        return bestPt;
+    if (bestPt == null || bestKind > 1) {
+      final perp = _perpendicularSnapForMeasure(raw, lineTol);
+      if (perp != null) {
+        _snapNote = 'Snap: ⊥ 90°';
+        return perp;
       }
     }
+    if (bestPt == null) return raw;
     _snapNote = bestKind == 0
         ? 'Snap: corner'
         : (bestKind == 1 ? 'Snap: line crossing' : 'Snap: centerline');
     return bestPt;
+  }
+
+  LatLng? _perpendicularSnapForMeasure(LatLng raw, double tolerance) {
+    final segments = <(LatLng, LatLng)>[];
+    for (var i = 0; i + 1 < widget.savedPoints.length; i++) {
+      segments.add((widget.savedPoints[i], widget.savedPoints[i + 1]));
+    }
+    for (var i = 0; i + 1 < _measurePts.length; i++) {
+      segments.add((_measurePts[i], _measurePts[i + 1]));
+    }
+    if (segments.isEmpty) return null;
+    final rawUtm = SurveyUnits.latLonToUtm(raw.latitude, raw.longitude);
+    LatLng? bestFoot;
+    var bestD = tolerance;
+    for (final seg in segments) {
+      final au = SurveyUnits.latLonToUtm(seg.$1.latitude, seg.$1.longitude);
+      final bu = SurveyUnits.latLonToUtm(seg.$2.latitude, seg.$2.longitude);
+      final dn = bu[0] - au[0];
+      final de = bu[1] - au[1];
+      final len2 = dn * dn + de * de;
+      if (!len2.isFinite || len2 <= 1e-9) continue;
+      final t = ((rawUtm[0] - au[0]) * dn + (rawUtm[1] - au[1]) * de) / len2;
+      if (t <= 0.02 || t >= 0.98) continue;
+      final ll = SurveyUnits.utmToLatLon(au[0] + t * dn, au[1] + t * de);
+      final foot = LatLng(ll[0], ll[1]);
+      final d = SurveyUnits.utmDistanceMeters(
+          raw.latitude, raw.longitude, foot.latitude, foot.longitude);
+      if (d.isFinite && d < bestD) {
+        bestD = d;
+        bestFoot = foot;
+      }
+    }
+    return bestFoot;
   }
 
   void _handleManualMeasureTap(LatLng tap) {
@@ -6657,10 +6686,10 @@ class MapPageState extends State<MapPage> {
         text = '$kdShort | ${(sqM / 40.468564224).toStringAsFixed(2)} Dismil';
       }
     } else if (_measurePts.length < 2) {
-      text = SurveySettings.formatSmartDistance(0);
+      text = SurveySettings.formatSelectedDistance(0);
     } else {
       final dM = _polylineLengthMeters(_measurePts);
-      text = '${SurveySettings.formatSmartDistance(dM)} | '
+      text = '${SurveySettings.formatSelectedDistance(dM)} | '
           '${SurveyUnits.jaribKadi(dM)}';
     }
     return Container(

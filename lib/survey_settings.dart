@@ -249,6 +249,29 @@ class SurveySettings {
   /// - `ft` mode: `< 1 km (3280.84 ft)` -> `319.18 ft`,
   ///              `>= 1 km` -> `228.92 km / 751,041.64 ft`.
   /// - `m` / `km` / `mi` modes follow active `Settings -> Units`.
+  static String get effectiveLengthUnit {
+    if (unitCategory == 'area') {
+      if (areaUnit == 'Meter') return 'm';
+      if (areaUnit == 'Feet') return 'ft';
+    }
+    return lengthUnit;
+  }
+
+  static String formatSelectedDistance(double meters) {
+    final m = meters.isFinite && meters >= 0 ? meters : 0.0;
+    switch (effectiveLengthUnit) {
+      case 'm':
+        return '${formatWithCommas(m, decimals: 2)} m';
+      case 'km':
+        return '${formatWithCommas(m / 1000.0, decimals: 3)} km';
+      case 'mi':
+        return '${formatWithCommas(m / metersPerMile, decimals: 3)} mi';
+      case 'ft':
+      default:
+        return '${formatWithCommas(m * feetPerMeter, decimals: 2)} ft';
+    }
+  }
+
   static String formatSmartDistance(double meters) {
     final m = meters.isFinite && meters >= 0 ? meters : 0.0;
     switch (lengthUnit) {
