@@ -27,8 +27,18 @@ class RtkMonitor {
     if (!_validChecksum(clean, star)) return;
     final f = clean.substring(0, star).split(',');
     if (f.length < 8) return;
-    final hasCoords = f[2].isNotEmpty && f[4].isNotEmpty;
-    final quality = hasCoords ? (int.tryParse(f[6]) ?? 0) : 0;
+    final latitude = _parseNmeaCoordinate(f[2], f[3], latitude: true);
+    final longitude = _parseNmeaCoordinate(f[4], f[5], latitude: false);
+    final hasCoords = isValidGeographicCoordinate(latitude, longitude);
+    if (!hasCoords) {
+      // An invalid GGA must immediately invalidate the previous fix/streak.
+      _status = RtkStatus.none;
+      _ggaAt = null;
+      _epochs.reset();
+      _fixedStreak = 0;
+      return;
+    }
+    final quality = int.tryParse(f[6]) ?? 0;
     final sats = int.tryParse(f[7]) ?? 0;
     final age = f.length > 13 ? double.tryParse(f[13]) : null;
     final ageOk =
@@ -44,6 +54,48 @@ class RtkMonitor {
       _ggaAt = now;
     }
     _status = _resolveStatus(quality, sats, ageOk);
+  }
+
+  static bool isValidGeographicCoordinate(
+    double? latitude,
+    double? longitude,
+  ) =>
+      latitude != null &&
+      longitude != null &&
+      latitude.isFinite &&
+      longitude.isFinite &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      longitude >= -180 &&
+      longitude <= 180;
+
+  static double? _parseNmeaCoordinate(
+    String value,
+    String hemisphere, {
+    required bool latitude,
+  }) {
+    final coordinatePattern = latitude
+        ? RegExp(r'^\\d{4}(?:\\.\\d+)?$')
+        : RegExp(r'^\\d{5}(?:\\.\\d+)?$');
+    if (!coordinatePattern.hasMatch(value) ||
+        (latitude
+            ? hemisphere != 'N' && hemisphere != 'S'
+            : hemisphere != 'E' && hemisphere != 'W')) {
+      return null;
+    }
+    final raw = double.tryParse(value);
+    if (raw == null || !raw.isFinite || raw < 0) return null;
+    final degrees = (raw / 100).floor();
+    final minutes = raw - degrees * 100;
+    final maxDegrees = latitude ? 90 : 180;
+    if (minutes < 0 || minutes >= 60 ||
+        degrees > maxDegrees ||
+        (degrees == maxDegrees && minutes != 0)) {
+      return null;
+    }
+    var decimal = degrees + minutes / 60;
+    if (hemisphere == 'S' || hemisphere == 'W') decimal = -decimal;
+    return decimal;
   }
 
   bool _qualifies(int quality, int sats, bool ageOk) =>
@@ -98,8 +150,9 @@ class RtcmPump {
   final void Function(Uint8List bytes) _write;
   final List<int> _buf = <int>[];
 
-  void add(Uint8List bytes) {
-    if (bytes.isEmpty) return;
+  int add(Uint8List bytes) {
+    if (bytes.isEmpty) return 0;
+    var acceptedFrames = 0;
     _buf.addAll(bytes);
     while (_buf.length >= 6) {
       if (_buf[0] != 0xD3) {
@@ -112,12 +165,14 @@ class RtcmPump {
       final frame = Uint8List.fromList(_buf.sublist(0, frameLen));
       if (_validCrc(frame, len + 3)) {
         _write(frame);
+        acceptedFrames++;
         _buf.removeRange(0, frameLen);
       } else {
         _buf.removeAt(0);
       }
     }
     if (_buf.length > 8192) _buf.removeRange(0, _buf.length - 4096);
+    return acceptedFrames;
   }
 
   static bool _validCrc(Uint8List f, int payloadEnd) {

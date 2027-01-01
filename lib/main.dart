@@ -765,7 +765,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   bool get _positionIsCurrent {
     if (!_usingInternalGps) return _liveRover != null;
     final at = _lastPhoneFixAt;
-    return at != null && DateTime.now().difference(at).inSeconds < 10;
+    if (at == null) return false;
+    final age = DateTime.now().difference(at);
+    return !age.isNegative && age < const Duration(seconds: 10);
   }
 
   /// Removes a rover position that no new GGA epoch has confirmed.
@@ -1997,6 +1999,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _stopNtrip(status: 'Paused (Rover Disconnected)', announce: false);
     }
     _syncPowerTimers();
+    if (wasRoverConnected) {
+      // External rover loss automatically falls back to Phone GPS. Manual
+      // Phone GPS disconnects use _stopPhoneGps and never enter this path.
+      unawaited(_startInternalGpsFallback());
+    }
     if (wasRoverConnected || isUsbDetach) {
       final what = reason == 'Satellite'
           ? 'Satellite disconnected'
@@ -2208,6 +2215,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               ),
       ).listen((pos) {
         if (!mounted || !_phoneGpsWanted || _roverConnected) return;
+        final fixAge = DateTime.now().difference(pos.timestamp);
+        if (fixAge.isNegative ||
+            fixAge >= const Duration(seconds: 10) ||
+            !RtkMonitor.isValidGeographicCoordinate(
+              pos.latitude,
+              pos.longitude,
+            )) {
+          return;
+        }
         if (!_usingInternalGps) setState(() => _usingInternalGps = true);
         // Time stamp (hhmmss.sss, like GGA) so stale checks work.
         final t = pos.timestamp.toUtc();
@@ -2229,7 +2245,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           vAcc: pos.altitudeAccuracy > 0 ? pos.altitudeAccuracy : 99.9,
           hasMeasuredAccuracy: true,
         );
-        _lastPhoneFixAt = DateTime.now();
+        _lastPhoneFixAt = pos.timestamp;
         _recordTrack(fix);
         _updateFix(fix);
       }, onError: (_) {
@@ -2398,7 +2414,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       if (line.contains('GGA')) _syncSatelliteSignals();
       if (updated == null || !mounted) continue;
       // Leave phone fallback only on a valid rover GGA.
-      if (line.contains('GGA') && updated.fixQuality > 0) {
+      if (line.contains('GGA') &&
+          updated.fixQuality > 0 &&
+          RtkMonitor.isValidGeographicCoordinate(updated.lat, updated.lon)) {
         _usingInternalGps = false;
         if (_phoneGpsSub != null) _stopPhoneGps();
       }
@@ -3019,39 +3037,38 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _ntripRetryCount = 0;
         _ntripRetryDelay = 1;
         _ntripConnected = true;
-        _ntripStatus =
-            payload.isEmpty ? 'Waiting for RTCM...' : 'Streaming RTCM';
+        _ntripStatus = 'Waiting for RTCM...';
       });
-      if (payload.isEmpty) {
-        _ntripFirstRtcmTimeout?.cancel();
-        _ntripFirstRtcmTimeout = Timer(const Duration(seconds: 8), () {
-          if (gen != _ntripGen ||
-              !_ntripWanted ||
-              _lastCorrectionPacketTime != null ||
-              !mounted) {
-            return;
-          }
-          if (identical(_ntripSocket, socket)) {
-            _ntripSocket = null;
-          }
-          socket.destroy();
-          _scheduleNtripRetry('No RTCM data', gen: gen);
-        });
-      }
+      _ntripFirstRtcmTimeout?.cancel();
+      _ntripFirstRtcmTimeout = Timer(const Duration(seconds: 8), () {
+        if (gen != _ntripGen ||
+            !_ntripWanted ||
+            _lastCorrectionPacketTime != null ||
+            !mounted) {
+          return;
+        }
+        if (identical(_ntripSocket, socket)) {
+          _ntripSocket = null;
+        }
+        socket.destroy();
+        _scheduleNtripRetry('No RTCM data', gen: gen);
+      });
       _syncPowerTimers();
       if (!wasConnected) {
         _speak('CORS connected.');
       }
     }
     if (payload.isNotEmpty) {
-      _rtcmPump.add(payload);
-      _ntripFirstRtcmTimeout?.cancel();
-      _ntripFirstRtcmTimeout = null;
-      if (_ntripStatus != 'Streaming RTCM') {
-        setState(() => _ntripStatus = 'Streaming RTCM');
+      final acceptedFrames = _rtcmPump.add(payload);
+      if (acceptedFrames > 0) {
+        _ntripFirstRtcmTimeout?.cancel();
+        _ntripFirstRtcmTimeout = null;
+        if (_ntripStatus != 'Streaming RTCM') {
+          setState(() => _ntripStatus = 'Streaming RTCM');
+        }
+        _lastCorrectionPacketTime = DateTime.now();
+        _ntripDataWatchdog.markData();
       }
-      _lastCorrectionPacketTime = DateTime.now();
-      _ntripDataWatchdog.markData();
       final basePosition = _rtcmBaseStationParser.addBytes(payload);
       if (basePosition != null) {
         final previous = _corsBasePosition;

@@ -119,19 +119,54 @@ void main() {
     expect(rtk.status, RtkStatus.float);
   });
 
+  test('invalid GGA coordinates immediately invalidate RTK Fixed', () {
+    for (var i = 0; i < 3; i++) {
+      rtk.onLine(at('12352$i.00', gga(4, '1.0')));
+    }
+    expect(rtk.status, RtkStatus.fixed);
+
+    final invalidLines = [
+      r'$GNGGA,123523.00,9160.0000,N,08627.0000,E,4,30,0.5,50.0,M,-55.0,M,1.0,0000',
+      r'$GNGGA,123524.00,2559.0000,Q,08627.0000,E,4,30,0.5,50.0,M,-55.0,M,1.0,0000',
+      r'$GNGGA,123525.00,2559.0000,N,18100.0000,E,4,30,0.5,50.0,M,-55.0,M,1.0,0000',
+      r'$GNGGA,123526.00,25xx.0000,N,08627.0000,E,4,30,0.5,50.0,M,-55.0,M,1.0,0000',
+    ];
+    for (final raw in invalidLines) {
+      rtk.onLine(withCs(raw));
+      expect(rtk.status, RtkStatus.none);
+    }
+    expect(RtkMonitor.isValidGeographicCoordinate(90, 180), isTrue);
+    expect(RtkMonitor.isValidGeographicCoordinate(90.01, 0), isFalse);
+    expect(RtkMonitor.isValidGeographicCoordinate(0, double.nan), isFalse);
+  });
+
+  test('invalid coordinates cannot accumulate a Fixed epoch streak', () {
+    rtk.onLine(at('123520.00', gga(4, '1.0')));
+    rtk.onLine(withCs(
+      r'$GNGGA,123521.00,2560.0000,N,08627.0000,E,4,30,0.5,50.0,M,-55.0,M,1.0,0000',
+    ));
+    rtk.onLine(at('123522.00', gga(4, '1.0')));
+    rtk.onLine(at('123523.00', gga(4, '1.0')));
+    expect(rtk.status, RtkStatus.float);
+  });
+
   test(
       'RtcmPump forwards only valid CRC24Q RTCM3 frames and skips empty/corrupt chunks',
       () {
     final written = <List<int>>[];
     final pump = RtcmPump(written.add);
-    pump.add(Uint8List(0));
-    pump.add(
-        Uint8List.fromList([0xD3, 0x00, 0x02, 0x12, 0x34, 0x00, 0x00, 0x00]));
+    expect(pump.add(Uint8List(0)), 0);
+    expect(
+      pump.add(
+        Uint8List.fromList([0xD3, 0x00, 0x02, 0x12, 0x34, 0x00, 0x00, 0x00]),
+      ),
+      0,
+    );
     expect(written, isEmpty);
     final good = validRtcmFrame([0x3E, 0xD0, 0x00, 0x01]);
-    pump.add(Uint8List.fromList(good.sublist(0, 3)));
+    expect(pump.add(Uint8List.fromList(good.sublist(0, 3))), 0);
     expect(written, isEmpty);
-    pump.add(Uint8List.fromList(good.sublist(3)));
+    expect(pump.add(Uint8List.fromList(good.sublist(3))), 1);
     expect(written, [good]);
   });
 }

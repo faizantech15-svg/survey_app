@@ -2,19 +2,23 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 class NtripDataWatchdog {
-  NtripDataWatchdog({this.timeout = const Duration(seconds: 4)});
+  NtripDataWatchdog({
+    this.timeout = const Duration(seconds: 4),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final Duration timeout;
+  final DateTime Function() _clock;
   DateTime? _lastDataAt;
 
-  void markData() => _lastDataAt = DateTime.now();
+  void markData() => _lastDataAt = _clock();
 
   void clear() => _lastDataAt = null;
 
   bool isStalled({required bool connected}) {
     if (!connected) return false;
     final last = _lastDataAt;
-    return last != null && DateTime.now().difference(last) >= timeout;
+    return last != null && _clock().difference(last) >= timeout;
   }
 }
 
