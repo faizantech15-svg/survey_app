@@ -42,6 +42,7 @@ import 'ai_copilot.dart';
 import 'file_intent.dart';
 import 'data_safety.dart';
 import 'owned_save_queue.dart';
+import 'project_loader.dart';
 import 'project_archive.dart';
 import 'project_restore.dart';
 import 'public_storage.dart';
@@ -445,6 +446,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   int _pointsSaveGeneration = 0;
   Future<void> _pointsSaveTail = Future<void>.value();
   final OwnedSaveQueue _layerSaves = OwnedSaveQueue();
+  final ProjectLoader _loads = ProjectLoader();
+
+  /// Project whose recorded features are loaded; null while switching.
+  String? _recordedOwner;
   AppLifecycleListener? _lifecycle;
   DateTime _criticalUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -1744,9 +1749,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _replayJournal();
     });
     await _initTts();
-    await _restorePhotoLayers(_projectName);
-    await _restoreRecordedGeometryLayers(_projectName);
-    await _restoreProjectImportedLayers(_projectName); // FIX66
+    await _loadProjectLayers(_projectName, _loads.begin()); // FIX66
   }
 
   Future<void> _saveSettings() async {
@@ -3236,7 +3239,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               Navigator.pop(ctx);
               final prefs = await SharedPreferences.getInstance();
               final exists = prefs.containsKey('pts_$name');
-              await _openSurvey(name);
+              if (!await _openSurvey(name)) return;
               _toast(
                 exists
                     ? 'Survey already exists. Loaded: $name'
@@ -3285,7 +3288,25 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         prefixes.any((prefix) => key == '$prefix$project');
   }
 
-  Future<void> _openSurvey(String name) async {
+  /// Returns false when a newer open request replaced this one.
+  Future<bool> _openSurvey(String name) async {
+    final ticket = _loads.begin();
+    try {
+      final switched = await _loads.exclusive(() async =>
+          _loads.isCurrent(ticket) && await _switchSurveyData(name));
+      if (!switched) return false;
+      await _loadProjectLayers(name, ticket);
+      return _loads.isCurrent(ticket);
+    } catch (_) {
+      // The switch failed: finish loading whichever project is still active.
+      if (_loads.isCurrent(ticket) && _layerSaves.owner != _projectName) {
+        unawaited(_loadProjectLayers(_projectName, ticket));
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> _switchSurveyData(String name) async {
     CogoSession.useProject(name);
     if (name != _projectName) {
       _trackRecord = false;
@@ -3297,6 +3318,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       await _saveRecordedGeometryLayers();
       _projectLayersSaveTimer?.cancel(); // FIX66
       await _saveProjectImportedLayers();
+    } else {
+      // Reload: write a pending map change before reading it back.
+      _projectLayersSaveTimer?.cancel();
+      await _saveProjectImportedLayers();
     }
     final prefs = await SharedPreferences.getInstance();
     final ptsRaw = prefs.getString('pts_$name');
@@ -3305,7 +3330,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         prefs.getString('track_name_$name') ?? prefs.getString('track_name');
     final trackRemarks = prefs.getString('track_remarks_$name') ??
         prefs.getString('track_remarks');
-    if (!mounted) return;
+    if (!mounted) return false;
     final isLocked = prefs.getBool('locked_$name') ?? false;
     setState(() {
       _projectName = name;
@@ -3323,9 +3348,35 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
     await _savePointsToPrefs();
     await _saveSettings();
-    await _restorePhotoLayers(name);
-    await _restoreRecordedGeometryLayers(name);
-    await _restoreProjectImportedLayers(name); // FIX66
+    return true;
+  }
+
+  void _clearProjectLayers() {
+    for (final layer in _layers.layers
+        .where((l) =>
+            l.sourcePath.isNotEmpty ||
+            l.isRecordedFeature ||
+            l.name.startsWith('Photo_'))
+        .toList()) {
+      _layers.remove(layer);
+    }
+  }
+
+  /// The only way project layers are loaded. [ticket] comes from [_loads];
+  /// once a newer one exists nothing more is added for this project.
+  Future<void> _loadProjectLayers(String name, int ticket) async {
+    bool isCurrent() =>
+        mounted && _loads.isCurrent(ticket) && name == _projectName;
+    if (!isCurrent()) return;
+    _layerSaves.owner = null;
+    _recordedOwner = null;
+    _clearProjectLayers();
+    await _restoreRecordedGeometryLayers(name, isCurrent);
+    if (!isCurrent()) return;
+    _recordedOwner = name;
+    await _restorePhotoLayers(name, isCurrent);
+    if (!isCurrent()) return;
+    await _restoreProjectImportedLayers(name, isCurrent);
   }
 
   Future<bool> _projectIsLocked(String name) async {
@@ -3439,8 +3490,15 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _showProjectLockedAlert();
       return;
     }
+    await _loads.exclusive(() => _deleteSurveyData(name));
+  }
+
+  Future<void> _deleteSurveyData(String name) async {
     final prefs = await SharedPreferences.getInstance();
+    int? ticket;
     if (name == _projectName) {
+      ticket = _loads.begin();
+      _recordedOwner = null;
       _saveTimer?.cancel();
       _saveTimer = null;
       _projectLayersSaveTimer?.cancel();
@@ -3474,7 +3532,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     ]) {
       await prefs.remove('$k$name');
     }
-    if (name == _projectName) {
+    if (ticket != null) {
       await prefs.remove('saved_points_json');
       final defaultLocked = prefs.getBool('locked_Default_Survey') ?? false;
       final defaultPtsRaw = prefs.getString('pts_Default_Survey');
@@ -3494,9 +3552,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         _loadProjectExtras(prefs);
       });
       _syncPowerTimers();
-      await _restorePhotoLayers('Default_Survey');
-      await _restoreRecordedGeometryLayers('Default_Survey');
-      await _restoreProjectImportedLayers('Default_Survey'); // FIX66
+      await _loadProjectLayers('Default_Survey', ticket); // FIX66
       await _saveSettings();
     }
   }
@@ -3560,7 +3616,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                         ),
                         onTap: () async {
                           Navigator.pop(ctx);
-                          await _openSurvey(sv.key);
+                          if (!await _openSurvey(sv.key)) return;
                           _toast('Survey loaded: ${sv.key}');
                         },
                         trailing: Row(
@@ -3588,7 +3644,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                             TextButton(
                               onPressed: () async {
                                 Navigator.pop(ctx);
-                                await _openSurvey(sv.key);
+                                if (!await _openSurvey(sv.key)) return;
                                 _toast('Survey loaded: ${sv.key}');
                               },
                               child: Text(active ? 'Reload' : 'Open'),
@@ -4808,9 +4864,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final oldPrefs = snapshotPrefs(prefs);
     var filesCommitted = false;
     // No layer save may overwrite the data being restored.
+    final release = await _loads.lock();
+    final ticket = _loads.begin();
     final previousProject = _projectName;
     final previousOwner = _layerSaves.owner;
+    final previousRecordedOwner = _recordedOwner;
     _layerSaves.owner = null;
+    _recordedOwner = null;
     await _layerSaves.idle;
     try {
       await staging.create(recursive: true);
@@ -4969,20 +5029,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ..addAll(icons is List ? icons.map((v) => '$v') : const <String>[]);
       });
       _syncPowerTimers();
-      await _restorePhotoLayers(project);
-      await _restoreRecordedGeometryLayers(project);
-      await _restoreProjectImportedLayers(project);
+      await _loadProjectLayers(project, ticket);
       _toast(_unrestored[project]?.isNotEmpty == true
           ? 'Archive restored with ${_unrestored[project]!.length} missing layer(s)'
           : 'Complete project archive restored');
     } catch (_) {
       // Restore preferences to the exact pre-restore snapshot.
       await rollbackPrefs(prefs, oldPrefs);
-      if (_projectName == previousProject) _layerSaves.owner = previousOwner;
+      if (_projectName == previousProject) {
+        _layerSaves.owner = previousOwner;
+        _recordedOwner = previousRecordedOwner;
+        // A load that this restore interrupted has to run again.
+        if (previousOwner == null) {
+          await _loadProjectLayers(previousProject, _loads.begin());
+        }
+      }
       if (filesCommitted && await committed.exists())
         await committed.delete(recursive: true);
       rethrow;
     } finally {
+      release();
       if (await staging.exists()) await staging.delete(recursive: true);
     }
   }
@@ -6038,21 +6104,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-  Future<void> _restoreProjectImportedLayers(String projectName) async {
-    _layerSaves.owner = null;
+  Future<void> _restoreProjectImportedLayers(
+    String projectName,
+    bool Function() isCurrent,
+  ) async {
     var missing = 0;
     var loaded = 0;
     var complete = false;
     try {
-      for (final layer in _layers.layers
-          .where((l) =>
-              l.sourcePath.isNotEmpty &&
-              !l.isRecordedFeature &&
-              !l.name.startsWith('Photo_'))
-          .toList()) {
-        _layers.remove(layer);
-      }
       final prefs = await SharedPreferences.getInstance();
+      if (!isCurrent()) return;
       final raw = prefs.getString('imported_layers_$projectName');
       final failed = _unrestored[projectName] = <Map<String, dynamic>>[];
       if (raw == null || raw.isEmpty) {
@@ -6065,38 +6126,36 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         if (decoded is! List) throw const FormatException('Not a list');
       } on Object {
         await _backupRaw('layers', projectName, raw);
+        if (!isCurrent()) return;
         _layerSaves.owner = projectName;
         return;
       }
-      for (final item in decoded.whereType<Map>()) {
-        if (!mounted) return;
-        try {
-          final layer = await mapLayerFromProjectJson(
-            context,
-            _layers,
-            Map<String, dynamic>.from(item),
-          );
-          if (layer == null) {
-            failed.add(Map<String, dynamic>.from(item));
-            missing++;
-          } else {
-            _layers.add(layer, zoom: false);
-            loaded++;
-          }
-        } catch (_) {
+      complete = await loadWhileCurrent<Map<dynamic, dynamic>, MapLayer>(
+        items: decoded.whereType<Map<dynamic, dynamic>>(),
+        isCurrent: isCurrent,
+        load: (item) => mapLayerFromProjectJson(
+          context,
+          _layers,
+          Map<String, dynamic>.from(item),
+        ),
+        add: (layer) {
+          _layers.add(layer, zoom: false);
+          loaded++;
+        },
+        fail: (item) {
           failed.add(Map<String, dynamic>.from(item));
           missing++;
-        }
-      }
-      complete = true;
+        },
+        discard: (layer) => layer.tiles?.close(),
+      );
     } catch (error) {
       if (mounted) {
         _toast(
             'Maps not loaded; reopen the project before editing them: $error');
       }
     }
-    if (!mounted) return;
-    if (complete && projectName == _projectName) {
+    if (!isCurrent()) return;
+    if (complete) {
       _layerSaves.owner = projectName;
       // Persist any change the user made while maps were still loading.
       _scheduleProjectLayersSave();
@@ -6111,7 +6170,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
   }
 
-  Future<void> _restorePhotoLayers(String projectName) async {
+  Future<void> _restorePhotoLayers(
+    String projectName,
+    bool Function() isCurrent,
+  ) async {
     final oldPhotoLayers = _layers.layers
         .where(
           (layer) =>
@@ -6123,6 +6185,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
 
     final prefs = await SharedPreferences.getInstance();
+    if (!isCurrent()) return;
     final raw = prefs.getString('photo_records_$projectName');
     if (raw == null || raw.isEmpty) return;
     try {
@@ -6145,6 +6208,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         }
         final file = File(path);
         if (!await file.exists()) continue;
+        if (!isCurrent()) return;
         const halfMeters = 4.0;
         final latOffset = halfMeters / 111132.0;
         final cosLat = cos(latitude * pi / 180).abs().clamp(0.1, 1.0);
@@ -6169,7 +6233,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   Future<void> _saveRecordedGeometryLayers() async {
-    final prefs = await SharedPreferences.getInstance();
+    // Never write while another project's features may be in memory.
+    final project = _projectName;
+    if (project != _recordedOwner) return;
     final features = <Map<String, dynamic>>[];
     for (final layer
         in _layers.layers.where((item) => item.isRecordedFeature)) {
@@ -6195,8 +6261,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         });
       }
     }
+    final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
-      'recorded_features_$_projectName',
+      'recorded_features_$project',
       jsonEncode(features),
     );
   }
@@ -6209,12 +6276,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-  Future<void> _restoreRecordedGeometryLayers(String projectName) async {
+  Future<void> _restoreRecordedGeometryLayers(
+    String projectName,
+    bool Function() isCurrent,
+  ) async {
     for (final layer
         in _layers.layers.where((item) => item.isRecordedFeature).toList()) {
       _layers.remove(layer);
     }
     final prefs = await SharedPreferences.getInstance();
+    if (!isCurrent()) return;
     final raw = prefs.getString('recorded_features_$projectName');
     if (raw == null || raw.isEmpty) return;
     var damaged = false;
