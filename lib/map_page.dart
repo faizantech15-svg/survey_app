@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dxf.dart';
 import 'georef.dart';
+import 'georef_satellite_target.dart';
 import 'nmea.dart';
 import 'rover_layer.dart';
 import 'survey_theme.dart';
@@ -1592,7 +1593,7 @@ class _ImportSheet extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Interactive 2-Point Georeferencing Tool (Opacity Slider + 15 ft Snap)
+// Interactive 2-Point Georeferencing Tool (Opacity Slider)
 // ---------------------------------------------------------------------------
 
 class _InteractiveGeorefPage extends StatefulWidget {
@@ -1623,7 +1624,6 @@ class _InteractiveGeorefPage extends StatefulWidget {
 }
 
 class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
-  static const double _snapMeters15Ft = 15.0 * 0.3048; // 4.572 m exact
 
   final TransformationController _sourceCtrl = TransformationController();
   final MapController _mapCtrl = MapController();
@@ -1761,46 +1761,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     });
   }
 
-  ({LatLng point, String? label}) _snapTargetOnSatellite(LatLng raw) {
-    if (!_snapEnabled) return (point: raw, label: null);
-    var best = raw;
-    var bestD = _snapMeters15Ft;
-    String? label;
-
-    void consider(LatLng c, String lbl) {
-      final d = SurveyBrain.fastDistM(
-        raw.latitude,
-        raw.longitude,
-        c.latitude,
-        c.longitude,
-      );
-      if (d <= bestD) {
-        bestD = d;
-        best = c;
-        label = lbl;
-      }
-    }
-
-    for (var i = 0; i < widget.savedPoints.length; i++) {
-      final nm =
-          i < widget.savedNames.length ? widget.savedNames[i] : 'P${i + 1}';
-      consider(widget.savedPoints[i], nm);
-    }
-    if (widget.rover != null) {
-      consider(widget.rover!, 'ROVER');
-    }
-    for (final l in widget.existingLayers) {
-      if (!l.visible || l.compactDataset == null || l.compactDataset!.isLocal)
-        continue;
-      final hits = l.compactDataset!.findNearestVertices(
-        raw,
-        1,
-        maxMeters: _snapMeters15Ft,
-      );
-      if (hits.isNotEmpty) consider(hits.first, 'CORNER');
-    }
-    return (point: best, label: label);
-  }
+  LatLng _snapTargetOnSatellite(LatLng raw) =>
+      georefSatelliteTargetCoordinate(raw);
 
   void _handleSatelliteTap(LatLng tapPoint) {
     final pending = _pendingSource;
@@ -1808,10 +1770,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       setState(() => _error = 'First pick a corner on the "Plan Source" tab.');
       return;
     }
-    final snapped = _snapTargetOnSatellite(tapPoint);
     setState(() {
-      _pendingTarget = snapped.point;
-      _snapBadge = snapped.label;
+      _pendingTarget = _snapTargetOnSatellite(tapPoint);
+      _snapBadge = null;
       _error = null;
       // FIX68: Stay on 2. Satellite so user inspects/fine-tunes with loupe; commit only on OK.
     });
@@ -2360,7 +2321,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                         (_tab == 0
                             ? 'Tap corner #${_pairs.length + 1} on the plan (pinch to zoom)'
                             : _pendingSource != null
-                                ? 'Tap matching point #${_pairs.length + 1} on Satellite (15 ft snap ${_snapEnabled ? "ON" : "OFF"})'
+                                ? 'Tap matching point #${_pairs.length + 1} on Satellite'
                                 : canApply
                                     ? 'Preview aligned! Adjust opacity/rotation & Apply'
                                     : 'Add ${2 - _pairs.length} more pair(s) from the Plan tab'),
@@ -3066,7 +3027,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 radius: 20,
               ),
               child: Text(
-                'Snapped to $_snapBadge (15 ft)',
+                'Target: $_snapBadge',
                 style: const TextStyle(
                   fontSize: 11,
                   color: SurveyTheme.cyan,
