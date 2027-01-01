@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'cogo_geometry.dart';
 import 'cogo_tools.dart';
 import 'auto_topo.dart';
 
@@ -5306,8 +5307,7 @@ class MapPageState extends State<MapPage> {
     return sum;
   }
 
-  double _polygonAreaSqM(List<LatLng> pts) =>
-      SurveySettings.polygonAreaSqM(pts);
+  double _polygonAreaSqM(List<LatLng> pts) => CogoGeometry.groundAreaSqM(pts);
 
   // ---- Map Layers ----
 

@@ -3,15 +3,19 @@ import 'survey_settings.dart';
 
 class SurveyUnits {
   static String formatAcc(double? meters) {
-    if (meters == null) return '-';
+    if (meters == null || !meters.isFinite || meters < 0) return '-';
     final feet = meters * 3.280839895;
     final inches = feet * 12.0;
+    if (!feet.isFinite || !inches.isFinite) return '-';
     return '${meters.toStringAsFixed(3)} m | ${feet.toStringAsFixed(2)} ft | ${inches.toStringAsFixed(1)} in';
   }
 
   /// 1 Jarib = 66 ft = 100 Kadi. Rounded in tenths of a Kadi so it carries.
   static String jaribKadi(double meters) {
-    final t = (meters.abs() * 3.280839895 / 66 * 1000).round();
+    if (!meters.isFinite) return '-';
+    final scaled = meters.abs() * 3.280839895 / 66 * 1000;
+    if (!scaled.isFinite) return '-';
+    final t = scaled.round();
     return '${t ~/ 1000} Jarib ${((t % 1000) / 10).toStringAsFixed(1)} Kadi';
   }
 
@@ -27,18 +31,22 @@ class SurveyUnits {
   /// UTM zone). Do not use it for plot sides.
   static double haversineMeters(
       double lat1, double lon1, double lat2, double lon2) {
+    if (!_validLatLon(lat1, lon1) || !_validLatLon(lat2, lon2)) return 0.0;
     const r = 6371000.0;
     final dLat = (lat2 - lat1) * pi / 180.0;
     final dLon = (lon2 - lon1) * pi / 180.0;
-    final a = sin(dLat / 2) * sin(dLat / 2) +
+    final rawA = sin(dLat / 2) * sin(dLat / 2) +
         cos(lat1 * pi / 180.0) *
             cos(lat2 * pi / 180.0) *
             sin(dLon / 2) *
             sin(dLon / 2);
+    final a = rawA.clamp(0.0, 1.0).toDouble();
     return 2 * r * atan2(sqrt(a), sqrt(1 - a));
   }
 
   static double bearingDeg(double lat1, double lon1, double lat2, double lon2) {
+    if (!_validLatLon(lat1, lon1) || !_validLatLon(lat2, lon2)) return 0.0;
+    if (lat1 == lat2 && lon1 == lon2) return 0.0;
     final p1 = lat1 * pi / 180.0;
     final p2 = lat2 * pi / 180.0;
     final dl = (lon2 - lon1) * pi / 180.0;
@@ -48,6 +56,14 @@ class SurveyUnits {
   }
 
   /// lat/lon -> [northing, easting] in the app zone (SurveySettings.zone/north).
+  static bool _validLatLon(double lat, double lon) =>
+      lat.isFinite &&
+      lon.isFinite &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lon >= -180 &&
+      lon <= 180;
+
   static List<double> latLonToUtm(double lat, double lon) =>
       SurveySettings.latLonToUtm(lat, lon);
 
@@ -63,5 +79,7 @@ class SurveyUnits {
       SurveySettings.utmToLatLon(northing, easting);
 
   static String formatArea(double sqMeters) =>
-      SurveySettings.formatArea(sqMeters);
+      sqMeters.isFinite && sqMeters >= 0
+          ? SurveySettings.formatArea(sqMeters)
+          : '-';
 }

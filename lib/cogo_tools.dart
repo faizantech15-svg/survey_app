@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 
+import 'cogo_geometry.dart';
 import 'survey_settings.dart';
 import 'units.dart';
 
@@ -12,6 +13,14 @@ class En {
   const En(this.e, this.n);
   final double e, n;
   static En of(LatLng p) {
+    if (!p.latitude.isFinite ||
+        !p.longitude.isFinite ||
+        p.latitude < -80 ||
+        p.latitude > 84 ||
+        p.longitude < -180 ||
+        p.longitude > 180) {
+      throw ArgumentError('Invalid COGO latitude/longitude');
+    }
     final u = SurveyUnits.latLonToUtm(p.latitude, p.longitude); // [N, E]
     return En(u[1], u[0]);
   }
@@ -319,7 +328,12 @@ class _CogoPageState extends State<CogoPage> {
 
   En? _p(String k) {
     final p = CogoSession.pts[k];
-    return p == null ? null : En.of(p);
+    if (p == null) return null;
+    try {
+      return En.of(p);
+    } on ArgumentError {
+      return null;
+    }
   }
 
   Future<void> _choose(String key) async {
@@ -473,6 +487,10 @@ class _CogoPageState extends State<CogoPage> {
                     onTap: () => Navigator.pop(c, i)),
             ])));
     if (v == null || !mounted) return;
+    if (v >= h.points.length) {
+      _msg("Selected point is no longer available");
+      return;
+    }
     final pt = v == -1 ? h.rtk() : h.points[v];
     if (pt == null) {
       _msg("RTK position unavailable");
@@ -486,12 +504,16 @@ class _CogoPageState extends State<CogoPage> {
 
   static double _polyArea(List<En> poly) {
     if (poly.length < 3) return 0;
-    double sum = 0;
+    // Translate to the first vertex to reduce cancellation at UTM magnitudes.
+    final origin = poly.first;
+    var twice = 0.0;
     for (var i = 0; i < poly.length; i++) {
-      final a = poly[i], b = poly[(i + 1) % poly.length];
-      sum += a.e * b.n - b.e * a.n;
+      final a = poly[i] - origin;
+      final b = poly[(i + 1) % poly.length] - origin;
+      twice += a.e * b.n - b.e * a.n;
     }
-    return sum.abs() * 0.5;
+    final area = twice.abs() * 0.5;
+    return area.isFinite ? area : 0;
   }
 
   static (double Function(En), double Function(En)) _cutProjectors(
@@ -538,32 +560,34 @@ class _CogoPageState extends State<CogoPage> {
         hits.add(a + (b - a) * ((cut - va) / (vb - va)));
       }
     }
+    // Keep coincident pairs at tangent vertices: they represent a zero-length
+    // touch, and removing only one would flip the inside/outside parity.
     hits.sort((p, q) => along(p).compareTo(along(q)));
     final segs = <(En, En)>[];
     for (var i = 0; i + 1 < hits.length; i += 2) {
-      if ((hits[i + 1] - hits[i]).len > 0.005) segs.add((hits[i], hits[i + 1]));
+      if ((hits[i + 1] - hits[i]).len > 0.005) {
+        segs.add((hits[i], hits[i + 1]));
+      }
     }
     return segs;
   }
 
   Object _computePlot() {
-    final raw = CogoSession.polyCorners;
+    final raw = CogoGeometry.normalizeRing(CogoSession.polyCorners);
     if (raw.length < 3) {
-      return "Tap Corners on Map (min 3 corners for Star/Polygon plot)";
+      return "Tap at least 3 distinct valid corners on the map";
+    }
+    if (!CogoGeometry.isSimpleRing(raw)) {
+      return "Invalid plot: boundary crosses or touches itself";
     }
     final poly = [for (final q in raw) En.of(q)];
     final utmArea = _polyArea(poly);
-    if (utmArea < 0.05) return "Polygon area too small";
-    var utmPerim = 0.0, gPerim = 0.0;
-    for (var i = 0; i < poly.length; i++) {
-      final j = (i + 1) % poly.length;
-      utmPerim += (poly[j] - poly[i]).len;
-      gPerim += SurveyUnits.utmDistanceMeters(
-          raw[i].latitude, raw[i].longitude, raw[j].latitude, raw[j].longitude);
-    }
-    final k = utmPerim > 0.001 ? (gPerim / utmPerim) : 1.0;
-    final areaM2 = utmArea * k * k;
-    final kathaM2 = SurveySettings.kathaSqFt * 0.09290304;
+    if (!utmArea.isFinite || utmArea < 0.05) return "Polygon area too small";
+    // Use the same centroid grid-scale correction as map area, reports and
+    // DXF measurements. A perimeter-average scale squared is not equivalent.
+    final areaM2 = CogoGeometry.groundAreaSqM(raw, requireSimple: true);
+    if (!areaM2.isFinite || areaM2 <= 0) return "Unable to calculate plot area";
+    final kathaM2 = SurveySettings.kathaSqM;
     final mode = CogoSession.polySplitMode;
     final dir = CogoSession.polyDirection;
     final (valFn, alongFn) = _cutProjectors(poly, dir);
@@ -591,13 +615,23 @@ class _CogoPageState extends State<CogoPage> {
       if (mode == 1) {
         final kat = double.tryParse(_polyKattha.text.trim()) ?? 0.0;
         final dhur = double.tryParse(_polyDhur.text.trim()) ?? 0.0;
+        if (!kat.isFinite ||
+            !dhur.isFinite ||
+            kat < 0 ||
+            dhur < 0 ||
+            dhur >= 20) {
+          return "Enter valid Kattha and Dhur (0 to 19.9)";
+        }
         final totalKat = kat + (dhur / 20.0);
         if (totalKat <= 0) return "Enter Kattha or Dhur > 0";
         cutM2 = totalKat * kathaM2;
       } else {
         final dis = double.tryParse(_polyDismil.text.trim()) ?? 0.0;
-        if (dis <= 0) return "Enter Dismil > 0";
+        if (!dis.isFinite || dis <= 0) return "Enter valid Dismil > 0";
         cutM2 = dis * 40.468564224;
+      }
+      if (!cutM2.isFinite || cutM2 <= 0) {
+        return "Cut area must be a finite positive value";
       }
       if (cutM2 >= areaM2 - 0.05) {
         return "Cut area (${cutM2.toStringAsFixed(2)} m²) must be less than total plot (${areaM2.toStringAsFixed(2)} m²)";
@@ -781,6 +815,9 @@ class _CogoPageState extends State<CogoPage> {
         onChanged: (_) => setState(() {
           CogoSession.n = _n.text;
           CogoSession.polyParts = _polyN.text;
+          CogoSession.polyKattha = _polyKattha.text;
+          CogoSession.polyDhur = _polyDhur.text;
+          CogoSession.polyDismil = _polyDismil.text;
           CogoSession.station = _st.text;
           CogoSession.offset = _off.text;
         }),
