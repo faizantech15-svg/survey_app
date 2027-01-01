@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:survey_app/dxf.dart';
 import 'package:survey_app/dxf_plan_view.dart';
 import 'package:survey_app/vector_engine.dart';
 
