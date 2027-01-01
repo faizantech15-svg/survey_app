@@ -75,8 +75,8 @@ class RtkMonitor {
     required bool latitude,
   }) {
     final coordinatePattern = latitude
-        ? RegExp(r'^\\d{4}(?:\\.\\d+)?$')
-        : RegExp(r'^\\d{5}(?:\\.\\d+)?$');
+        ? RegExp(r'^\d{4}(?:\.\d+)?$')
+        : RegExp(r'^\d{5}(?:\.\d+)?$');
     if (!coordinatePattern.hasMatch(value) ||
         (latitude
             ? hemisphere != 'N' && hemisphere != 'S'
