@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dxf.dart';
 import 'georef.dart';
+import 'georef_preview.dart';
 import 'georef_satellite_target.dart';
 import 'nmea.dart';
 import 'rover_layer.dart';
@@ -636,7 +637,7 @@ _SimilarityFit? _fitSimilarityTransform(List<DxfControlPair> pairs) {
 /// New georeferences use the shared automatic Helmert/Affine/Polynomial/TPS
 /// engine. This is intentionally separate from the legacy restore path above.
 _SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs,
-    {GeorefModel? model}) {
+    {GeorefModel? model, bool strict = true}) {
   if (pairs.length < 2) return null;
   final sx = _finiteMean(pairs.map((p) => p.source.dx));
   final sy = _finiteMean(pairs.map((p) => p.source.dy));
@@ -653,7 +654,7 @@ _SimilarityFit? _fitAdvancedTransform(List<DxfControlPair> pairs,
         n: _latLngToLocalMeters(pair.target, targetOrigin).dy,
       ),
   ];
-  final modelFit = fitGeorefTransform(samples, model: model);
+  final modelFit = fitGeorefTransform(samples, model: model, strict: strict);
   if (modelFit == null) return null;
   return _SimilarityFit(
     sourceOrigin: Offset(sx, sy),
@@ -1649,6 +1650,10 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   String? _error;
   Size _planViewport = Size.zero;
   MemoryImage? _planOverlay; // DXF bitmap for the satellite preview
+  // Per-vertex preview for curved models (Polynomial 2 / TPS).
+  CompactVectorDataset? _warpPreview;
+  String _warpKey = '';
+  bool _rotating = false;
 
   bool get _isLocalVector =>
       widget.layer.isLocalDxf && widget.layer.compactDataset != null;
@@ -1677,6 +1682,21 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     _center = widget.rover ?? widget.initialCenter;
     _overlayOpacity = widget.layer.opacity.clamp(0.15, 1.0);
     if (_isLocalVector) unawaited(_buildPlanOverlay());
+  }
+
+  /// Rebuilt only when the pins, model or rotation change; the old geometry
+  /// is kept while the rotation slider is being dragged.
+  CompactVectorDataset _warpedPreview(_SimilarityFit fit, double extraRad) {
+    final key = [
+      fit.model!.model.name,
+      extraRad,
+      for (final p in _activePairs) '${p.source}>${p.target}',
+    ].join('|');
+    final cached = _warpPreview;
+    if (cached != null && (key == _warpKey || _rotating)) return cached;
+    _warpKey = key;
+    return _warpPreview = georefVectorDataset(widget.layer.compactDataset!,
+        (s) => fit.transform(s, extraRotationRad: extraRad));
   }
 
   Future<void> _buildPlanOverlay() async {
@@ -2129,7 +2149,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
   Future<void> _apply() async {
     final fit = _fitAdvancedTransform(_activePairs, model: _chosenModel);
     if (fit == null) {
-      const err = 'Need at least 2 distinct control pairs.';
+      const err = 'Pins are duplicate, in one line, or do not suit this model. '
+          'Move a pin or add one off the line.';
       SurveyAI.error('Georeference Error', err, source: 'Georef');
       setState(() => _error = err);
       return;
@@ -2173,7 +2194,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
     try {
       if (_isLocalVector) {
-        final ds = widget.layer.compactDataset!.transformToGeographic(xform);
+        final ds = georefVectorDataset(widget.layer.compactDataset!, xform);
         widget.layer
           ..compactDataset = ds
           ..isLocalDxf = false
@@ -2323,7 +2344,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                                 ? 'Tap matching point #${_pairs.length + 1} on Satellite'
                                 : canApply
                                     ? 'Preview aligned! Adjust opacity/rotation & Apply'
-                                    : 'Add ${2 - _pairs.length} more pair(s) from the Plan tab'),
+                                    : _activePairs.length >= 2
+                                        ? 'Bad pin layout. Move or add a pin'
+                                        : 'Add ${2 - _activePairs.length} more pair(s) from the Plan tab'),
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -2438,26 +2461,22 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                 value: _chosenModel,
                 style: const TextStyle(
                     fontSize: 11, color: SurveyTheme.textPrimary),
-                items: const [
-                  DropdownMenuItem(
+                items: [
+                  const DropdownMenuItem(
                       value: null,
-                      child: Text(
-                          'Automatic (2 Helmert / 3–5 Affine / 6+ Polynomial 2)')),
-                  DropdownMenuItem(
-                      value: GeorefModel.helmert,
-                      child: Text('Helmert / Similarity (2+ GCP)')),
-                  DropdownMenuItem(
-                      value: GeorefModel.affine,
-                      child: Text('Affine (3+ GCP)')),
-                  DropdownMenuItem(
-                      value: GeorefModel.polynomial1,
-                      child: Text('Polynomial 1 (3+ GCP)')),
-                  DropdownMenuItem(
-                      value: GeorefModel.polynomial2,
-                      child: Text('Polynomial 2 (6+ GCP)')),
-                  DropdownMenuItem(
-                      value: GeorefModel.thinPlateSpline,
-                      child: Text('Thin Plate Spline (3+ GCP)')),
+                      child: Text('Automatic (2 Helmert / 3+ Affine)')),
+                  for (final m in georefModelsFor(raster: !_isLocalVector))
+                    DropdownMenuItem(
+                        value: m,
+                        child: Text(switch (m) {
+                          GeorefModel.helmert =>
+                            'Helmert / Similarity (2+ GCP)',
+                          GeorefModel.affine => 'Affine (3+ GCP)',
+                          GeorefModel.polynomial1 => 'Polynomial 1 (3+ GCP)',
+                          GeorefModel.polynomial2 => 'Polynomial 2 (6+ GCP)',
+                          GeorefModel.thinPlateSpline =>
+                            'Thin Plate Spline (3+ GCP)',
+                        })),
                 ],
                 onChanged: (v) => setState(() {
                   _chosenModel = v;
@@ -2648,8 +2667,11 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                               value: _extraRotationDeg,
                               min: -45.0,
                               max: 45.0,
+                              onChangeStart: (_) => _rotating = true,
                               onChanged: (v) =>
                                   setState(() => _extraRotationDeg = v),
+                              onChangeEnd: (_) =>
+                                  setState(() => _rotating = false),
                             ),
                           ),
                           if (_extraRotationDeg.abs() > 0.05)
@@ -2722,7 +2744,9 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                           label: Text(
                             canApply
                                 ? 'Apply & View on Map'
-                                : 'Pick ${2 - _pairs.length} Point${2 - _pairs.length == 1 ? "" : "s"}',
+                                : _activePairs.length >= 2
+                                    ? 'Fix pins'
+                                    : 'Pick ${2 - _activePairs.length} Point${2 - _activePairs.length == 1 ? "" : "s"}',
                           ),
                         ),
                       ),
@@ -2865,7 +2889,18 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
 
   Widget _buildSatelliteAlignView(_SimilarityFit? fit, double extraRad) {
     final previewWidgets = <Widget>[];
-    if (fit != null) {
+    final curved = fit?.model?.model;
+    if (fit != null &&
+        curved != null &&
+        _isLocalVector &&
+        georefNeedsVertexPreview(curved)) {
+      previewWidgets.add(CompactVectorMapLayer(
+        dataset: _warpedPreview(fit, extraRad),
+        opacity: _overlayOpacity,
+        lowPowerMode: false,
+      ));
+    } else if (fit != null) {
+      _warpPreview = null;
       final ImageProvider? overlay =
           _isLocalVector ? _planOverlay : widget.layer.image;
       if (overlay != null) {
@@ -7593,7 +7628,7 @@ Future<MapLayer?> mapLayerFromProjectJson(
       final fit = used.length >= 2
           ? (savedModel == null
               ? _fitSimilarityTransform(used)
-              : _fitAdvancedTransform(used, model: savedModel))
+              : _fitAdvancedTransform(used, model: savedModel, strict: false))
           : null;
       if (fit == null) return null;
       final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;
@@ -7650,7 +7685,7 @@ Future<MapLayer?> mapLayerFromProjectJson(
       final fit = used.length >= 2
           ? (savedModel == null
               ? _fitSimilarityTransform(used)
-              : _fitAdvancedTransform(used, model: savedModel))
+              : _fitAdvancedTransform(used, model: savedModel, strict: false))
           : null;
       if (fit != null) {
         final rotDeg = (j['rot'] as num?)?.toDouble() ?? 0.0;

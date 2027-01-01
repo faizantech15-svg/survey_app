@@ -286,7 +286,8 @@ class KhesraSearchEngine {
             n: (p.target.latitude - refLat) * mPerDegLat,
           ),
       ];
-      final fit = fitGeorefTransform(samples, model: layer.dxfTransformModel);
+      final fit = fitGeorefTransform(samples,
+          model: layer.dxfTransformModel, strict: false);
       if (fit != null) {
         var (e, n) = fit.transform(pt.dx, pt.dy);
         if (layer.dxfExtraRotationDeg != 0.0) {

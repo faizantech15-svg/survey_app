@@ -60,8 +60,9 @@ void main() {
     expect(fitGeorefTransform(pins)!.model, GeorefModel.helmert);
   });
 
-  test('grid fits second order polynomial', () {
-    final t = fitGeorefTransform(samples(quad, grid))!;
+  test('grid fits second order polynomial when requested', () {
+    final t = fitGeorefTransform(samples(quad, grid),
+        model: GeorefModel.polynomial2)!;
     expect(t.model, GeorefModel.polynomial2);
     expectField(t, quad, 30, -40);
   });
