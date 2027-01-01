@@ -17,6 +17,12 @@ typedef GeorefSolution = ({
 
 enum GeorefModel { helmert, affine, polynomial1, polynomial2, thinPlateSpline }
 
+/// Models offered for a layer. Rasters are drawn from three corners, so only
+/// transforms that keep straight lines straight and parallel are safe there.
+List<GeorefModel> georefModelsFor({required bool raster}) => raster
+    ? const [GeorefModel.helmert, GeorefModel.affine]
+    : GeorefModel.values;
+
 /// Immutable fitted transform. Coordinates passed to [transform] must use the
 /// same source origin and target origin used while fitting.
 class GeorefTransform {
@@ -27,6 +33,7 @@ class GeorefTransform {
     required this.sourceOriginY,
     required this.targetOriginE,
     required this.targetOriginN,
+    required this.sourceScale,
     required List<double> east,
     required List<double> north,
     List<(double, double)> tpsX = const [],
@@ -42,14 +49,17 @@ class GeorefTransform {
   final double sourceOriginY;
   final double targetOriginE;
   final double targetOriginN;
+
+  /// Source units per fitting unit (RMS radius of the control points).
+  final double sourceScale;
   final List<double> _east;
   final List<double> _north;
   final List<(double, double)> _tpsX;
   final List<(double, double)> _tpsY;
 
   (double, double) transform(double x, double y) {
-    final px = x - sourceOriginX;
-    final py = y - sourceOriginY;
+    final px = (x - sourceOriginX) / sourceScale;
+    final py = (y - sourceOriginY) / sourceScale;
     if (model == GeorefModel.thinPlateSpline) {
       final e = _tpsValue(px, py, _tpsX, _east) + targetOriginE;
       final n = _tpsValue(px, py, _tpsY, _north) + targetOriginN;
@@ -81,20 +91,53 @@ class GeorefTransform {
   }
 }
 
-/// Fits the automatically selected model: 2 GCPs = Helmert, 3-5 = affine,
-/// 6+ = second-order polynomial. TPS can be explicitly requested. Degenerate
-/// or ill-conditioned inputs return null instead of producing bad geometry.
+/// Fits the automatically selected model: 2 GCPs = Helmert, 3+ = affine.
+/// Polynomial and TPS apply only when requested. With [strict], duplicate,
+/// collinear or ill-conditioned control points return null. Pass
+/// `strict: false` only to rebuild a saved project, so that a layer which was
+/// accepted before still opens.
 GeorefTransform? fitGeorefTransform(
   List<GcpSample> points, {
   GeorefModel? model,
+  bool strict = true,
 }) {
-  final fit = _fitModel(points, model);
+  final fit = _fitModel(points, model, strict);
   if (fit != null || model != null) return fit;
-  // Automatic mode: if the higher model is rejected, fall back to Helmert.
-  return _fitModel(points, GeorefModel.helmert);
+  // Automatic mode: if affine is rejected, fall back to Helmert.
+  return _fitModel(points, GeorefModel.helmert, strict);
 }
 
-GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
+/// True when two points are (nearly) the same. [radius] is the RMS radius.
+bool _hasDuplicate(List<(double, double)> pts, double radius) {
+  final limit = radius * radius * 1e-6; // 0.1 % of the radius
+  for (var i = 0; i < pts.length; i++) {
+    for (var j = i + 1; j < pts.length; j++) {
+      final dx = pts[i].$1 - pts[j].$1, dy = pts[i].$2 - pts[j].$2;
+      if (dx * dx + dy * dy <= limit) return true;
+    }
+  }
+  return false;
+}
+
+double _rmsRadius(List<(double, double)> centred) =>
+    math.sqrt(centred.fold<double>(0, (s, p) => s + p.$1 * p.$1 + p.$2 * p.$2) /
+        centred.length);
+
+/// True when centred points lie on (nearly) one line.
+bool _collinear(List<(double, double)> centred) {
+  var xx = 0.0, xy = 0.0, yy = 0.0;
+  for (final p in centred) {
+    xx += p.$1 * p.$1;
+    xy += p.$1 * p.$2;
+    yy += p.$2 * p.$2;
+  }
+  final half = (xx + yy) / 2;
+  final root = math.sqrt((xx - yy) * (xx - yy) / 4 + xy * xy);
+  return half - root <= (half + root) * 1e-4; // width under 1 % of length
+}
+
+GeorefTransform? _fitModel(
+    List<GcpSample> points, GeorefModel? model, bool strict) {
   if (points.length < 2 ||
       points.any((p) =>
           !p.x.isFinite || !p.y.isFinite || !p.e.isFinite || !p.n.isFinite)) {
@@ -105,11 +148,8 @@ GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
   final te = _mean(points.map((p) => p.e));
   final tn = _mean(points.map((p) => p.n));
   if ([sx, sy, te, tn].any((v) => v == null)) return null;
-  // Automatic: never polynomial/TPS; affine only with a redundant 4th point.
-  final chosen = model ??
-      (points.length < 3
-          ? GeorefModel.helmert
-          : (points.length < 6 ? GeorefModel.affine : GeorefModel.polynomial2));
+  final chosen =
+      model ?? (points.length < 3 ? GeorefModel.helmert : GeorefModel.affine);
   if (chosen == GeorefModel.helmert && points.length < 2) return null;
   if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) &&
       points.length < 3) return null;
@@ -117,8 +157,28 @@ GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
   if (chosen == GeorefModel.thinPlateSpline && points.length < 3) return null;
 
   final sxv = sx!, syv = sy!, tev = te!, tnv = tn!;
+  final centred = [for (final p in points) (p.x - sxv, p.y - syv)];
+  final scale = _rmsRadius(centred);
+  if (!scale.isFinite || scale <= 1e-9) return null;
+  final unit = [for (final p in centred) (p.$1 / scale, p.$2 / scale)];
+  if (strict) {
+    final target = [for (final p in points) (p.e - tev, p.n - tnv)];
+    final targetRadius = _rmsRadius(target);
+    if (targetRadius <= 1e-9 ||
+        _hasDuplicate(unit, 1) ||
+        _hasDuplicate(target, targetRadius)) {
+      return null;
+    }
+    // Helmert is well defined on a line; with 2-3 pins it stays usable, but
+    // many pins along one line are rejected as a poor survey layout.
+    if ((chosen != GeorefModel.helmert || points.length > 3) &&
+        _collinear(unit)) {
+      return null;
+    }
+  }
   final samples = [
-    for (final p in points) (p.x - sxv, p.y - syv, p.e - tev, p.n - tnv)
+    for (var i = 0; i < points.length; i++)
+      (unit[i].$1, unit[i].$2, points[i].e - tev, points[i].n - tnv)
   ];
   List<double>? ce;
   List<double>? cn;
@@ -126,12 +186,13 @@ GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
   if (chosen == GeorefModel.thinPlateSpline) {
     tx = [for (final p in samples) (p.$1, p.$2)];
     ty = tx;
-    ce = _fitTps(samples, true);
-    cn = _fitTps(samples, false);
+    // Same smoothing as in source units, whatever the normalisation.
+    final lambda = 1e-9 / (scale * scale);
+    ce = _fitTps(samples, true, lambda);
+    cn = _fitTps(samples, false, lambda);
   } else if (chosen == GeorefModel.helmert) {
     final spread =
         samples.fold<double>(0, (s, p) => s + p.$1 * p.$1 + p.$2 * p.$2);
-    if (spread <= 1e-12) return null;
     var aNum = 0.0, bNum = 0.0;
     for (final p in samples) {
       aNum += p.$1 * p.$3 + p.$2 * p.$4;
@@ -153,15 +214,18 @@ GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
       ev.add(p.$3);
       nv.add(p.$4);
     }
-    ce = _leastSquares(rows, ev);
-    cn = _leastSquares(rows, nv);
+    final tolerance = strict ? 1e-8 : 1e-12;
+    ce = _leastSquares(rows, ev, tolerance);
+    cn = _leastSquares(rows, nv, tolerance);
     if ((chosen == GeorefModel.affine || chosen == GeorefModel.polynomial1) &&
         ce != null &&
         cn != null) {
-      final det = ce[1] * cn[2] - ce[2] * cn[1];
+      final det = (ce[1] * cn[2] - ce[2] * cn[1]) / (scale * scale);
       if (!det.isFinite || det <= 1e-12) return null;
       if (chosen == GeorefModel.affine &&
-          !affineAcceptable(ce[1], ce[2], cn[1], cn[2])) return null;
+          !affineAcceptable(
+              ce[1] / scale, ce[2] / scale, cn[1] / scale, cn[2] / scale))
+        return null;
     }
   }
   if (ce == null ||
@@ -175,6 +239,7 @@ GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
     sourceOriginY: syv,
     targetOriginE: tev,
     targetOriginN: tnv,
+    sourceScale: scale,
     east: ce,
     north: cn,
     tpsX: tx,
@@ -194,6 +259,7 @@ GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
     sourceOriginY: syv,
     targetOriginE: tev,
     targetOriginN: tnv,
+    sourceScale: scale,
     east: ce,
     north: cn,
     tpsX: tx,
@@ -201,7 +267,8 @@ GeorefTransform? _fitModel(List<GcpSample> points, GeorefModel? model) {
   );
 }
 
-List<double>? _fitTps(List<(double, double, double, double)> pts, bool east) {
+List<double>? _fitTps(
+    List<(double, double, double, double)> pts, bool east, double lambda) {
   final n = pts.length;
   final a = List.generate(n + 3, (_) => List<double>.filled(n + 3, 0));
   final b = List<double>.filled(n + 3, 0);
@@ -210,7 +277,7 @@ List<double>? _fitTps(List<(double, double, double, double)> pts, bool east) {
       final dx = pts[i].$1 - pts[j].$1;
       final dy = pts[i].$2 - pts[j].$2;
       final r2 = dx * dx + dy * dy;
-      a[i][j] = i == j ? 1e-9 : (r2 <= 1e-24 ? 0 : r2 * math.log(r2));
+      a[i][j] = i == j ? lambda : (r2 <= 1e-24 ? 0 : r2 * math.log(r2));
     }
     a[i][n] = 1;
     a[i][n + 1] = pts[i].$1;
@@ -223,7 +290,8 @@ List<double>? _fitTps(List<(double, double, double, double)> pts, bool east) {
   return _solve(a, b);
 }
 
-List<double>? _leastSquares(List<List<double>> rows, List<double> values) {
+List<double>? _leastSquares(
+    List<List<double>> rows, List<double> values, double tolerance) {
   final m = rows.first.length;
   final ata = List.generate(m, (_) => List<double>.filled(m, 0));
   final atb = List<double>.filled(m, 0);
@@ -233,10 +301,11 @@ List<double>? _leastSquares(List<List<double>> rows, List<double> values) {
       for (var j = 0; j < m; j++) ata[i][j] += rows[r][i] * rows[r][j];
     }
   }
-  return _solve(ata, atb);
+  return _solve(ata, atb, tolerance);
 }
 
-List<double>? _solve(List<List<double>> input, List<double> rhs) {
+List<double>? _solve(List<List<double>> input, List<double> rhs,
+    [double tolerance = 1e-12]) {
   final n = rhs.length;
   final a = [
     for (var i = 0; i < n; i++) [...input[i], rhs[i]]
@@ -262,7 +331,7 @@ List<double>? _solve(List<List<double>> input, List<double> rhs) {
         pivot = r;
       }
     }
-    if (a[pivot][c].abs() < 1e-12) return null;
+    if (a[pivot][c].abs() < tolerance) return null;
     final tmp = a[c];
     a[c] = a[pivot];
     a[pivot] = tmp;
