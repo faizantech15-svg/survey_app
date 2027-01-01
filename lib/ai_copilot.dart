@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ai_pending.dart';
 import 'khesra_search.dart';
 import 'survey_ai.dart';
 import 'survey_settings.dart';
@@ -31,6 +32,7 @@ class CopilotData {
     required this.calOn,
     required this.dE,
     required this.dN,
+    this.projectId = '',
     this.boundaryPoints,
     this.boundaryNames,
     this.boundaryGroupName,
@@ -39,6 +41,7 @@ class CopilotData {
   final List<LatLng> points;
   final List<String> names;
   final bool rover, ntrip, calOn;
+  final String projectId;
   final String status;
   final int fixQuality, sats;
   final double hdop, pdop, dE, dN;
@@ -83,6 +86,7 @@ class CopilotData {
         calOn: calOn,
         dE: dE,
         dN: dN,
+        projectId: projectId,
         boundaryPoints: pts,
         boundaryNames: nms,
         boundaryGroupName: groupName,
@@ -1219,16 +1223,12 @@ class CopilotSheet extends StatefulWidget {
 }
 
 typedef _CopilotChatItem = ({String text, String badge, String? action});
-typedef _PendingCloudTask = ({
-  String query,
-  String history,
-  bool forceVision,
-  Uint8List? snapshot,
-});
 
 class _CopilotSheetState extends State<CopilotSheet> {
   static final List<_CopilotChatItem> _sessionChat = <_CopilotChatItem>[];
-  static final List<_PendingCloudTask> _pendingTasks = <_PendingCloudTask>[];
+  static final List<PendingAiTask> _pendingTasks = <PendingAiTask>[];
+  static String? _chatProject;
+  static bool _pendingLoaded = false;
 
   final _input = TextEditingController();
   List<_CopilotChatItem> get _chat => _sessionChat;
@@ -1243,9 +1243,10 @@ class _CopilotSheetState extends State<CopilotSheet> {
       const Duration(seconds: 12),
       (_) => unawaited(_drainPendingTasks()),
     );
-    if (_pendingTasks.isNotEmpty) {
-      unawaited(_drainPendingTasks());
-    }
+    final project = widget.read().projectId;
+    if (_chatProject != project) _sessionChat.clear();
+    _chatProject = project;
+    unawaited(_restorePending());
     final iq = widget.initialQuery?.trim();
     if (iq != null && iq.isNotEmpty)
       WidgetsBinding.instance.addPostFrameCallback((_) => _ask(iq));
@@ -1257,6 +1258,19 @@ class _CopilotSheetState extends State<CopilotSheet> {
     _input.dispose();
     super.dispose();
   }
+
+  Future<void> _restorePending() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!_pendingLoaded) {
+      _pendingLoaded = true;
+      _pendingTasks.insertAll(0, loadPendingAi(prefs));
+    }
+    if (mounted) setState(() {});
+    await _drainPendingTasks();
+  }
+
+  Future<void> _savePending() async =>
+      savePendingAi(await SharedPreferences.getInstance(), _pendingTasks);
 
   void _appendChat(_CopilotChatItem item) {
     _sessionChat.add(item);
@@ -1283,22 +1297,30 @@ class _CopilotSheetState extends State<CopilotSheet> {
         SurveySettings.aiApiKey.trim().isEmpty) {
       return;
     }
-    final prefs = await SharedPreferences.getInstance();
-    if (!(prefs.getBool('ai_cloud_privacy_consent_v1') ?? false)) return;
-
     _syncingPending = true;
     try {
-      while (_pendingTasks.isNotEmpty) {
-        final task = _pendingTasks.first;
-        final data = _scopedData(widget.read());
-        final res = await cloudAnswerDetailed(
-          task.query,
-          data,
-          task.history,
-          mapSnapshotPng: task.snapshot,
-        );
+      final prefs = await SharedPreferences.getInstance();
+      while (_pendingTasks.isNotEmpty && mounted) {
+        final raw = widget.read();
+        final consentKey =
+            aiConsentKey(raw.projectId, SurveySettings.aiApiKey.trim());
+        if (!(prefs.getBool(consentKey) ?? false)) break;
+        final groups = extractBoundaryGroups(raw);
+        final i = _pendingTasks.indexWhere((t) =>
+            t.projectId == raw.projectId &&
+            (t.group == null || groups.any((g) => g.name == t.group)));
+        if (i < 0) break;
+        final task = _pendingTasks[i];
+        var data = groups.isEmpty ? raw : scopeToSelectedBoundary(raw);
+        for (final g in groups.where((g) => g.name == task.group)) {
+          data = raw.withBoundary(
+              pts: g.points, nms: g.names, groupName: g.name);
+        }
+        final res = await cloudAnswerDetailed(task.query, data, task.history,
+            mapSnapshotPng: task.snapshot);
         if (res.text != null) {
-          _pendingTasks.removeAt(0);
+          if (!_pendingTasks.remove(task)) break;
+          await _savePending();
           final hi = _isHindiQuery(task.query);
           final prefix = hi
               ? '🔄 इंटरनेट जुड़ते ही अधूरा सवाल पूरा किया गया (${task.query}):\n'
@@ -1379,7 +1401,9 @@ class _CopilotSheetState extends State<CopilotSheet> {
         SurveySettings.aiCloudEnabled &&
         SurveySettings.aiApiKey.trim().isNotEmpty) {
       final prefs = await SharedPreferences.getInstance();
-      var consent = prefs.getBool('ai_cloud_privacy_consent_v1') ?? false;
+      final consentKey =
+          aiConsentKey(data.projectId, SurveySettings.aiApiKey.trim());
+      var consent = prefs.getBool(consentKey) ?? false;
       if (!consent && mounted) {
         consent = await showDialog<bool>(
               context: context,
@@ -1387,7 +1411,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
                 title: const Text('Cloud AI Privacy Notice'),
                 content: const SingleChildScrollView(
                   child: Text(
-                      'If you continue, selected survey information (and map viewport screenshot when Vision AI is used) may be sent to the configured cloud AI provider, including point names, relative coordinates, survey measurements, GNSS/RTK status and recent chat context. Do not continue if this data must remain on this device.'),
+                      'For this project: if you continue, selected survey information (and map viewport screenshot when Vision AI is used) may be sent to the configured cloud AI provider, including point names, relative coordinates, survey measurements, GNSS/RTK status and recent chat context. Do not continue if this data must remain on this device.'),
                 ),
                 actions: [
                   TextButton(
@@ -1400,7 +1424,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
               ),
             ) ??
             false;
-        if (consent) await prefs.setBool('ai_cloud_privacy_consent_v1', true);
+        if (consent) await prefs.setBool(consentKey, true);
       }
       if (consent) {
         Uint8List? snap;
@@ -1417,12 +1441,14 @@ class _CopilotSheetState extends State<CopilotSheet> {
         if (cloud.text == null &&
             _isTransientNetworkFailure(cloud.errorReason) &&
             _pendingTasks.length < 5) {
-          _pendingTasks.add((
+          _pendingTasks.add(PendingAiTask(
+            projectId: data.projectId,
             query: q,
             history: history,
-            forceVision: forceVision,
+            group: _selectedGroupName,
             snapshot: snap,
           ));
+          await _savePending();
         }
       }
     } else if (forceVision &&
@@ -1520,6 +1546,7 @@ class _CopilotSheetState extends State<CopilotSheet> {
                   onPressed: () => setState(() {
                     _sessionChat.clear();
                     _pendingTasks.clear();
+                    unawaited(_savePending());
                   }),
                 ),
               IconButton(

@@ -4097,6 +4097,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       calOn: SiteCalibration.active,
       dE: SiteCalibration.dE,
       dN: SiteCalibration.dN,
+      projectId: _projectName,
     );
   }
 
