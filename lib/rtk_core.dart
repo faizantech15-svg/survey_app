@@ -13,6 +13,7 @@ class RtkMonitor {
   final DateTime Function() _clock;
   RtkStatus _status = RtkStatus.none;
   DateTime? _ggaAt;
+  String? _epoch;
   int _fixedStreak = 0;
 
   void onLine(String line) {
@@ -25,17 +26,30 @@ class RtkMonitor {
     final f = clean.substring(0, star).split(',');
     if (f.length < 8) return;
     final hasCoords = f[2].isNotEmpty && f[4].isNotEmpty;
-    if (hasCoords) _ggaAt = _clock();
     final quality = hasCoords ? (int.tryParse(f[6]) ?? 0) : 0;
     final sats = int.tryParse(f[7]) ?? 0;
     final age = f.length > 13 ? double.tryParse(f[13]) : null;
     final ageOk =
         age != null && age.isFinite && age >= 0 && age <= maxDiffAgeSeconds;
+    // Only a new measurement time is a new epoch. A repeated sentence must not
+    // build up the Fixed streak or keep an old fix alive.
+    final newEpoch = f[1].isNotEmpty && f[1] != _epoch;
+    if (!newEpoch && _qualifies(quality, sats, ageOk)) return;
+    if (newEpoch && hasCoords) {
+      final now = _clock();
+      final last = _ggaAt;
+      if (last != null && now.difference(last) >= ggaTimeout) _fixedStreak = 0;
+      _epoch = f[1];
+      _ggaAt = now;
+    }
     _status = _resolveStatus(quality, sats, ageOk);
   }
 
+  bool _qualifies(int quality, int sats, bool ageOk) =>
+      quality == 4 && ageOk && sats >= minFixedSats;
+
   RtkStatus _resolveStatus(int quality, int sats, bool ageOk) {
-    if (quality == 4 && ageOk && sats >= minFixedSats) {
+    if (_qualifies(quality, sats, ageOk)) {
       _fixedStreak++;
       return _fixedStreak >= minFixedEpochs ? RtkStatus.fixed : RtkStatus.float;
     }
@@ -72,6 +86,7 @@ class RtkMonitor {
   void reset() {
     _status = RtkStatus.none;
     _ggaAt = null;
+    _epoch = null;
     _fixedStreak = 0;
   }
 }

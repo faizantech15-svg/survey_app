@@ -35,6 +35,9 @@ Uint8List validRtcmFrame(List<int> payload) {
   return Uint8List.fromList(frame);
 }
 
+String at(String time, String line) =>
+    withCs(line.split('*').first.replaceFirst('123519.00', time));
+
 void main() {
   late DateTime now;
   late RtkMonitor rtk;
@@ -45,11 +48,11 @@ void main() {
   });
 
   test('quality-4 GGA requires 3 consecutive valid epochs for Fixed', () {
-    rtk.onLine(gga(4, '1.0'));
+    rtk.onLine(at('123520.00', gga(4, '1.0')));
     expect(rtk.status, RtkStatus.float);
-    rtk.onLine(gga(4, '1.0'));
+    rtk.onLine(at('123521.00', gga(4, '1.0')));
     expect(rtk.status, RtkStatus.float);
-    rtk.onLine(gga(4, '1.0'));
+    rtk.onLine(at('123522.00', gga(4, '1.0')));
     expect(rtk.status, RtkStatus.fixed);
     rtk.onLine(gga(4, '6.0', talker: 'GP'));
     expect(rtk.status, RtkStatus.fixed);
@@ -57,7 +60,7 @@ void main() {
 
   test('stale correction age (>6s) or low sats (<12) drops Fixed', () {
     for (var i = 0; i < 3; i++) {
-      rtk.onLine(gga(4, '1.0'));
+      rtk.onLine(at('12352$i.00', gga(4, '1.0')));
     }
     expect(rtk.status, RtkStatus.fixed);
     rtk.onLine(gga(4, '6.1'));
@@ -85,7 +88,7 @@ void main() {
 
   test('Fixed expires after 3 s without GGA, and reset clears it', () {
     for (var i = 0; i < 3; i++) {
-      rtk.onLine(gga(4, '1.0'));
+      rtk.onLine(at('12352$i.00', gga(4, '1.0')));
     }
     now = now.add(const Duration(milliseconds: 2999));
     rtk.onLine(withCs(r'$GNRMC,123519.00,A,2559.0000,N,08627.0000,E'));
@@ -95,6 +98,25 @@ void main() {
     rtk.onLine(gga(4, '1.0'));
     rtk.reset();
     expect(rtk.status, RtkStatus.none);
+  });
+
+  test('repeated copies of one epoch never reach or keep Fixed', () {
+    for (var i = 0; i < 5; i++) {
+      rtk.onLine(gga(4, '1.0'));
+    }
+    expect(rtk.status, RtkStatus.float);
+    now = now.add(const Duration(seconds: 3));
+    rtk.onLine(gga(4, '1.0'));
+    expect(rtk.status, RtkStatus.none);
+  });
+
+  test('a gap longer than the GGA timeout restarts the Fixed streak', () {
+    for (var i = 0; i < 3; i++) {
+      rtk.onLine(at('12352$i.00', gga(4, '1.0')));
+    }
+    now = now.add(const Duration(seconds: 10));
+    rtk.onLine(at('123530.00', gga(4, '1.0')));
+    expect(rtk.status, RtkStatus.float);
   });
 
   test(
