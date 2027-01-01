@@ -75,6 +75,11 @@ class Journal {
     if (size > 0 && length(project) == size) _file(project)!.deleteSync();
   }
 
+  static void delete(String project) {
+    final f = _file(project);
+    if (f != null && f.existsSync()) f.deleteSync();
+  }
+
   static List<Map<String, dynamic>> read(String project) {
     final out = <Map<String, dynamic>>[];
     if (length(project) == 0) return out;

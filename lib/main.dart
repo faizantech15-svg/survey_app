@@ -41,6 +41,7 @@ import 'survey_report.dart';
 import 'ai_copilot.dart';
 import 'file_intent.dart';
 import 'data_safety.dart';
+import 'owned_save_queue.dart';
 import 'project_archive.dart';
 import 'project_restore.dart';
 import 'public_storage.dart';
@@ -443,8 +444,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   Timer? _saveTimer;
   int _pointsSaveGeneration = 0;
   Future<void> _pointsSaveTail = Future<void>.value();
-  bool _projectLayersDirty = false;
-  Future<void> _projectLayersSaveTail = Future<void>.value();
+  final OwnedSaveQueue _layerSaves = OwnedSaveQueue();
   AppLifecycleListener? _lifecycle;
   DateTime _criticalUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -3323,15 +3323,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     });
     await _savePointsToPrefs();
     await _saveSettings();
-    // Block layer auto-save until the new project's layers are all loaded.
-    _projectLayersBusy = true;
-    try {
-      await _restorePhotoLayers(name);
-      await _restoreRecordedGeometryLayers(name);
-      await _restoreProjectImportedLayers(name); // FIX66
-    } finally {
-      _projectLayersBusy = false;
-    }
+    await _restorePhotoLayers(name);
+    await _restoreRecordedGeometryLayers(name);
+    await _restoreProjectImportedLayers(name); // FIX66
   }
 
   Future<bool> _projectIsLocked(String name) async {
@@ -3449,7 +3443,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (name == _projectName) {
       _saveTimer?.cancel();
       _saveTimer = null;
+      _projectLayersSaveTimer?.cancel();
+      _layerSaves.owner = null;
     }
+    // Queued writes must finish first, or they would recreate the project.
+    await _pointsSaveTail.catchError((Object _) {});
+    await _layerSaves.idle;
     await prefs.remove('pts_$name');
     await prefs.remove('track_$name');
     await prefs.remove('track_name_$name');
@@ -3463,6 +3462,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     } catch (_) {}
     await prefs.remove('locked_$name');
     await prefs.remove('pin_$name');
+    Journal.delete(name);
     for (final k in [
       'cal_de_',
       'cal_dn_',
@@ -4795,6 +4795,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         !await _confirm('Replace project?',
             '"$project" already exists and will be overwritten.')) return;
     await _savePointsToPrefs();
+    // Write any pending map change to the current project before replacing data.
+    _projectLayersSaveTimer?.cancel();
+    await _saveProjectImportedLayers();
     _unrestored.remove(project);
     final mapDir = await _projectMapsDir(project);
     await mapDir.create(recursive: true);
@@ -4804,6 +4807,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final restoredPaths = <String, String>{};
     final oldPrefs = snapshotPrefs(prefs);
     var filesCommitted = false;
+    // No layer save may overwrite the data being restored.
+    final previousProject = _projectName;
+    final previousOwner = _layerSaves.owner;
+    _layerSaves.owner = null;
+    await _layerSaves.idle;
     try {
       await staging.create(recursive: true);
       for (final entry in archive.attachments.entries) {
@@ -4961,20 +4969,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           ..addAll(icons is List ? icons.map((v) => '$v') : const <String>[]);
       });
       _syncPowerTimers();
-      _projectLayersBusy = true;
-      try {
-        await _restorePhotoLayers(project);
-        await _restoreRecordedGeometryLayers(project);
-        await _restoreProjectImportedLayers(project);
-      } finally {
-        _projectLayersBusy = false;
-      }
+      await _restorePhotoLayers(project);
+      await _restoreRecordedGeometryLayers(project);
+      await _restoreProjectImportedLayers(project);
       _toast(_unrestored[project]?.isNotEmpty == true
           ? 'Archive restored with ${_unrestored[project]!.length} missing layer(s)'
           : 'Complete project archive restored');
     } catch (_) {
       // Restore preferences to the exact pre-restore snapshot.
       await rollbackPrefs(prefs, oldPrefs);
+      if (_projectName == previousProject) _layerSaves.owner = previousOwner;
       if (filesCommitted && await committed.exists())
         await committed.delete(recursive: true);
       rethrow;
@@ -5956,7 +5960,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   // FIX66: every project owns its imported map / CAD layers (DXF, KML, KMZ,
   // PDF, GeoJSON, MBTiles, images) next to its recorded points.
   final Map<String, List<String>> _projectMapNames = {};
-  bool _projectLayersBusy = false;
   Timer? _projectLayersSaveTimer;
 
   String _safeProjectDir(String name) =>
@@ -5984,29 +5987,28 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   }
 
   void _scheduleProjectLayersSave() {
-    _projectLayersDirty = true;
     _projectLayersSaveTimer?.cancel();
     final project = _projectName;
     _projectLayersSaveTimer = Timer(const Duration(milliseconds: 600), () {
-      unawaited(_saveProjectImportedLayers(project));
+      // The failure is already shown to the user by the write itself.
+      unawaited(_saveProjectImportedLayers(project).catchError((Object _) {}));
     });
   }
 
   Future<void> _saveProjectImportedLayers([String? project]) {
     final name = project ?? _projectName;
-    _projectLayersDirty = true;
-    final completer = Completer<void>();
-    _projectLayersSaveTail = _projectLayersSaveTail.then((_) async {
-      try {
-        while (_projectLayersDirty) {
-          while (_projectLayersBusy) {
-            await Future<void>.delayed(const Duration(milliseconds: 100));
-          }
-          _projectLayersDirty = false;
-          final snapshot = _layers.layers.toList();
+    return _layerSaves.save(
+      project: name,
+      activeProject: _projectName,
+      capture: () => (
+        layers: _layers.layers.toList(),
+        unrestored: [...?_unrestored[name]],
+      ),
+      write: (snapshot) async {
+        try {
           final dir = await _projectMapsDir(name);
           final list = <Map<String, dynamic>>[];
-          for (final layer in snapshot) {
+          for (final layer in snapshot.layers) {
             if (layer.sourcePath.isEmpty) continue;
             if (!p.isWithin(dir.path, layer.sourcePath)) {
               final src = File(layer.sourcePath);
@@ -6018,30 +6020,29 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
             final record = mapLayerToProjectJson(layer);
             if (record != null) list.add(record);
           }
-          for (final item
-              in _unrestored[name] ?? const <Map<String, dynamic>>[]) {
+          for (final item in snapshot.unrestored) {
             if (!list.any((record) => record['path'] == item['path'])) {
               list.add(Map<String, dynamic>.from(item));
             }
           }
           final prefs = await SharedPreferences.getInstance();
-          await prefs.setString('imported_layers_$name', jsonEncode(list));
-          // A change arriving during I/O sets dirty again and loops once more.
+          if (!await prefs.setString(
+              'imported_layers_$name', jsonEncode(list))) {
+            throw StateError('Storage write failed');
+          }
+        } catch (error) {
+          if (mounted) _toast('Project layer save failed: $error');
+          rethrow;
         }
-        completer.complete();
-      } catch (error, stack) {
-        _projectLayersDirty = true;
-        completer.completeError(error, stack);
-        if (mounted) _toast('Project layer save failed: $error');
-      }
-    });
-    return completer.future;
+      },
+    );
   }
 
   Future<void> _restoreProjectImportedLayers(String projectName) async {
-    _projectLayersBusy = true;
+    _layerSaves.owner = null;
     var missing = 0;
     var loaded = 0;
+    var complete = false;
     try {
       for (final layer in _layers.layers
           .where((l) =>
@@ -6054,13 +6055,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString('imported_layers_$projectName');
       final failed = _unrestored[projectName] = <Map<String, dynamic>>[];
-      if (raw == null || raw.isEmpty) return;
+      if (raw == null || raw.isEmpty) {
+        _layerSaves.owner = projectName;
+        return;
+      }
       final Object? decoded;
       try {
         decoded = jsonDecode(raw);
         if (decoded is! List) throw const FormatException('Not a list');
       } on Object {
         await _backupRaw('layers', projectName, raw);
+        _layerSaves.owner = projectName;
         return;
       }
       for (final item in decoded.whereType<Map>()) {
@@ -6083,11 +6088,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           missing++;
         }
       }
-    } catch (_) {
-    } finally {
-      _projectLayersBusy = false;
+      complete = true;
+    } catch (error) {
+      if (mounted) _toast(
+          'Maps not loaded; reopen the project before editing them: $error');
     }
     if (!mounted) return;
+    if (complete && projectName == _projectName) {
+      _layerSaves.owner = projectName;
+      // Persist any change the user made while maps were still loading.
+      _scheduleProjectLayersSave();
+    }
     if (loaded > 0 || missing > 0) {
       _toast(
         missing > 0
