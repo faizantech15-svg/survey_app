@@ -35,15 +35,19 @@ String? resolveKhesraReading({
   String? devanagari,
   double? devanagariConfidence,
   String? latin,
+  double vectorConfidence = 0,
 }) {
-  if (devanagari == null) return latin == vector ? vector : null;
+  // A very strong shape match is kept even when ML Kit cannot read it.
+  final strong = vectorConfidence >= 0.9 ? vector : null;
+  if (devanagari == null) return latin == vector ? vector : strong;
   if (devanagari == vector) return vector;
-  if (devanagari.length != vector.length) return null;
+  if (devanagari.length != vector.length) return strong;
   var diff = 0;
   for (var i = 0; i < vector.length; i++) {
     if (vector[i] != devanagari[i]) diff++;
   }
-  return diff == 1 && (devanagariConfidence ?? 0) >= 0.8 ? devanagari : null;
+  return diff == 1 && (devanagariConfidence ?? 0) >= 0.8 ? devanagari
+      : strong;
 }
 
 VectorGlyphLocalHit _withDigits(VectorGlyphLocalHit h, String digits) =>
@@ -289,6 +293,7 @@ class HybridKhesraOcr {
         final h = hits[i];
         final r = resolveKhesraReading(
           vector: h.digits,
+          vectorConfidence: h.confidence,
           devanagari: devNormal[i] ?? devFlipped[i],
           devanagariConfidence: devScores[i],
           latin: latinNormal[i] ?? latinFlipped[i],
