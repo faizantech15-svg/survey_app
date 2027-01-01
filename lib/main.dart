@@ -32,6 +32,7 @@ import 'survey_ai.dart';
 import 'survey_theme.dart';
 import 'units.dart';
 import 'pro_survey.dart';
+import 'track_codec.dart';
 import 'cogo_tools.dart';
 import 'line_stakeout.dart';
 import 'auto_topo.dart';
@@ -600,9 +601,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       'company': _companyName,
       'coordinateSystem': 'WGS84 / UTM Zone ${SurveySettings.zoneLabel}',
       'points': points,
-      'track': [
-        for (final t in _track) [t.latitude, t.longitude]
-      ],
+      'track': trackRows(_track, _trackAlts),
       'attributes': List<String>.from(_projectAttributeNames),
       'markerStyles': {
         'colors': List<int>.from(_savedMarkerColors),
@@ -648,7 +647,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         'name': i < _savedNames.length ? _savedNames[i] : 'P${i + 1}',
         'lat': _savedPoints[i].latitude,
         'lon': _savedPoints[i].longitude,
-        'alt': i < _savedAlts.length ? _savedAlts[i] : 0.0,
+        'alt': i < _savedAlts.length ? _savedAlts[i] : null,
         'q': i < _savedQualities.length ? _savedQualities[i] : 'GPS',
         'remarks': i < _savedRemarks.length ? _savedRemarks[i] : '',
         'attributes': i < _savedAttributes.length
@@ -672,11 +671,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final lon = (r['lon'] as num).toDouble();
         if (lat.abs() > 90 || lon.abs() > 180) continue;
         if (r['t'] == 'trk') {
-          if (track.add('$lat,$lon')) _track.add(LatLng(lat, lon));
+          if (track.add('$lat,$lon')) {
+            _track.add(LatLng(lat, lon));
+            _trackAlts.add((r['alt'] as num?)?.toDouble());
+          }
         } else if (points.add('${r['name']},$lat,$lon')) {
           _savedPoints.add(LatLng(lat, lon));
           _savedNames.add('${r['name']}');
-          _savedAlts.add((r['alt'] as num).toDouble());
+          _savedAlts.add((r['alt'] as num?)?.toDouble());
           _savedQualities.add('${r['q']}');
           _savedRemarks.add('${r['remarks']}');
           _savedAttributes.add(<String, String>{});
@@ -825,7 +827,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   final List<String> _recentNmea = [];
   final List<LatLng> _savedPoints = [];
   final List<String> _savedNames = [];
-  final List<double> _savedAlts = [];
+  final List<double?> _savedAlts = [];
   final List<String> _savedQualities = [];
   final List<String> _savedRemarks = [];
   final List<Map<String, String>> _savedAttributes = [];
@@ -998,7 +1000,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   final LayerManager _layers = LayerManager();
   int _toolNonce = 0;
   final List<LatLng> _track = [];
-  final List<double> _trackAlts = [];
+  final List<double?> _trackAlts = [];
   DateTime _lastGgaSent = DateTime.fromMillisecondsSinceEpoch(0);
   final BytesBuilder _ntripHeader = BytesBuilder();
   bool _ntripHeaderDone = false;
@@ -1637,8 +1639,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         }
         _savedPoints.add(LatLng(lat, lon));
         _savedNames.add(item['name']?.toString() ?? 'P${_savedPoints.length}');
-        final alt = (item['alt'] as num?)?.toDouble() ?? 0.0;
-        _savedAlts.add(alt.isFinite ? alt : 0.0);
+        final alt = (item['alt'] as num?)?.toDouble();
+        _savedAlts.add(alt != null && alt.isFinite ? alt : null);
         _savedQualities.add(item['q']?.toString() ?? 'GPS');
         _savedRemarks.add(item['remarks']?.toString() ?? '');
         final attributes = item['attributes'];
@@ -1826,9 +1828,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final pointsJson = jsonEncode([
       for (var i = 0; i < _savedPoints.length; i++) _pointRecord(i),
     ]);
-    final trackJson = jsonEncode([
-      for (final point in _track) [point.latitude, point.longitude],
-    ]);
+    final trackJson = jsonEncode(trackRows(_track, _trackAlts));
     final corrupt = _corruptProjects.contains(project);
     final completer = Completer<void>();
     _pointsSaveTail = _pointsSaveTail.then((_) async {
@@ -1858,29 +1858,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _track.clear();
     _trackAlts.clear();
     if (trackJson == null || trackJson.isEmpty) return;
-    var bad = false;
-    try {
-      final decoded = jsonDecode(trackJson);
-      if (decoded is! List) throw const FormatException('Not a list');
-      for (final value in decoded) {
-        try {
-          final lat = ((value as List)[0] as num).toDouble();
-          final lon = (value[1] as num).toDouble();
-          if (lat.abs() <= 90 && lon.abs() <= 180) {
-            _track.add(LatLng(lat, lon));
-          } else {
-            bad = true;
-          }
-        } on Object {
-          bad = true;
-        }
-      }
-    } on Object {
-      _track.clear();
-      _trackAlts.clear();
-      _trackAlts.clear();
-      bad = true;
-    }
+    final (:points, :alts, :bad) = decodeTrack(trackJson);
+    _track.addAll(points);
+    _trackAlts.addAll(alts);
     if (bad) unawaited(_backupRaw('trk', _projectName, trackJson));
   }
 
@@ -2375,12 +2355,13 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
       if (d < _trackMinDistance) return;
     }
-    final trkAlt =
-        f.alt == null ? 0.0 : f.alt! - (_usingInternalGps ? 0.0 : _poleHeight);
+    final rawAlt =
+        f.alt == null ? null : f.alt! - (_usingInternalGps ? 0.0 : _poleHeight);
+    final trkAlt = rawAlt != null && rawAlt.isFinite ? rawAlt : null;
     _track.add(p);
     _trackAlts.add(trkAlt);
-    Journal.append(
-        _projectName, {'t': 'trk', 'lat': p.latitude, 'lon': p.longitude});
+    Journal.append(_projectName,
+        {'t': 'trk', 'lat': p.latitude, 'lon': p.longitude, 'alt': trkAlt});
     _lastTrackPointAt = now;
     _savePointsSoon();
   }
@@ -3873,7 +3854,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ),
       );
       if (avg == null || !mounted) return;
-      fix = SiteCalibration.copy(fix, avg[0], avg[1], avg[2]);
+      fix = SiteCalibration.copy(
+          fix, avg[0], avg[1], avg[2].isFinite ? avg[2] : null);
       if (rtkFixed && !allFixed) label2 = 'Mixed (fix lost)';
     }
     final name = _nextName('P');
@@ -3881,7 +3863,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _savedPoints.add(LatLng(fix.lat!, fix.lon!));
       _savedNames.add(name);
       _savedAlts.add(fix.alt == null
-          ? 0.0
+          ? null
           : fix.alt! - (_usingInternalGps ? 0.0 : _poleHeight));
       _savedQualities.add(label2);
       _savedRemarks.add(remarks.trim());
@@ -4127,7 +4109,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         setState(() {
           _savedPoints.add(LatLng(f.lat!, f.lon!));
           _savedNames.add('T$next');
-          _savedAlts.add(f.alt == null ? 0.0 : f.alt! - _poleHeight);
+          _savedAlts.add(f.alt == null ? null : f.alt! - _poleHeight);
           _savedQualities.add(_isRtkFixed ? 'RTK FIXED' : 'NOT FIXED');
           _savedRemarks.add('AUTO-TOPO');
           _savedAttributes.add(<String, String>{});
@@ -4442,7 +4424,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     String remarks = '',
     Map<String, String> attributes = const {},
     bool persist = true,
-    double alt = 0.0,
+    double? alt,
     String quality = 'MANUAL',
   }) {
     if (_projectLocked) {
@@ -4456,7 +4438,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     setState(() {
       _savedPoints.add(LatLng(lat, lon));
       _savedNames.add(unique);
-      _savedAlts.add(alt.isFinite ? alt : 0.0);
+      _savedAlts.add(alt != null && alt.isFinite ? alt : null);
       _savedQualities.add(quality);
       _savedRemarks.add(remarks.trim());
       _savedAttributes.add(Map<String, String>.from(attributes));
@@ -4488,7 +4470,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       _savedQualities[idx] = 'MANUAL';
       _savedAttributes[idx] = {
         'original_gnss': '${old.latitude},${old.longitude}'
-            ' alt=${_savedAlts[idx]} q=$oldQuality',
+            ' alt=${_savedAlts[idx] ?? '-'} q=$oldQuality',
         ...oldAttributes, // keeps the first original reading
       };
     });
@@ -4569,11 +4551,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final p = _savedPoints[i];
         if (!p.latitude.isFinite || !p.longitude.isFinite) continue;
         final pName = i < _savedNames.length ? _savedNames[i] : 'P${i + 1}';
-        final pAlt = i < _savedAlts.length ? _savedAlts[i] : 0.0;
+        final pAlt = i < _savedAlts.length ? _savedAlts[i] : null;
         final pQual = i < _savedQualities.length ? _savedQualities[i] : 'GPS';
         final utm = SurveyUnits.latLonToUtm(p.latitude, p.longitude);
         sb.writeln(
-          '${_csvCell(pName)},${p.latitude.toStringAsFixed(8)},${p.longitude.toStringAsFixed(8)},${utm[0].toStringAsFixed(3)},${utm[1].toStringAsFixed(3)},${pAlt.toStringAsFixed(2)},${_csvCell(pQual)},${_csvCell(i < _savedRemarks.length ? _savedRemarks[i] : '')},${_csvCell(i < _savedAttributes.length ? _savedAttributes[i].entries.map((e) => '${e.key}=${e.value}').join('; ') : '')}',
+          '${_csvCell(pName)},${p.latitude.toStringAsFixed(8)},${p.longitude.toStringAsFixed(8)},${utm[0].toStringAsFixed(3)},${utm[1].toStringAsFixed(3)},${pAlt?.toStringAsFixed(2) ?? ''},${_csvCell(pQual)},${_csvCell(i < _savedRemarks.length ? _savedRemarks[i] : '')},${_csvCell(i < _savedAttributes.length ? _savedAttributes[i].entries.map((e) => '${e.key}=${e.value}').join('; ') : '')}',
         );
       }
       final name =
@@ -4750,9 +4732,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         final point = _savedPoints[i];
         final name = i < _savedNames.length ? _savedNames[i] : 'P${i + 1}';
         final remarks = i < _savedRemarks.length ? _savedRemarks[i] : '';
+        final alt = i < _savedAlts.length ? _savedAlts[i] : null;
         xml.write(
           '<Placemark><name>${_xmlEscape(name)}</name><description>${_xmlEscape(remarks)}</description>'
-          '<Point><coordinates>${point.longitude},${point.latitude},${i < _savedAlts.length ? _savedAlts[i] : 0.0}</coordinates></Point></Placemark>',
+          '<Point><coordinates>${point.longitude},${point.latitude}${alt == null ? '' : ',$alt'}</coordinates></Point></Placemark>',
         );
       }
       for (var i = 0; i < _layers.layers.length; i++) {
@@ -5201,8 +5184,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         lon,
         remarks: remarks,
         alt: double.tryParse(
-                cell((h) => h.startsWith('elev') || h.startsWith('alt'))) ??
-            0.0,
+            cell((h) => h.startsWith('elev') || h.startsWith('alt'))),
         quality: q.isEmpty ? 'MANUAL' : q,
         persist: false,
       );
@@ -5249,7 +5231,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         lat,
         lon,
         remarks: value['remarks']?.toString() ?? '',
-        alt: double.tryParse('${value['alt']}') ?? 0.0,
+        alt: double.tryParse('${value['alt']}'),
         quality: value['q']?.toString() ?? 'MANUAL',
         attributes: attributes is Map
             ? attributes.map(
