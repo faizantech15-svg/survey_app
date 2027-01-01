@@ -38,7 +38,7 @@ String? resolveKhesraReading({
   double vectorConfidence = 0,
 }) {
   // A very strong shape match is kept even when ML Kit cannot read it.
-  final strong = vectorConfidence >= 0.9 ? vector : null;
+  final strong = vectorConfidence >= 0.72 ? vector : null;
   if (devanagari == null) return latin == vector ? vector : strong;
   if (devanagari == vector) return vector;
   if (devanagari.length != vector.length) return strong;

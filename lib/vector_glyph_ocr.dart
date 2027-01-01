@@ -491,7 +491,7 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
   for (final g in rawGlyphs) {
     if (g.maxDimM < 0.20 || g.wM > 16.0 || g.hM > 16.0) continue;
     if (medDigitSize != null &&
-        (g.maxDimM < medDigitSize * 0.35 || g.maxDimM > medDigitSize * 2.15)) {
+        (g.maxDimM < medDigitSize * 0.16 || g.maxDimM > medDigitSize * 3.60)) {
       continue;
     }
     final minDim = math.min(g.wM, g.hM);

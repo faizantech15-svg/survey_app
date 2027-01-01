@@ -1140,8 +1140,9 @@ class KhesraSearchEngine {
     }
 
     // Large joined sheets: headers and number pockets over-split them.
-    if (n > 1500 && math.max(maxMx - minMx, maxMy - minMy) > 1500.0) {
-      return _splitIntoVillages(items, mx, my);
+    if (n > 800 && math.max(maxMx - minMx, maxMy - minMy) > 1200.0) {
+      final split = _splitIntoVillages(items, mx, my);
+      if (_countClusters(split) >= 3) return split;
     }
 
     // Level 1: Explicit Mauza text headers.
