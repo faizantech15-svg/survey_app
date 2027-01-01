@@ -527,7 +527,7 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
     head.visited = true;
     final chain = <_GlyphBox>[head];
 
-    final seedRadius = head.maxDimM * 1.55;
+    final seedRadius = head.maxDimM * 2.15;
     _GlyphBox? firstPartner;
     var bestPartnerGap = double.infinity;
     for (final cand in findCandidatesNear(head, seedRadius)) {
@@ -537,8 +537,8 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
       if (d < 1e-6) continue;
       final avgS = (head.maxDimM + cand.maxDimM) * 0.5;
       final gap = boxEdgeGapAlong(head, cand, dxM / d, dyM / d);
-      if (gap < -avgS * 0.25 || gap > avgS * 1.15) continue;
-      if (d < avgS * 0.25 || d > avgS * 1.85) continue;
+      if (gap < -avgS * 0.35 || gap > avgS * 1.65) continue;
+      if (d < avgS * 0.20 || d > avgS * 2.40) continue;
       if (gap < bestPartnerGap) {
         bestPartnerGap = gap;
         firstPartner = cand;
@@ -559,7 +559,7 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
       }
 
       for (final dir in const [1.0, -1.0]) {
-        while (chain.length < 6) {
+        while (chain.length < 7) {
           final anchor = dir > 0 ? chain.last : chain.first;
           final vx = ux * dir;
           final vy = uy * dir;
@@ -567,16 +567,16 @@ List<VectorGlyphLocalHit> _extractLocalHitsWorker(_OcrWorkerInput input) {
           var bestScore = double.infinity;
 
           for (final cand
-              in findCandidatesNear(anchor, anchor.maxDimM * 1.55)) {
+              in findCandidatesNear(anchor, anchor.maxDimM * 2.15)) {
             final avgS = (anchor.maxDimM + cand.maxDimM) * 0.5;
             final dxM = (cand.midX - anchor.midX) * mPerDegLon;
             final dyM = (cand.midY - anchor.midY) * yScale;
             final proj = dxM * vx + dyM * vy;
             final perp = (dxM * vy - dyM * vx).abs();
             final gap = boxEdgeGapAlong(anchor, cand, vx, vy);
-            if (proj < avgS * 0.25 || proj > avgS * 1.85) continue;
-            if (gap < -avgS * 0.25 || gap > avgS * 1.15) continue;
-            if (perp > avgS * 0.48) continue;
+            if (proj < avgS * 0.20 || proj > avgS * 2.40) continue;
+            if (gap < -avgS * 0.35 || gap > avgS * 1.65) continue;
+            if (perp > avgS * 0.72) continue;
             final score = gap.abs() + perp * 2.5;
             if (score < bestScore) {
               bestScore = score;

@@ -28,6 +28,39 @@ class HybridOcrHit {
   final int votes;
 }
 
+/// Devanagari ML Kit decides first. It may correct one wrong digit only when
+/// it is confident; Latin is used only when Devanagari read nothing.
+String? resolveKhesraReading({
+  required String vector,
+  String? devanagari,
+  double? devanagariConfidence,
+  String? latin,
+}) {
+  if (devanagari == null) return latin == vector ? vector : null;
+  if (devanagari == vector) return vector;
+  if (devanagari.length != vector.length) return null;
+  var diff = 0;
+  for (var i = 0; i < vector.length; i++) {
+    if (vector[i] != devanagari[i]) diff++;
+  }
+  return diff == 1 && (devanagariConfidence ?? 0) >= 0.8 ? devanagari : null;
+}
+
+VectorGlyphLocalHit _withDigits(VectorGlyphLocalHit h, String digits) =>
+    VectorGlyphLocalHit(
+      digits: digits,
+      rawDigits: String.fromCharCodes(digits.codeUnits
+          .map((c) => c >= 48 && c <= 57 ? c - 48 + 0x0966 : c)),
+      cx: h.cx,
+      cy: h.cy,
+      confidence: h.confidence,
+      angleRad: h.angleRad,
+      minX: h.minX,
+      minY: h.minY,
+      maxX: h.maxX,
+      maxY: h.maxY,
+    );
+
 class HybridKhesraOcr {
   HybridKhesraOcr._();
 
@@ -146,8 +179,9 @@ class HybridKhesraOcr {
     Future<Map<int, String>> pass(
       TextRecognizer recognizer,
       List<int> ids,
-      bool flip,
-    ) async {
+      bool flip, [
+      Map<int, double>? scores,
+    ]) async {
       final readings = <int, String>{};
       const perSheet = _cols * _rows;
 
@@ -167,7 +201,7 @@ class HybridKhesraOcr {
             InputImage.fromFilePath(file.path),
           );
 
-          final cells = <int, List<({double x, String t})>>{};
+          final cells = <int, List<({double x, String t, double c})>>{};
 
           for (final block in recognized.blocks) {
             for (final line in block.lines) {
@@ -183,6 +217,7 @@ class HybridKhesraOcr {
                 (cells[row * _cols + col] ??= []).add((
                   x: element.boundingBox.left,
                   t: element.text,
+                  c: element.confidence ?? 0.0,
                 ));
               }
             }
@@ -201,6 +236,8 @@ class HybridKhesraOcr {
 
             if (parsed != null) {
               readings[candidateIndex] = parsed.norm;
+              scores?[candidateIndex] =
+                  parts.map((part) => part.c).reduce(math.min);
             }
           }
         } catch (_) {
@@ -215,10 +252,11 @@ class HybridKhesraOcr {
     Future<Map<int, String>> safePass(
       TextRecognizer recognizer,
       List<int> ids,
-      bool flip,
-    ) async {
+      bool flip, [
+      Map<int, double>? scores,
+    ]) async {
       try {
-        return await pass(recognizer, ids, flip);
+        return await pass(recognizer, ids, flip, scores);
       } catch (_) {
         return <int, String>{};
       }
@@ -228,7 +266,8 @@ class HybridKhesraOcr {
       final allIds = List<int>.generate(hits.length, (i) => i);
 
       // First pass: verify every candidate in its detected orientation.
-      final devNormal = await safePass(dev, allIds, false);
+      final devScores = <int, double>{};
+      final devNormal = await safePass(dev, allIds, false, devScores);
       final latinNormal = await safePass(lat, allIds, false);
 
       // Only candidates missed by BOTH recognizers get the 180-degree retry.
@@ -239,7 +278,7 @@ class HybridKhesraOcr {
 
       final devFlipped = unresolved.isEmpty
           ? <int, String>{}
-          : await safePass(dev, unresolved, true);
+          : await safePass(dev, unresolved, true, devScores);
       final latinFlipped = unresolved.isEmpty
           ? <int, String>{}
           : await safePass(lat, unresolved, true);
@@ -248,68 +287,14 @@ class HybridKhesraOcr {
 
       for (var i = 0; i < hits.length; i++) {
         final h = hits[i];
-        final dn = devNormal[i];
-        final ln = latinNormal[i];
-        final df = devFlipped[i];
-        final lf = latinFlipped[i];
-
-        final nonEmpty = <String>[
-          if (dn != null && dn.isNotEmpty) dn,
-          if (ln != null && ln.isNotEmpty) ln,
-          if (df != null && df.isNotEmpty) df,
-          if (lf != null && lf.isNotEmpty) lf,
-        ];
-
-        // 1. Direct agreement between vector OCR and any neural pass.
-        if (nonEmpty.contains(h.digits)) {
-          verified.add(h);
-          continue;
-        }
-
-        // 2. Trust Devanagari ML Kit neural reading when vector template misread a curved glyph
-        // (e.g., Devanagari 7 vs 5 in 1279), without letting Latin misreads of Hindi digits veto it.
-        final devBest = (dn != null && dn.isNotEmpty)
-            ? dn
-            : ((df != null && df.isNotEmpty) ? df : null);
-        if (devBest != null &&
-            devBest.length == h.digits.length &&
-            (ln == null || ln.isEmpty || ln == devBest || lf == devBest)) {
-          verified.add(VectorGlyphLocalHit(
-            digits: devBest,
-            rawDigits: devBest,
-            cx: h.cx,
-            cy: h.cy,
-            confidence: math.max(h.confidence, 0.85),
-            angleRad: h.angleRad,
-            minX: h.minX,
-            minY: h.minY,
-            maxX: h.maxX,
-            maxY: h.maxY,
-          ));
-          continue;
-        }
-
-        // 3. When Latin & Devanagari both agree on a corrected number, adopt the neural consensus.
-        if (dn != null && dn.isNotEmpty && dn == ln) {
-          verified.add(VectorGlyphLocalHit(
-            digits: dn,
-            rawDigits: dn,
-            cx: h.cx,
-            cy: h.cy,
-            confidence: math.max(h.confidence, 0.88),
-            angleRad: h.angleRad,
-            minX: h.minX,
-            minY: h.minY,
-            maxX: h.maxX,
-            maxY: h.maxY,
-          ));
-          continue;
-        }
-
-        // 4. Preserve high-confidence vector glyph hits when ML Kit returns blank on thin CAD strokes.
-        if (nonEmpty.isEmpty && h.confidence >= 0.82) {
-          verified.add(h);
-        }
+        final r = resolveKhesraReading(
+          vector: h.digits,
+          devanagari: devNormal[i] ?? devFlipped[i],
+          devanagariConfidence: devScores[i],
+          latin: latinNormal[i] ?? latinFlipped[i],
+        );
+        if (r == null) continue;
+        verified.add(r == h.digits ? h : _withDigits(h, r));
       }
 
       return verified;
