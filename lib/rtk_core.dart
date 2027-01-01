@@ -74,9 +74,8 @@ class RtkMonitor {
     String hemisphere, {
     required bool latitude,
   }) {
-    final coordinatePattern = latitude
-        ? RegExp(r'^\d{4}(?:\.\d+)?$')
-        : RegExp(r'^\d{5}(?:\.\d+)?$');
+    final coordinatePattern =
+        latitude ? RegExp(r'^\d{4}(?:\.\d+)?$') : RegExp(r'^\d{5}(?:\.\d+)?$');
     if (!coordinatePattern.hasMatch(value) ||
         (latitude
             ? hemisphere != 'N' && hemisphere != 'S'
@@ -88,7 +87,8 @@ class RtkMonitor {
     final degrees = (raw / 100).floor();
     final minutes = raw - degrees * 100;
     final maxDegrees = latitude ? 90 : 180;
-    if (minutes < 0 || minutes >= 60 ||
+    if (minutes < 0 ||
+        minutes >= 60 ||
         degrees > maxDegrees ||
         (degrees == maxDegrees && minutes != 0)) {
       return null;

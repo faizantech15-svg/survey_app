@@ -1272,7 +1272,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final generation = ++_ttsInitGeneration;
     try {
       // setEngine() हटाया गया: flutter_tts के onInit में startup crash होता था।
-      await _tts.awaitSpeakCompletion(false);
+      await _tts.awaitSpeakCompletion(true);
       await _tts.setVolume(1.0);
       await _tts.setLanguage('en-IN');
 
@@ -1404,15 +1404,46 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
     _lastSpokenText = clean;
     _lastSpokenAt = now;
-    unawaited(_speakAsync(clean));
+    if (critical || force) {
+      _ttsQueue.clear();
+      _ttsQueue.add(clean);
+      unawaited(_drainTtsQueue(interrupt: true));
+    } else {
+      if (_ttsQueue.length >= 4) _ttsQueue.removeAt(0);
+      _ttsQueue.add(clean);
+      unawaited(_drainTtsQueue());
+    }
+  }
+
+  final List<String> _ttsQueue = <String>[];
+  bool _ttsDraining = false;
+  bool _ttsDisposed = false;
+
+  Future<void> _drainTtsQueue({bool interrupt = false}) async {
+    if (_ttsDisposed) return;
+    if (interrupt) {
+      try {
+        await _tts.stop();
+      } catch (_) {}
+    }
+    if (_ttsDraining) return;
+    _ttsDraining = true;
+    try {
+      while (_ttsQueue.isNotEmpty && !_ttsDisposed && mounted) {
+        final next = _ttsQueue.removeAt(0);
+        await _speakAsync(next);
+      }
+    } finally {
+      _ttsDraining = false;
+    }
   }
 
   Future<void> _speakAsync(String text) async {
     try {
+      if (_ttsDisposed || !mounted) return;
       if (!_ttsReady) {
         await _initTts();
       }
-      await _tts.stop();
       final hasHindi = RegExp(r'[\u0900-\u097F]').hasMatch(text);
       if (hasHindi) {
         if (_activeTtsLang != 'hi') {
@@ -6862,6 +6893,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   @override
   void dispose() {
+    _ttsDisposed = true;
+    _ttsQueue.clear();
+    unawaited(_tts.stop());
     FileIntent.stop();
     AutoTopo.state.removeListener(_onAutoTopoState);
     AutoTopo.stop();
