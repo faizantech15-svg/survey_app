@@ -42,6 +42,7 @@ import 'ai_copilot.dart';
 import 'file_intent.dart';
 import 'data_safety.dart';
 import 'project_archive.dart';
+import 'project_restore.dart';
 import 'public_storage.dart';
 
 Future<void> _pruneStaleTempCache() async {
@@ -4801,12 +4802,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final staging = Directory(p.join(mapDir.path, '.restore_staging_$token'));
     final committed = Directory(p.join(mapDir.path, 'restore_$token'));
     final restoredPaths = <String, String>{};
-    final oldPrefs = <String, Object>{};
-    final oldKeys = prefs.getKeys().toSet();
-    for (final key in oldKeys) {
-      final value = prefs.get(key);
-      if (value != null) oldPrefs[key] = value;
-    }
+    final oldPrefs = snapshotPrefs(prefs);
     var filesCommitted = false;
     try {
       await staging.create(recursive: true);
@@ -4913,12 +4909,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           final key = entry.key;
           final value = entry.value;
           if (key is! String || !_isProjectSettingKey(key, project)) continue;
-          if (value is String)
-            writes[key] = value;
-          else if ((value is bool ||
-              value is int ||
-              value is double ||
-              value is List<String>)) writes[key] = value as Object;
+          if (value != null) writes[key] = value as Object;
         }
       }
       final calibration = state['calibration'];
@@ -4931,16 +4922,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         }
       }
       for (final entry in writes.entries) {
-        final v = entry.value;
-        if (v is String)
-          await prefs.setString(entry.key, v);
-        else if (v is bool)
-          await prefs.setBool(entry.key, v);
-        else if (v is int)
-          await prefs.setInt(entry.key, v);
-        else if (v is double)
-          await prefs.setDouble(entry.key, v);
-        else if (v is List<String>) await prefs.setStringList(entry.key, v);
+        await writePref(prefs, entry.key, entry.value);
       }
       if (!mounted) return;
       AutoTopo.stop();
@@ -4992,21 +4974,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           : 'Complete project archive restored');
     } catch (_) {
       // Restore preferences to the exact pre-restore snapshot.
-      for (final key in prefs.getKeys().difference(oldKeys)) {
-        await prefs.remove(key);
-      }
-      for (final entry in oldPrefs.entries) {
-        final v = entry.value;
-        if (v is String)
-          await prefs.setString(entry.key, v);
-        else if (v is bool)
-          await prefs.setBool(entry.key, v);
-        else if (v is int)
-          await prefs.setInt(entry.key, v);
-        else if (v is double)
-          await prefs.setDouble(entry.key, v);
-        else if (v is List<String>) await prefs.setStringList(entry.key, v);
-      }
+      await rollbackPrefs(prefs, oldPrefs);
       if (filesCommitted && await committed.exists())
         await committed.delete(recursive: true);
       rethrow;
@@ -5022,36 +4990,16 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         if (decoded is! Map)
           throw const FormatException('Invalid project JSON');
         // Legacy v1 exports remain importable without changing their meaning.
-        if (decoded['format'] == ProjectArchive.format &&
-            decoded['state'] is Map) {
-          final state = Map<String, dynamic>.from(decoded['state'] as Map);
-          final points = state['points'];
-          if (points is! List)
-            throw const FormatException('Project points missing');
-          _appendImportedPoints(points);
-          if (_track.isEmpty && state['track'] is List) {
-            _loadTrackFromPrefs(jsonEncode(state['track']));
-          }
-          final fields = state['attributes'];
-          if (fields is List) {
-            _projectAttributeNames
-              ..clear()
-              ..addAll(fields.map((value) => value.toString()));
-          }
-        } else {
-          if (decoded['points'] is! List) {
-            throw const FormatException('Project JSON has no points list.');
-          }
-          _appendImportedPoints(decoded['points'] as List);
-          if (_track.isEmpty && decoded['track'] is List) {
-            _loadTrackFromPrefs(jsonEncode(decoded['track']));
-          }
-          final fields = decoded['attributes'];
-          if (fields is List) {
-            _projectAttributeNames
-              ..clear()
-              ..addAll(fields.map((value) => value.toString()));
-          }
+        final body = projectJsonBody(decoded);
+        _appendImportedPoints(body['points'] as List);
+        if (_track.isEmpty && body['track'] is List) {
+          _loadTrackFromPrefs(jsonEncode(body['track']));
+        }
+        final fields = body['attributes'];
+        if (fields is List) {
+          _projectAttributeNames
+            ..clear()
+            ..addAll(fields.map((value) => value.toString()));
         }
       } else {
         _importCsvText(content);
