@@ -285,7 +285,8 @@ class _DxfPlanViewState extends State<DxfPlanView> {
       region: Offset.zero & box,
       k: math.min(_dpr * 2, 2048 / math.max(box.longestSide, 1)),
       strokePx: 1.5,
-      cancelled: () => !mounted ||
+      cancelled: () =>
+          !mounted ||
           box != _box ||
           generation != _overviewGeneration ||
           !identical(dataset, widget.dataset),
@@ -310,8 +311,9 @@ class _DxfPlanViewState extends State<DxfPlanView> {
     final scale = widget.controller.value.getMaxScaleOnAxis();
     final visible = Rect.fromPoints(
       widget.controller.toScene(Offset.zero),
-      widget.controller
-          .toScene(Offset(widget.viewport.width, widget.viewport.height)),
+      widget.controller.toScene(
+        Offset(widget.viewport.width, widget.viewport.height),
+      ),
     );
     final region = visible
         .inflate(visible.shortestSide * 0.12)
