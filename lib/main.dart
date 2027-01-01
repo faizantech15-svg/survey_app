@@ -6090,8 +6090,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       }
       complete = true;
     } catch (error) {
-      if (mounted) _toast(
-          'Maps not loaded; reopen the project before editing them: $error');
+      if (mounted) {
+        _toast(
+            'Maps not loaded; reopen the project before editing them: $error');
+      }
     }
     if (!mounted) return;
     if (complete && projectName == _projectName) {
