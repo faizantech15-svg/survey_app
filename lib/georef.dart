@@ -69,12 +69,13 @@ class GeorefTransform {
 
   double _tpsValue(
       double x, double y, List<(double, double)> controls, List<double> coeff) {
-    var v = coeff[0] + coeff[1] * x + coeff[2] * y;
-    for (var i = 0; i < controls.length; i++) {
+    final n = controls.length;
+    var v = coeff[n] + coeff[n + 1] * x + coeff[n + 2] * y;
+    for (var i = 0; i < n; i++) {
       final dx = x - controls[i].$1;
       final dy = y - controls[i].$2;
       final r2 = dx * dx + dy * dy;
-      if (r2 > 1e-24) v += coeff[i + 3] * r2 * math.log(r2);
+      if (r2 > 1e-24) v += coeff[i] * r2 * math.log(r2);
     }
     return v;
   }

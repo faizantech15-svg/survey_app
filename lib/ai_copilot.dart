@@ -1313,8 +1313,8 @@ class _CopilotSheetState extends State<CopilotSheet> {
         final task = _pendingTasks[i];
         var data = groups.isEmpty ? raw : scopeToSelectedBoundary(raw);
         for (final g in groups.where((g) => g.name == task.group)) {
-          data = raw.withBoundary(
-              pts: g.points, nms: g.names, groupName: g.name);
+          data =
+              raw.withBoundary(pts: g.points, nms: g.names, groupName: g.name);
         }
         final res = await cloudAnswerDetailed(task.query, data, task.history,
             mapSnapshotPng: task.snapshot);

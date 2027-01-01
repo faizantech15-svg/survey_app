@@ -10,8 +10,8 @@ void main() {
 
   test('old v1 JSON and v2 JSON both give their points', () {
     final v1 = jsonDecode('{"format":"mfplus-project-v1","points":[1,2]}');
-    final v2 = jsonDecode(
-        '{"format":"mfplus-project-v2","state":{"points":[3]}}');
+    final v2 =
+        jsonDecode('{"format":"mfplus-project-v2","state":{"points":[3]}}');
     expect(projectJsonBody(v1 as Map)['points'], [1, 2]);
     expect(projectJsonBody(v2 as Map)['points'], [3]);
     expect(() => projectJsonBody({'name': 'x'}), throwsFormatException);

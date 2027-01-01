@@ -7,10 +7,8 @@ typedef Field = (double, double) Function(double x, double y);
     (500000 + 1.7 * x - 1.0 * y, 2900000 + 1.0 * x + 1.7 * y);
 (double, double) affine(double x, double y) =>
     (500000 + 1.01 * x + 0.01 * y, 2900000 + 0.99 * y);
-(double, double) quad(double x, double y) => (
-      500000 + x + 0.001 * x * x + 0.002 * x * y,
-      2900000 + y + 0.001 * y * y
-    );
+(double, double) quad(double x, double y) =>
+    (500000 + x + 0.001 * x * x + 0.002 * x * y, 2900000 + y + 0.001 * y * y);
 
 List<GcpSample> samples(Field f, List<(double, double)> at) => [
       for (final (x, y) in at) (x: x, y: y, e: f(x, y).$1, n: f(x, y).$2),

@@ -1624,7 +1624,6 @@ class _InteractiveGeorefPage extends StatefulWidget {
 }
 
 class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
-
   final TransformationController _sourceCtrl = TransformationController();
   final MapController _mapCtrl = MapController();
   final GlobalKey _sourceKey = GlobalKey();

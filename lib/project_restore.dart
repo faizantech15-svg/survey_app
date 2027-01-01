@@ -7,8 +7,8 @@ Map<Object?, Object?> projectJsonBody(Map<Object?, Object?> decoded) {
   final state = decoded['state'];
   final Map<Object?, Object?> body =
       decoded['format'] == ProjectArchive.format && state is Map
-      ? state
-      : decoded;
+          ? state
+          : decoded;
   if (body['points'] is! List) {
     throw const FormatException('Project JSON has no points list.');
   }
