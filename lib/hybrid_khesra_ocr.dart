@@ -247,27 +247,69 @@ class HybridKhesraOcr {
       final verified = <VectorGlyphLocalHit>[];
 
       for (var i = 0; i < hits.length; i++) {
-        final readings = <String>[];
+        final h = hits[i];
+        final dn = devNormal[i];
+        final ln = latinNormal[i];
+        final df = devFlipped[i];
+        final lf = latinFlipped[i];
 
-        for (final reading in <String?>[
-          devNormal[i],
-          latinNormal[i],
-          devFlipped[i],
-          latinFlipped[i],
-        ]) {
-          if (reading != null && reading.isNotEmpty) {
-            readings.add(reading);
-          }
-        }
+        final nonEmpty = <String>[
+          if (dn != null && dn.isNotEmpty) dn,
+          if (ln != null && ln.isNotEmpty) ln,
+          if (df != null && df.isNotEmpty) df,
+          if (lf != null && lf.isNotEmpty) lf,
+        ];
 
-        // No neural reading, or even one disagreement, means reject.
-        if (readings.isEmpty ||
-            readings.any((reading) => reading != hits[i].digits)) {
+        // 1. Direct agreement between vector OCR and any neural pass.
+        if (nonEmpty.contains(h.digits)) {
+          verified.add(h);
           continue;
         }
 
-        // Keep the original vector geometry and confidence unchanged.
-        verified.add(hits[i]);
+        // 2. Trust Devanagari ML Kit neural reading when vector template misread a curved glyph
+        // (e.g., Devanagari 7 vs 5 in 1279), without letting Latin misreads of Hindi digits veto it.
+        final devBest = (dn != null && dn.isNotEmpty)
+            ? dn
+            : ((df != null && df.isNotEmpty) ? df : null);
+        if (devBest != null &&
+            devBest.length == h.digits.length &&
+            (ln == null || ln.isEmpty || ln == devBest || lf == devBest)) {
+          verified.add(VectorGlyphLocalHit(
+            digits: devBest,
+            rawDigits: devBest,
+            cx: h.cx,
+            cy: h.cy,
+            confidence: math.max(h.confidence, 0.85),
+            angleRad: h.angleRad,
+            minX: h.minX,
+            minY: h.minY,
+            maxX: h.maxX,
+            maxY: h.maxY,
+          ));
+          continue;
+        }
+
+        // 3. When Latin & Devanagari both agree on a corrected number, adopt the neural consensus.
+        if (dn != null && dn.isNotEmpty && dn == ln) {
+          verified.add(VectorGlyphLocalHit(
+            digits: dn,
+            rawDigits: dn,
+            cx: h.cx,
+            cy: h.cy,
+            confidence: math.max(h.confidence, 0.88),
+            angleRad: h.angleRad,
+            minX: h.minX,
+            minY: h.minY,
+            maxX: h.maxX,
+            maxY: h.maxY,
+          ));
+          continue;
+        }
+
+        // 4. Preserve high-confidence vector glyph hits when ML Kit returns blank on thin CAD strokes.
+        if (nonEmpty.isEmpty && h.confidence >= 0.82) {
+          verified.add(h);
+        }
       }
 
       return verified;
@@ -324,7 +366,7 @@ class HybridKhesraOcr {
 
       // Pass 1 takes the located box. Pass 2 looks a further 30% along the
       // reading axis, to recover a trailing digit the box missed.
-      final reach = maxDim * 0.6;
+      final reach = maxDim * 0.28;
       final ids = ds.lineIndex.query(
           h.minX - reach, h.minY - reach, h.maxX + reach, h.maxY + reach);
       for (var round = 0; round < 2; round++) {
