@@ -926,7 +926,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
       var lastOrDetail = '';
       for (final model in orModels.toSet()) {
         final req = await client.postUrl(
-          Uri.parse('https://openrouter.ai' '/v1/chat/completions'),
+          cloudAiUri(key),
         );
         req.headers.contentType = ContentType.json;
         req.headers.set('Authorization', 'Bearer $key');
@@ -1003,20 +1003,16 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     final Uri uri;
     final Map<String, Object?> payload;
     final req = await client.postUrl(
-      uri = Uri.parse(isClaude
-          ? 'https://anthropic.com'
-          : 'https://openai.com' '/v1/chat/completions'),
+      uri = cloudAiUri(key),
     );
     req.headers.contentType = ContentType.json;
     if (isClaude) {
-      final model = configured.startsWith('claude-')
-          ? configured
-          : 'claude-3-5-haiku-latest';
+      final model = cloudAiModel(key, configured);
       req.headers.set('x-api-key', key);
       req.headers.set('anthropic-version', '2023-06-01');
       payload = {
         'model': model,
-        'max_tokens': 1024,
+        'max_tokens': 4096,
         'system': system,
         'messages': [
           {
@@ -1038,14 +1034,11 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
         ],
       };
     } else {
-      final model =
-          (configured.startsWith('gpt-') || configured.startsWith('o'))
-              ? configured
-              : 'gpt-4o-mini';
+      final model = cloudAiModel(key, configured);
       req.headers.set('Authorization', 'Bearer $key');
       payload = {
         'model': model,
-        'max_tokens': 1024,
+        cloudAiTokenField(key): 4096,
         'messages': [
           {'role': 'system', 'content': system},
           {
@@ -1086,6 +1079,7 @@ Future<CloudAnswerResult> cloudAnswerDetailed(
     final text = isClaude
         ? ((j['content'] as List?) ?? const [])
             .whereType<Map>()
+            .where((part) => part['type'] == 'text')
             .map((part) => part['text'] ?? '')
             .join()
         : ((j['choices']?[0]?['message']?['content'] as String?) ?? '');

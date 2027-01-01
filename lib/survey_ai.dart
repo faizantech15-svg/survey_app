@@ -1535,6 +1535,31 @@ String _safeSurveyCloudError(int statusCode, String body, String apiKey) {
   return message.isEmpty ? 'HTTP $statusCode' : 'HTTP $statusCode: $message';
 }
 
+Uri cloudAiUri(String key) {
+  if (key.startsWith('sk-ant-')) {
+    return Uri.https('api.anthropic.com', '/v1/messages');
+  }
+  if (key.startsWith('sk-or-')) {
+    return Uri.https('openrouter.ai', '/api/v1/chat/completions');
+  }
+  return Uri.https('api.openai.com', '/v1/chat/completions');
+}
+
+String cloudAiModel(String key, String cfg) {
+  if (key.startsWith('sk-ant-')) {
+    final ok = cfg.startsWith('claude-') && !cfg.startsWith('claude-3');
+    return ok ? cfg : 'claude-haiku-5-5';
+  }
+  if (key.startsWith('sk-or-')) {
+    return cfg.contains('/') ? cfg : 'openrouter/free';
+  }
+  final ok = cfg.startsWith('gpt-') && !cfg.startsWith('gpt-4');
+  return ok ? cfg : 'gpt-6-luna';
+}
+
+String cloudAiTokenField(String key) =>
+    key.startsWith('sk-or-') ? 'max_tokens' : 'max_completion_tokens';
+
 class SurveyCloudAi {
   const SurveyCloudAi._();
 
@@ -1588,30 +1613,27 @@ class SurveyCloudAi {
           ],
         }));
       } else if (isClaude) {
-        final model =
-            cfg.startsWith('claude-') ? cfg : 'claude-3-5-haiku-latest';
-        req = await client.postUrl(Uri.parse('https://anthropic.com'));
+        final model = cloudAiModel(key, cfg);
+        req = await client.postUrl(cloudAiUri(key));
         req.headers.set('content-type', 'application/json');
         req.headers.set('x-api-key', key);
         req.headers.set('anthropic-version', '2023-06-01');
         body = utf8.encode(jsonEncode({
           'model': model,
-          'max_tokens': 300,
+          'max_tokens': 4096,
           'system': sysTxt,
           'messages': [
             {'role': 'user', 'content': usrTxt}
           ],
         }));
       } else {
-        final model = (cfg.startsWith('gpt-') || cfg.startsWith('o'))
-            ? cfg
-            : 'gpt-4o-mini';
-        req = await client.postUrl(Uri.parse('https://openai.com'));
+        final model = cloudAiModel(key, cfg);
+        req = await client.postUrl(cloudAiUri(key));
         req.headers.set('content-type', 'application/json');
         req.headers.set('Authorization', 'Bearer $key');
         body = utf8.encode(jsonEncode({
           'model': model,
-          'max_tokens': 300,
+          cloudAiTokenField(key): 4096,
           'messages': [
             {'role': 'system', 'content': sysTxt},
             {'role': 'user', 'content': usrTxt}
@@ -1631,7 +1653,7 @@ class SurveyCloudAi {
       }).timeout(const Duration(seconds: 15));
       final text = utf8.decode(responseBytes.takeBytes());
       if (resp.statusCode != 200) {
-        return 'Gemini API error: ${_safeSurveyCloudError(resp.statusCode, text, key)}';
+        return 'Cloud AI API error: ${_safeSurveyCloudError(resp.statusCode, text, key)}';
       }
       final j = jsonDecode(text);
       if (j is Map) {
