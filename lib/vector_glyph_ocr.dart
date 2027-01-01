@@ -191,6 +191,26 @@ class VectorGlyphOcr {
   }
 
   @visibleForTesting
+  static String classifyStrokeForTesting(List<double> xy) {
+    final xs = [for (var i = 0; i < xy.length; i += 2) xy[i]]..sort();
+    final ys = [for (var i = 1; i < xy.length; i += 2) xy[i]]..sort();
+    final stroke = _StrokeBox(
+        startV: 0,
+        endV: xs.length,
+        minX: xs.first,
+        minY: ys.first,
+        maxX: xs.last,
+        maxY: ys.last,
+        wM: xs.last - xs.first,
+        hM: ys.last - ys.first,
+        styleId: 0);
+    return _DigitClassifier.classify(
+            _GlyphBox.fromStroke(stroke), Float64List.fromList(xy),
+            ux: 1, uy: 0, mPerDegLon: 1, yScale: 1)
+        .ascii;
+  }
+
+  @visibleForTesting
   static int fingerprintForTesting(CompactVectorDataset ds) =>
       _datasetFingerprint(ds);
 
@@ -820,7 +840,10 @@ class _DigitProto {
     required this.mask,
     required this.dt,
     required this.pixelCount,
+    this.strict = false,
   });
+
+  final bool strict;
 
   final String ascii;
   final String display;
@@ -1056,6 +1079,7 @@ class _DigitClassifier {
         if (p.mask[i] != 0) dPG += gDt[i];
       }
       var cost = (dGP / gPixels) + (dPG / p.pixelCount);
+      if (p.strict && cost > 0.55) continue;
 
       switch (p.ascii) {
         case '0':
@@ -1433,8 +1457,9 @@ class _DigitClassifier {
     String ascii,
     String display,
     bool isDevanagari,
-    List<List<double>> strokes,
-  ) {
+    List<List<double>> strokes, {
+    bool strict = false,
+  }) {
     final mask = Uint8List(81);
     for (final s in strokes) {
       for (var i = 0; i + 3 < s.length; i += 2) {
@@ -1456,10 +1481,24 @@ class _DigitClassifier {
       mask: mask,
       dt: _distanceTransform9(mask),
       pixelCount: math.max(1, count),
+      strict: strict,
     );
   }
 
   static List<_DigitProto> _buildProtos() => [
+        // Bihar cadastral shapes; strict, so other digits are unaffected.
+        _makeProto('7', '७', true, [
+          [0.1, 0.97, 0.54, 1.0, 0.75, 0.78, 0.54, 0.57, 0.16, 0.43, 0.0, 0.25, 0.12, 0.09, 0.37, 0.13, 0.42, 0.3, 0.22, 0.33, 0.54, 0.22, 1.0, 0.0]
+        ], strict: true),
+        _makeProto('5', '५', true, [
+          [0.47, 1.0, 0.24, 0.8, 0.02, 0.51, 0.0, 0.23, 0.18, 0.02, 0.45, 0.0, 0.71, 0.11, 1.0, 0.36]
+        ], strict: true),
+        _makeProto('8', '८', true, [
+          [0.0, 0.0, 0.11, 0.33, 0.33, 0.67, 0.61, 0.94, 0.81, 1.0, 0.97, 0.86, 1.0, 0.61]
+        ], strict: true),
+        _makeProto('9', '९', true, [
+          [0.78, 0.9, 0.46, 1.0, 0.08, 0.86, 0.0, 0.66, 0.22, 0.52, 0.6, 0.52, 0.83, 0.69, 0.88, 0.94, 0.89, 0.6, 0.94, 0.29, 1.0, 0.0]
+        ], strict: true),
         // 0 & ०
         _makeProto('0', '0', false, [
           [

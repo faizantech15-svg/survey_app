@@ -40,6 +40,8 @@ import 'dxf_export.dart';
 import 'khesra_search.dart';
 import 'survey_report.dart';
 import 'ai_copilot.dart';
+import 'ai_pending.dart';
+import 'ai_scan.dart';
 import 'file_intent.dart';
 import 'data_safety.dart';
 import 'owned_save_queue.dart';
@@ -8149,6 +8151,45 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     controller.dispose();
   }
 
+  Future<List<AiScanPlace>> _aiScanView() async {
+    final key = SurveySettings.aiApiKey.trim();
+    if (!SurveySettings.aiCloudEnabled || key.isEmpty) {
+      _toast('पहले Settings में Cloud AI चालू करें और API key डालें');
+      return const [];
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final consentKey = aiConsentKey(_projectName, key);
+    if (!(prefs.getBool(consentKey) ?? false)) {
+      if (!mounted) return const [];
+      final ok = await _confirm('Cloud AI privacy',
+          'For this project, the current map view (imagery, plot numbers, points and your position marker) will be sent to your AI provider. Continue?');
+      if (!ok) return const [];
+      await prefs.setBool(consentKey, true);
+    }
+    if (!mounted) return const [];
+    if (_tabIndex != 2) {
+      setState(() => _tabIndex = 2);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    final view = await _mapKey.currentState?.captureForAiScan();
+    if (view == null) {
+      _toast('Map screenshot नहीं मिला');
+      return const [];
+    }
+    final result = await scanKhesraView(view.png);
+    final text = result.text;
+    if (text == null) {
+      _toast(result.errorReason ?? 'AI Scan failed');
+      return const [];
+    }
+    final places = [
+      for (final h in parseAiScan(text))
+        AiScanPlace(h.raw, h.digits, view.locate(h.x, h.y))
+    ];
+    _toast('AI Vision: ${places.length} नंबर मिले (≈ संभावित)');
+    return places;
+  }
+
   Future<void> _showSearchDialog() async {
     final query = TextEditingController();
     final fix = _roverNotifier.value;
@@ -8174,6 +8215,22 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final mauzaMap = <int, String>{};
     int? selectedMauza;
     var matches = <KhesraMatch>[];
+    var aiPlaces = <AiScanPlace>[];
+    var scanning = false;
+    List<AiScanPlace> shownAi() {
+      final q = asciiDigits(query.text);
+      return aiPlaces.where((p) => p.digits.contains(q)).take(30).toList();
+    }
+
+    void jumpToAi(BuildContext ctx, AiScanPlace place) {
+      Navigator.pop(ctx);
+      if (!mounted) return;
+      setState(() => _tabIndex = 2);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _mapKey.currentState?.focusCoordinate(place.at);
+      });
+      _toast('≈ AI Vision: खेसरा ${place.raw} के आसपास');
+    }
 
     void refreshMatches(String text) {
       matches = KhesraSearchEngine.searchKhesra(
@@ -8234,6 +8291,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               });
               _toast(
                   'खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
+            } else if (matches.isEmpty && shownAi().isNotEmpty) {
+              jumpToAi(ctx, shownAi().first);
             } else if (matches.isEmpty) {
               _searchMap(query.text, ctx);
             }
@@ -8290,6 +8349,46 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     onSubmitted: (_) =>
                         unawaited(handleSubmit(jumpOnMulti: false)),
                   ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.document_scanner, size: 18),
+                      label: Text(scanning ? 'Scanning…' : 'AI Scan View'),
+                      onPressed: scanning
+                          ? null
+                          : () async {
+                              update(() => scanning = true);
+                              var found = <AiScanPlace>[];
+                              try {
+                                found = await _aiScanView();
+                              } catch (_) {
+                                _toast('AI Scan failed');
+                              }
+                              if (!dialogOpen || !ctx.mounted) return;
+                              update(() {
+                                scanning = false;
+                                aiPlaces = found;
+                              });
+                            },
+                    ),
+                  ),
+                  if (shownAi().isNotEmpty)
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            for (final place in shownAi())
+                              ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.auto_awesome),
+                                title: Text('खेसरा ${place.raw} (${place.digits})'),
+                                subtitle: const Text('AI Vision ≈ संभावित'),
+                                onTap: () => jumpToAi(ctx, place),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (sortedMauzas.length > 1) ...[
                     const SizedBox(height: 8),
                     SingleChildScrollView(

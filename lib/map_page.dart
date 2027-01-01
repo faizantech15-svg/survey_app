@@ -3804,6 +3804,23 @@ class MapPageState extends State<MapPage> {
     }
   }
 
+  /// Map snapshot plus a converter for 0..1 positions inside it.
+  Future<({Uint8List png, LatLng Function(double, double) locate})?>
+      captureForAiScan() async {
+    final size = _mapCaptureKey.currentContext?.size;
+    if (!_ready || size == null) return null;
+    final center = _currentCenter;
+    final zoom = _currentZoom;
+    final turn = _currentRotation;
+    final png = await captureMapSnapshotPng();
+    if (png == null) return null;
+    return (
+      png: png,
+      locate: (double x, double y) => _loupeScreenToLatLng(
+          Offset(x * size.width, y * size.height), size, center, zoom, turn),
+    );
+  }
+
   void focusCoordinate(LatLng point) {
     if (!_ready) return;
     _followGps = false;
