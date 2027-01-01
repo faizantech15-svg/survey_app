@@ -8241,6 +8241,26 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     }
 
     void applyLoaded(List<KhesraMatch> loaded, {bool done = true}) {
+      // Mauza ids can change between the fast and the verified index, so
+      // keep the selected filter on the same place on the ground.
+      LatLng? anchor;
+      for (final k in allKhesras) {
+        if (k.mauzaIndex == selectedMauza) {
+          anchor = k.latLng;
+          break;
+        }
+      }
+      selectedMauza = null;
+      if (anchor != null) {
+        var best = double.infinity;
+        for (final k in loaded) {
+          final d = const Distance().distance(anchor, k.latLng);
+          if (d < best) {
+            best = d;
+            selectedMauza = k.mauzaIndex;
+          }
+        }
+      }
       allKhesras = loaded;
       if (done) indexing = false;
       mauzaMap.clear();
@@ -8300,6 +8320,14 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
           final sortedMauzas = mauzaMap.entries.toList()
             ..sort((a, b) => a.key.compareTo(b.key));
+          // Chip counts: matches for the typed number, else numbers indexed.
+          final counted = query.text.trim().isEmpty
+              ? allKhesras
+              : KhesraSearchEngine.searchKhesra(allKhesras, query.text);
+          final mauzaCounts = <int, int>{};
+          for (final k in counted) {
+            mauzaCounts[k.mauzaIndex] = (mauzaCounts[k.mauzaIndex] ?? 0) + 1;
+          }
 
           return AlertDialog(
             title: Row(
@@ -8407,7 +8435,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                           const SizedBox(width: 6),
                           for (final entry in sortedMauzas) ...[
                             ChoiceChip(
-                              label: Text(entry.value),
+                              label: Text(
+                                  '${entry.value} (${mauzaCounts[entry.key] ?? 0})'),
                               selected: selectedMauza == entry.key,
                               onSelected: (_) => update(() {
                                 selectedMauza = entry.key;

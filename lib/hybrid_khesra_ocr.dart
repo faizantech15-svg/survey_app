@@ -297,7 +297,28 @@ class HybridKhesraOcr {
           devanagariConfidence: devScores[i],
           latin: latinNormal[i] ?? latinFlipped[i],
         );
-        if (r == null) continue;
+        if (r == null) {
+          // Keep a clear vector reading that ML Kit could not read at all,
+          // marked as probable. A conflicting ML Kit reading still rejects it.
+          final unread = (devNormal[i] ?? devFlipped[i]) == null &&
+              (latinNormal[i] ?? latinFlipped[i]) == null;
+          if (unread && h.confidence >= 0.5) {
+            final p = _withDigits(h, h.digits);
+            verified.add(VectorGlyphLocalHit(
+              digits: p.digits,
+              rawDigits: '${p.rawDigits} ≈ probable',
+              cx: p.cx,
+              cy: p.cy,
+              confidence: p.confidence,
+              angleRad: p.angleRad,
+              minX: h.minX,
+              minY: h.minY,
+              maxX: h.maxX,
+              maxY: h.maxY,
+            ));
+          }
+          continue;
+        }
         verified.add(r == h.digits ? h : _withDigits(h, r));
       }
 
