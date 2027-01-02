@@ -853,7 +853,7 @@ class KhesraSearchEngine {
       final key = '${item.$3.mauzaIndex}:${item.$3.normalizedDigits}';
       if (seen.add(key)) {
         out.add(item.$3);
-        if (out.length >= 12) break;
+        if (out.length >= 30) break;
       }
     }
     return out;
@@ -1956,18 +1956,30 @@ class KhesraSearchEngine {
       return da.compareTo(db);
     });
 
-    // With exact numbers, never offer a look-alike plot instead.
-    if (matches.isNotEmpty) return matches;
-
-    // Built-in pre-trained Devanagari glyph shape-twin fallback (no manual training required).
+    // Keep exact matches first, and also include Devanagari visual-twin
+    // candidates for any remaining Mauzas that had no exact match yet.
+    final matchedMauzas = <int>{for (final m in matches) m.mauzaIndex};
     final base = normQuery.split(RegExp(r'[/\-]')).first;
     final pool = mauzaFilter == null
         ? allKhesras
-        : allKhesras.where((k) => k.mauzaIndex == mauzaFilter).toList();
-    final twins = _findVisualShapeTwins(pool, base);
-    // No numeric-neighbour fallback: a different parcel number must never
-    // be returned as a match for the requested Khesra.
+            .where((k) => !matchedMauzas.contains(k.mauzaIndex))
+            .toList()
+        : (matchedMauzas.contains(mauzaFilter)
+            ? const <KhesraMatch>[]
+            : allKhesras.where((k) => k.mauzaIndex == mauzaFilter).toList());
+    final twins = <KhesraMatch>[];
+    if (pool.isNotEmpty) {
+      final byMauza = <int, List<KhesraMatch>>{};
+      for (final item in pool) {
+        (byMauza[item.mauzaIndex] ??= []).add(item);
+      }
+      final mKeys = byMauza.keys.toList()..sort();
+      for (final mId in mKeys) {
+        twins.addAll(_findVisualShapeTwins(byMauza[mId]!, base).take(2));
+      }
+    }
     return [
+      ...matches,
       for (final t in twins)
         KhesraMatch(
           rawText: '${t.rawText} ≈ संभावित',
