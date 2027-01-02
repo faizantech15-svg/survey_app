@@ -449,6 +449,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   // Rover dot data: updated on every fix, not held back by the UI throttle.
   final ValueNotifier<RoverPose?> _roverPose = ValueNotifier<RoverPose?>(null);
+  StreamSubscription<dynamic>? _compassSub;
+  double? _compassHeading;
 
   void _publishRoverPose() {
     final lat = _fix.lat;
@@ -461,7 +463,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _roverPose.value = (
       lat: lat,
       lon: lon,
-      heading: moving ? _fix.bearingDegrees : null,
+      heading:
+          moving ? (_fix.bearingDegrees ?? _compassHeading) : _compassHeading,
       hAcc: _fix.hAcc,
       color: _liveFixColor(),
     );
@@ -1046,6 +1049,17 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
   @override
   void initState() {
     super.initState();
+    _compassSub = const EventChannel('mfplus/compass')
+        .receiveBroadcastStream()
+        .listen((e) {
+      final h = (e as num?)?.toDouble();
+      if (h != null && h.isFinite) {
+        _compassHeading = _compassHeading == null
+            ? h
+            : lerpBearing(_compassHeading!, h, 0.25);
+        if ((_fix.speedMetersPerSecond ?? 0) < 0.3) _publishRoverPose();
+      }
+    }, onError: (_) {});
     _layers.addListener(_onLayersChanged);
     unawaited(_loadAllPrefs().whenComplete(_startupDone.complete));
     FileIntent.listen(_drainIncomingFiles);
@@ -6858,6 +6872,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _fixNotifier.dispose();
     _roverNotifier.dispose();
     _rawRoverNotifier.dispose();
+    _compassSub?.cancel();
     _roverPose.dispose();
     _satNotifier.dispose();
     _nmeaLineStream.close();

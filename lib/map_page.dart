@@ -5917,27 +5917,38 @@ class MapPageState extends State<MapPage> {
         key: const ValueKey<String>('rover'),
         pose: widget.roverPose,
       ),
-      if (stakeTarget != null && rover != null)
-        MarkerLayer(
-          markers: [
-            Marker(
-              point: rover,
-              width: 40,
-              height: 40,
-              child: IgnorePointer(
-                child: Transform.rotate(
-                  angle: SurveyUnits.bearingDeg(rover.latitude, rover.longitude,
-                          stakeTarget.latitude, stakeTarget.longitude) *
-                      math.pi /
-                      180,
-                  child: const Icon(Icons.navigation,
-                      size: 36,
-                      color: SurveyTheme.blueAccent,
-                      shadows: [Shadow(blurRadius: 8, color: Colors.black87)]),
+      if (rover != null)
+        ValueListenableBuilder<RoverPose?>(
+          valueListenable: widget.roverPose,
+          builder: (context, pose, _) => MarkerLayer(
+            markers: [
+              Marker(
+                point: rover,
+                width: 40,
+                height: 40,
+                child: IgnorePointer(
+                  child: Transform.rotate(
+                    angle: (pose?.heading ??
+                            (stakeTarget != null
+                                ? SurveyUnits.bearingDeg(
+                                    rover.latitude,
+                                    rover.longitude,
+                                    stakeTarget.latitude,
+                                    stakeTarget.longitude)
+                                : 0.0)) *
+                        math.pi /
+                        180,
+                    child: const Icon(Icons.navigation,
+                        size: 36,
+                        color: SurveyTheme.blueAccent,
+                        shadows: [
+                          Shadow(blurRadius: 8, color: Colors.black87)
+                        ]),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
     ];
   }
