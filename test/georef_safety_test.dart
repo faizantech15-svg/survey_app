@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:survey_app/data_safety.dart';
 import 'package:survey_app/georef.dart';
 import 'package:survey_app/georef_preview.dart';
 import 'package:survey_app/map_page.dart';
@@ -134,6 +135,31 @@ void main() {
     expect(georefModelsFor(raster: true),
         [GeorefModel.helmert, GeorefModel.affine]);
     expect(georefModelsFor(raster: false), GeorefModel.values);
+  });
+
+  test('affine accepts scan skew and scale variation but rejects reflection',
+      () {
+    const m11 = 1.0;
+    const m12 = 0.12;
+    const m21 = 0.08;
+    const m22 = 1.1;
+    expect(affineAcceptable(m11, m12, m21, m22), isTrue);
+
+    final controls = [
+      for (final (x, y) in [(0.0, 0.0), (100.0, 0.0), (0.0, 100.0)])
+        (
+          x: x,
+          y: y,
+          e: 500000 + m11 * x + m12 * y,
+          n: 2900000 + m21 * x + m22 * y,
+        ),
+    ];
+    expect(
+      fitGeorefTransform(controls, model: GeorefModel.affine),
+      isNotNull,
+    );
+    expect(affineAcceptable(1, 0, 0, -1), isFalse);
+    expect(affineAcceptable(1, 0, 0, 0), isFalse);
   });
 
   test('vector preview and apply give the same curved vertices', () async {

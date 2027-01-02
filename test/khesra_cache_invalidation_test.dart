@@ -165,5 +165,40 @@ void main() {
         contains('125'),
       );
     });
+
+    test('reuses indexed labels when GPS changes and refreshes distances',
+        () async {
+      final layer = MapLayer(
+        id: 9105,
+        name: 'gps-cache-test',
+        kind: LayerKind.vector,
+      )
+        ..textLabels = [
+          const MapTextLabel(
+            point: LatLng(25.0, 86.0),
+            text: 'Khesra 123',
+          ),
+        ];
+      const firstGps = LatLng(25.001, 86.001);
+      const secondGps = LatLng(25.01, 86.01);
+      final before = KhesraSearchEngine.indexBuildCountForTesting;
+
+      final first = await KhesraSearchEngine.indexAllKhesrasAsync(
+        [layer],
+        currentGps: firstGps,
+      );
+      final afterFirst = KhesraSearchEngine.indexBuildCountForTesting;
+      final second = await KhesraSearchEngine.indexAllKhesrasAsync(
+        [layer],
+        currentGps: secondGps,
+      );
+
+      expect(afterFirst, before + 1);
+      expect(KhesraSearchEngine.indexBuildCountForTesting, afterFirst);
+      expect(first.single.normalizedDigits, second.single.normalizedDigits);
+      expect(first.single.distanceMeters, isNotNull);
+      expect(second.single.distanceMeters,
+          greaterThan(first.single.distanceMeters!));
+    });
   });
 }

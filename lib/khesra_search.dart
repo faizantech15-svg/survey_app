@@ -414,10 +414,7 @@ class KhesraSearchEngine {
     return kept;
   }
 
-  static Future<String> _layersSignature(
-    List<MapLayer> layers, {
-    LatLng? currentGps,
-  }) async {
+  static Future<String> _layersSignature(List<MapLayer> layers) async {
     var hash = 0x4f1bbcdc1234567;
     const mask = 0x7fffffffffffffff;
 
@@ -484,7 +481,6 @@ class KhesraSearchEngine {
     }
 
     addString('khesra-index-v2');
-    if (currentGps != null) addLatLng(currentGps);
 
     for (final layer in layers) {
       if (!layer.visible) continue;
@@ -635,16 +631,15 @@ class KhesraSearchEngine {
   }
 
   @visibleForTesting
-  static Future<String> layersSignatureForTesting(
-    List<MapLayer> layers, {
-    LatLng? currentGps,
-  }) =>
-      _layersSignature(layers, currentGps: currentGps);
+  static Future<String> layersSignatureForTesting(List<MapLayer> layers) =>
+      _layersSignature(layers);
 
   static String? _cachedAsyncSig;
   static List<KhesraMatch>? _cachedAsyncMatches;
   static String? _inFlightSig;
   static Future<List<KhesraMatch>>? _inFlightFuture;
+  @visibleForTesting
+  static int indexBuildCountForTesting = 0;
 
   static final Map<String, String> _learnedDigitCorrections =
       <String, String>{};
@@ -864,41 +859,33 @@ class KhesraSearchEngine {
     List<MapLayer> layers, {
     LatLng? currentGps,
   }) async {
-    final sig = await _layersSignature(
-      layers,
-      currentGps: currentGps,
-    );
+    final sig = await _layersSignature(layers);
     final cached = _cachedAsyncMatches;
     if (cached != null && _cachedAsyncSig == sig) {
-      return cached;
+      final refreshed = _refreshDistances(cached, currentGps);
+      _cachedAsyncMatches = refreshed;
+      return refreshed;
     }
     final existing = _inFlightFuture;
     if (existing != null && _inFlightSig == sig) {
-      return existing;
+      final refreshed = _refreshDistances(await existing, currentGps);
+      if (_cachedAsyncSig == sig) _cachedAsyncMatches = refreshed;
+      return refreshed;
     }
-    final future = _runIndexAllKhesrasAsync(layers, currentGps: currentGps);
+    final future = _runIndexAllKhesrasAsync(layers);
     _inFlightSig = sig;
     _inFlightFuture = future;
     try {
       var result = await future;
       var resultSig = sig;
-      var verifiedSig = await _layersSignature(
-        layers,
-        currentGps: currentGps,
-      );
+      var verifiedSig = await _layersSignature(layers);
 
       // Source changed while OCR/indexing was running. Rebuild once using
       // the latest source snapshot instead of caching a mixed/stale result.
       if (verifiedSig != sig) {
-        result = await _runIndexAllKhesrasAsync(
-          layers,
-          currentGps: currentGps,
-        );
+        result = await _runIndexAllKhesrasAsync(layers);
         resultSig = verifiedSig;
-        verifiedSig = await _layersSignature(
-          layers,
-          currentGps: currentGps,
-        );
+        verifiedSig = await _layersSignature(layers);
       }
 
       if (verifiedSig == resultSig) {
@@ -910,7 +897,9 @@ class KhesraSearchEngine {
         _cachedAsyncMatches = null;
       }
 
-      return result;
+      final refreshed = _refreshDistances(result, currentGps);
+      if (_cachedAsyncSig == sig) _cachedAsyncMatches = refreshed;
+      return refreshed;
     } finally {
       if (_inFlightSig == sig) {
         _inFlightSig = null;
@@ -919,10 +908,31 @@ class KhesraSearchEngine {
     }
   }
 
-  static Future<List<KhesraMatch>> _runIndexAllKhesrasAsync(
-    List<MapLayer> layers, {
+  static List<KhesraMatch> _refreshDistances(
+    List<KhesraMatch> matches,
     LatLng? currentGps,
-  }) async {
+  ) {
+    final refreshed = [
+      for (final match in matches)
+        KhesraMatch(
+          rawText: match.rawText,
+          normalizedDigits: match.normalizedDigits,
+          mauzaIndex: match.mauzaIndex,
+          mauzaLabel: match.mauzaLabel,
+          layerName: match.layerName,
+          latLng: match.latLng,
+          distanceMeters: currentGps == null
+              ? null
+              : _haversineMeters(currentGps, match.latLng),
+        ),
+    ];
+    return refreshed;
+  }
+
+  static Future<List<KhesraMatch>> _runIndexAllKhesrasAsync(
+    List<MapLayer> layers,
+  ) async {
+    indexBuildCountForTesting++;
     final rawItems = <_RawKhesraItem>[];
     final mauzaHeaders = <_MauzaHeader>[];
     var exactIndex = false;
@@ -989,7 +999,6 @@ class KhesraSearchEngine {
     final matches = _buildClusteredMatches(
       deduped,
       mauzaHeaders,
-      currentGps: currentGps,
     );
     // Old OCR corrections must not rewrite exactly decoded numbers.
     return exactIndex ? matches : _applyLearnedCorrections(matches);
@@ -1937,14 +1946,8 @@ class KhesraSearchEngine {
 
     final matches = allKhesras.where((k) {
       if (mauzaFilter != null && k.mauzaIndex != mauzaFilter) return false;
-      final d = normalizeKhesraText(k.normalizedDigits).toLowerCase();
-      final r = normalizeKhesraText(k.rawText).toLowerCase();
-      return d == normQuery ||
-          d.startsWith('$normQuery/') ||
-          d.startsWith('$normQuery-') ||
-          r == normQuery ||
-          r.startsWith('$normQuery/') ||
-          r.startsWith('$normQuery-');
+      return normalizeKhesraText(k.normalizedDigits).toLowerCase() ==
+          normQuery;
     }).toList();
 
     matches.sort((a, b) {
@@ -1956,8 +1959,8 @@ class KhesraSearchEngine {
       return da.compareTo(db);
     });
 
-    // Keep exact matches first, and also include Devanagari visual-twin
-    // candidates for any remaining Mauzas that had no exact match yet.
+    // Keep visual-twin suggestions separate and only include Mauzas without
+    // an exact result.
     final matchedMauzas = <int>{for (final m in matches) m.mauzaIndex};
     final base = normQuery.split(RegExp(r'[/\-]')).first;
     final pool = mauzaFilter == null
@@ -1985,7 +1988,7 @@ class KhesraSearchEngine {
           rawText: '${t.rawText} ≈ संभावित',
           normalizedDigits: t.normalizedDigits,
           mauzaIndex: t.mauzaIndex,
-          mauzaLabel: t.mauzaLabel,
+          mauzaLabel: '${t.mauzaLabel} ≈ संभावित',
           layerName: t.layerName,
           latLng: t.latLng,
           distanceMeters: t.distanceMeters,

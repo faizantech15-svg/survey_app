@@ -7,13 +7,15 @@ import 'dart:typed_data';
 bool inBihar(double lat, double lon) =>
     lat >= 24.2 && lat <= 27.6 && lon >= 83.3 && lon <= 88.3;
 
-/// Affine is accepted only without reflection, shear or unequal scale.
+/// Affine is accepted without reflection and within practical scan tolerances.
 bool affineAcceptable(double m11, double m12, double m21, double m22) {
-  if (!(m11 * m22 - m12 * m21 > 0)) return false;
+  final determinant = m11 * m22 - m12 * m21;
+  if (!determinant.isFinite || determinant <= 0) return false;
   final sx = math.sqrt(m11 * m11 + m21 * m21);
   final sy = math.sqrt(m12 * m12 + m22 * m22);
+  if (!sx.isFinite || !sy.isFinite || sx == 0 || sy == 0) return false;
   final skew = ((m11 * m12 + m21 * m22) / (sx * sy)).abs(); // cos(axis angle)
-  return skew < 0.035 && math.max(sx, sy) / math.min(sx, sy) < 1.05;
+  return skew < 0.25 && math.max(sx, sy) / math.min(sx, sy) < 1.35;
 }
 
 /// Copies [source] into [dir] under a content-hashed name and returns it, so
