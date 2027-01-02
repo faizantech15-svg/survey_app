@@ -174,20 +174,19 @@ void main() {
   testWidgets(
       'preview, apply, and project reopen preserve transformed vertices for supported GCP counts',
       (tester) async {
-    final dir = await Directory.systemTemp.createTemp('mf_georef_roundtrip_');
-    try {
-      final file = File('${dir.path}/source.dxf');
-      await file.writeAsString(_sourceDxf());
-      await tester.pumpWidget(MaterialApp(
-        home: Builder(
-          builder: (context) => const SizedBox(
-            key: ValueKey('restore-host'),
-          ),
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => const SizedBox(
+          key: ValueKey('restore-host'),
         ),
-      ));
-      final context =
-          tester.element(find.byKey(const ValueKey('restore-host')));
-      await tester.runAsync(() async {
+      ),
+    ));
+    final context = tester.element(find.byKey(const ValueKey('restore-host')));
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('mf_georef_roundtrip_');
+      try {
+        final file = File('${dir.path}/source.dxf');
+        await file.writeAsString(_sourceDxf());
         final source =
             await parseVectorPathIsolate(path: file.path, extension: 'dxf');
         expect(source.isLocal, isTrue);
@@ -253,10 +252,10 @@ void main() {
             }
           }
         }
-      });
-    } finally {
-      await dir.delete(recursive: true);
-    }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
   });
 
   test('polynomial 1 reports RMS and individual noisy-control residuals', () {

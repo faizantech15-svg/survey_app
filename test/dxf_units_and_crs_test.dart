@@ -8,6 +8,18 @@ import 'package:survey_app/vector_engine.dart';
 
 String _pairs(List<Object> values) => '${values.join('\n')}\n';
 
+List<(double, double)> _coordinates(String dxf) {
+  final lines = dxf.split('\n');
+  return [
+    for (var i = 0; i + 3 < lines.length; i++)
+      if (lines[i] == '10' && lines[i + 2] == '20')
+        (
+          double.parse(lines[i + 1]),
+          double.parse(lines[i + 3]),
+        ),
+  ];
+}
+
 String _header({
   int units = 0,
   double? minX,
@@ -186,9 +198,10 @@ void main() {
         ]);
     final output =
         utf8.decode(expandDxf(Uint8List.fromList(utf8.encode(text))));
-    expect(output, contains('\n10\n1.5\n20\n1.0\n'));
-    expect(output, contains('\n10\n2.0\n20\n1.0\n'));
-    expect(output, contains('\n10\n1.0\n20\n2.0\n'));
+    final points = _coordinates(output);
+    expect(points.any((p) => (p.$1 - 1.5).abs() < 1e-9 && p.$2 == 1), isTrue);
+    expect(points.any((p) => p.$1 == 2 && p.$2 == 1), isTrue);
+    expect(points.any((p) => (p.$1 - 1).abs() < 1e-9 && p.$2 == 2), isTrue);
   });
 
   test('full imperial UTM bounds cause coordinate conversion to metres',
