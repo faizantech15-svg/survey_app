@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:survey_app/ai_scan.dart';
 import 'package:survey_app/dxf.dart';
 import 'package:survey_app/hybrid_khesra_ocr.dart';
 import 'package:survey_app/vector_engine.dart';
@@ -973,12 +972,5 @@ void main() {
       expect(
           glyphs.map(VectorGlyphOcr.classifyOutlineForTesting).join(), number);
     });
-  });
-
-  test('AI scan reply keeps only valid numbers', () {
-    final hits = parseAiScan('ok [{"n":"१२७५","x":0.5,"y":0.25},'
-        '{"n":"road","x":0.1,"y":0.1},{"n":"12","x":3,"y":0}]');
-    expect(hits.map((h) => h.digits), ['1275']);
-    expect(parseAiScan('no numbers'), isEmpty);
   });
 }

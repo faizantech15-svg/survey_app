@@ -5,8 +5,6 @@
 //            7Semi LG290P RTK Rover (460800 baud, >=15° elev mask, >=32 dB-Hz C/N0)
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show FrameTiming;
@@ -736,7 +734,6 @@ class SurveyBrain {
 //   * SurveyRtk            : RTK / multipath / NTRIP root-cause diagnostician
 //   * SurveyBihar          : Bihar land-unit conversions (1 Katha = 4.366 Dec)
 //   * SurveyAudit          : polygon + georeference auditor
-//   * SurveyCloudAi        : optional cloud explanation (API key in settings)
 //   * SurveyAiBadge        : small collapsible status badge widget
 // ============================================================================
 
@@ -1507,192 +1504,6 @@ class SurveyAudit {
       );
     }
     return bad;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Optional cloud AI (opt-in: needs API key in Settings -> AI Co-Pilot)
-// Only the diagnostic text is sent — never coordinates or project data.
-// ---------------------------------------------------------------------------
-String _safeSurveyCloudError(int statusCode, String body, String apiKey) {
-  var message = '';
-  try {
-    final decoded = jsonDecode(body);
-    if (decoded is Map) {
-      final error = decoded['error'];
-      if (error is Map && error['message'] is String) {
-        message = (error['message'] as String).trim();
-      }
-    }
-  } catch (_) {}
-  if (apiKey.isNotEmpty) {
-    message = message.replaceAll(apiKey, '[redacted]');
-  }
-  message = message.replaceAll(RegExp(r'[\\r\\n\\t]+'), ' ').trim();
-  if (message.length > 180) {
-    message = '${message.substring(0, 180)}…';
-  }
-  return message.isEmpty ? 'HTTP $statusCode' : 'HTTP $statusCode: $message';
-}
-
-Uri cloudAiUri(String key) {
-  if (key.startsWith('sk-ant-')) {
-    return Uri.https('api.anthropic.com', '/v1/messages');
-  }
-  if (key.startsWith('sk-or-')) {
-    return Uri.https('openrouter.ai', '/api/v1/chat/completions');
-  }
-  return Uri.https('api.openai.com', '/v1/chat/completions');
-}
-
-String cloudAiModel(String key, String cfg) {
-  if (key.startsWith('sk-ant-')) {
-    final ok = cfg.startsWith('claude-') && !cfg.startsWith('claude-3');
-    return ok ? cfg : 'claude-haiku-5-5';
-  }
-  if (key.startsWith('sk-or-')) {
-    return cfg.contains('/') ? cfg : 'openrouter/free';
-  }
-  final ok = cfg.startsWith('gpt-') && !cfg.startsWith('gpt-4');
-  return ok ? cfg : 'gpt-6-luna';
-}
-
-String cloudAiTokenField(String key) =>
-    key.startsWith('sk-or-') ? 'max_tokens' : 'max_completion_tokens';
-
-class SurveyCloudAi {
-  const SurveyCloudAi._();
-
-  static bool get enabled =>
-      SurveySettings.aiCloudEnabled &&
-      SurveySettings.aiApiKey.trim().isNotEmpty;
-
-  static Future<String> explain(SurveyDiagnostic d) async {
-    if (!enabled) {
-      return SurveyCoPilot.t(
-          'Cloud AI अभी बंद है (Settings में जाकर चालू करें)',
-          'Cloud AI is off (Settings → AI Co-Pilot)');
-    }
-    final key = SurveySettings.aiApiKey.trim();
-    final isClaude = key.startsWith('sk-ant-');
-    final isOpenAi = key.startsWith('sk-') && !isClaude;
-    final isGemini = !isClaude && !isOpenAi;
-    final cfg = SurveySettings.aiCloudModel.trim();
-    final sysTxt = 'You are a field assistant for an RTK GNSS land surveyor in '
-        'Bihar, India (UTM ${SurveySettings.zoneLabel}, 1 Katha = ${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Decimal). Reply in '
-        '${SurveySettings.aiHindiAlerts ? 'simple Hindi (Devanagari)' : 'simple English'}, '
-        'max 4 short lines, practical field steps only.';
-    final usrTxt =
-        'App diagnostic [${d.severity.name}] ${d.source} · ${d.title}: ${d.detail}. '
-        'Explain the likely cause and what to do now.';
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final HttpClientRequest req;
-      final List<int> body;
-      if (isGemini) {
-        final model = SurveySettings.geminiModelFallbacks.contains(cfg)
-            ? cfg
-            : SurveySettings.defaultGeminiModel;
-        req = await client.postUrl(Uri.parse(
-            'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent'));
-        req.headers.set('content-type', 'application/json');
-        req.headers.set('x-goog-api-key', key);
-        body = utf8.encode(jsonEncode({
-          'system_instruction': {
-            'parts': [
-              {'text': sysTxt}
-            ]
-          },
-          'contents': [
-            {
-              'role': 'user',
-              'parts': [
-                {'text': usrTxt}
-              ]
-            }
-          ],
-        }));
-      } else if (isClaude) {
-        final model = cloudAiModel(key, cfg);
-        req = await client.postUrl(cloudAiUri(key));
-        req.headers.set('content-type', 'application/json');
-        req.headers.set('x-api-key', key);
-        req.headers.set('anthropic-version', '2023-06-01');
-        body = utf8.encode(jsonEncode({
-          'model': model,
-          'max_tokens': 4096,
-          'system': sysTxt,
-          'messages': [
-            {'role': 'user', 'content': usrTxt}
-          ],
-        }));
-      } else {
-        final model = cloudAiModel(key, cfg);
-        req = await client.postUrl(cloudAiUri(key));
-        req.headers.set('content-type', 'application/json');
-        req.headers.set('Authorization', 'Bearer $key');
-        body = utf8.encode(jsonEncode({
-          'model': model,
-          cloudAiTokenField(key): 4096,
-          'messages': [
-            {'role': 'system', 'content': sysTxt},
-            {'role': 'user', 'content': usrTxt}
-          ],
-        }));
-      }
-      req.contentLength = body.length;
-      req.add(body);
-      final resp = await req.close().timeout(const Duration(seconds: 30));
-      final responseBytes =
-          await resp.fold<BytesBuilder>(BytesBuilder(), (b, chunk) {
-        if (b.length + chunk.length > 1024 * 1024) {
-          throw const FormatException('Cloud AI response exceeds 1 MiB');
-        }
-        b.add(chunk);
-        return b;
-      }).timeout(const Duration(seconds: 30));
-      final text = utf8.decode(responseBytes.takeBytes());
-      if (resp.statusCode != 200) {
-        return 'Cloud AI API error: ${_safeSurveyCloudError(resp.statusCode, text, key)}';
-      }
-      final j = jsonDecode(text);
-      if (j is Map) {
-        if (isGemini && j['candidates'] is List) {
-          final parts =
-              (j['candidates'] as List).firstOrNull?['content']?['parts'];
-          if (parts is List) {
-            final out = parts
-                .whereType<Map>()
-                .map((p) => p['text']?.toString() ?? '')
-                .join()
-                .trim();
-            if (out.isNotEmpty) return out;
-          }
-        } else if (isClaude && j['content'] is List) {
-          final out = (j['content'] as List)
-              .whereType<Map>()
-              .where((c) => c['type'] == 'text')
-              .map((c) => c['text']?.toString() ?? '')
-              .join()
-              .trim();
-          if (out.isNotEmpty) return out;
-        } else if (isOpenAi && j['choices'] is List) {
-          final out = ((j['choices'] as List)
-                      .firstOrNull?['message']?['content']
-                      ?.toString() ??
-                  '')
-              .trim();
-          if (out.isNotEmpty) return out;
-        }
-      }
-      return SurveyCoPilot.t('कोई जवाब नहीं मिला', 'No answer received');
-    } catch (_) {
-      return SurveyCoPilot.t(
-          'Cloud AI से संपर्क नहीं हो पा रहा, कृपया इंटरनेट जाँचें',
-          'Cloud AI unavailable (check internet)');
-    } finally {
-      client.close(force: true);
-    }
   }
 }
 

@@ -29,6 +29,7 @@ import 'secret_prefs.dart';
 import 'rover_layer.dart';
 import 'ntrip.dart';
 import 'survey_ai.dart';
+import 'survey_alerts.dart';
 import 'survey_theme.dart';
 import 'units.dart';
 import 'pro_survey.dart';
@@ -39,9 +40,6 @@ import 'auto_topo.dart';
 import 'dxf_export.dart';
 import 'khesra_search.dart';
 import 'survey_report.dart';
-import 'ai_copilot.dart';
-import 'ai_pending.dart';
-import 'ai_scan.dart';
 import 'file_intent.dart';
 import 'data_safety.dart';
 import 'owned_save_queue.dart';
@@ -4228,88 +4226,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     return _aiAlerts;
   }
 
-  void _runAiAction(String a) {
-    if (a == 'cogo') _openCogo();
-    if (a == 'cal') _openCalibrationSheet();
-    if (a == 'dxf') _exportDxf();
-    if (a == 'ntrip') _showCorsDialog();
-    if (a == 'stakeout') {
-      setState(() {
-        _mapTool = 'stakeout';
-        _toolNonce++;
-        _tabIndex = 2;
-      });
-    }
-    if (a == 'export_report') {
-      SurveyReportGenerator.showReportSheet(
-        context,
-        projectName: _projectName,
-        points: List<LatLng>.of(_savedPoints),
-        names: List<String>.of(_savedNames),
-        remarks: List<String>.of(_savedRemarks),
-        statuses: List<String>.of(_savedQualities),
-        areaUnitLabel:
-            '${(SurveySettings.kathaSqFt / 435.6).toStringAsFixed(3)} Decimal / Katha',
-        katthaSqFt: SurveySettings.kathaSqFt,
-      );
-    }
-    if (a.startsWith('zoom:')) {
-      final i = int.tryParse(a.substring(5)) ?? 0;
-      if (i >= 0 && i < _savedPoints.length) {
-        setState(() => _tabIndex = 2);
-        _mapKey.currentState?.zoomToPoints([_savedPoints[i]]);
-      }
-    }
-    if (a.startsWith('khesra:')) {
-      final qKhesra = a.substring(7).trim();
-      if (qKhesra.isNotEmpty) {
-        unawaited(() async {
-          final all = await KhesraSearchEngine.indexAllKhesrasAsync(
-              _layers.layers,
-              currentGps: null);
-          final found = KhesraSearchEngine.searchKhesra(all, qKhesra);
-          if (!mounted) return;
-          if (found.isEmpty) {
-            _toast('खेसरा $qKhesra नक्शे में नहीं मिला');
-            return;
-          }
-          final m = found.first;
-          setState(() => _tabIndex = 2);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _mapKey.currentState?.focusCoordinate(m.latLng);
-          });
-          _toast('खेसरा ${m.rawText} (${m.mauzaLabel}) पर ज़ूम किया गया');
-        }());
-      }
-    }
-  }
-
-  void _openCopilot([String? initialQuery]) {
-    unawaited(KhesraSearchEngine.indexAllKhesrasAsync(_layers.layers,
-        currentGps: null));
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => CopilotSheet(
-        initialQuery: initialQuery,
-        read: _copilotData,
-        speak: (t) => _speak(t, force: true),
-        captureMapPng: () async {
-          if (_tabIndex != 2 && mounted) {
-            setState(() => _tabIndex = 2);
-            await Future<void>.delayed(const Duration(milliseconds: 120));
-          }
-          return _mapKey.currentState?.captureMapSnapshotPng();
-        },
-        onAction: (a) {
-          Navigator.pop(ctx);
-          _runAiAction(a);
-        },
-      ),
-    );
-  }
-
   void _openCogo() {
     CogoSession.useProject(_projectName);
     CogoPage.open(
@@ -8202,45 +8118,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     controller.dispose();
   }
 
-  Future<List<AiScanPlace>> _aiScanView() async {
-    final key = SurveySettings.aiApiKey.trim();
-    if (!SurveySettings.aiCloudEnabled || key.isEmpty) {
-      _toast('पहले Settings में Cloud AI चालू करें और API key डालें');
-      return const [];
-    }
-    final prefs = await SharedPreferences.getInstance();
-    final consentKey = aiConsentKey(_projectName, key);
-    if (!(prefs.getBool(consentKey) ?? false)) {
-      if (!mounted) return const [];
-      final ok = await _confirm('Cloud AI privacy',
-          'For this project, the current map view (imagery, plot numbers, points and your position marker) will be sent to your AI provider. Continue?');
-      if (!ok) return const [];
-      await prefs.setBool(consentKey, true);
-    }
-    if (!mounted) return const [];
-    if (_tabIndex != 2) {
-      setState(() => _tabIndex = 2);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    }
-    final view = await _mapKey.currentState?.captureForAiScan();
-    if (view == null) {
-      _toast('Map screenshot नहीं मिला');
-      return const [];
-    }
-    final result = await scanKhesraView(view.png);
-    final text = result.text;
-    if (text == null) {
-      _toast(result.errorReason ?? 'AI Scan failed');
-      return const [];
-    }
-    final places = [
-      for (final h in parseAiScan(text))
-        AiScanPlace(h.raw, h.digits, view.locate(h.x, h.y))
-    ];
-    _toast('AI Vision: ${places.length} नंबर मिले (≈ संभावित)');
-    return places;
-  }
-
   Future<void> _showSearchDialog() async {
     final query = TextEditingController();
     final fix = _roverNotifier.value;
@@ -8267,23 +8144,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final mauzaMap = <int, String>{};
     int? selectedMauza;
     var matches = <KhesraMatch>[];
-    var aiPlaces = <AiScanPlace>[];
-    var scanning = false;
-    List<AiScanPlace> shownAi() {
-      final q = asciiDigits(query.text);
-      return aiPlaces.where((p) => p.digits.contains(q)).take(30).toList();
-    }
-
-    void jumpToAi(BuildContext ctx, AiScanPlace place) {
-      Navigator.pop(ctx);
-      if (!mounted) return;
-      setState(() => _tabIndex = 2);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _mapKey.currentState?.focusCoordinate(place.at);
-      });
-      _toast('≈ AI Vision: खेसरा ${place.raw} के आसपास');
-    }
-
     void refreshMatches(String text) {
       matches = KhesraSearchEngine.searchKhesra(
         allKhesras,
@@ -8363,8 +8223,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
               });
               _toast(
                   'खेसरा ${hit.rawText} (${hit.mauzaLabel}) पर ज़ूम किया गया');
-            } else if (matches.isEmpty && shownAi().isNotEmpty) {
-              jumpToAi(ctx, shownAi().first);
             } else if (matches.isEmpty) {
               _searchMap(query.text, ctx);
             }
@@ -8429,47 +8287,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     onSubmitted: (_) =>
                         unawaited(handleSubmit(jumpOnMulti: false)),
                   ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.document_scanner, size: 18),
-                      label: Text(scanning ? 'Scanning…' : 'AI Scan View'),
-                      onPressed: scanning
-                          ? null
-                          : () async {
-                              update(() => scanning = true);
-                              var found = <AiScanPlace>[];
-                              try {
-                                found = await _aiScanView();
-                              } catch (_) {
-                                _toast('AI Scan failed');
-                              }
-                              if (!dialogOpen || !ctx.mounted) return;
-                              update(() {
-                                scanning = false;
-                                aiPlaces = found;
-                              });
-                            },
-                    ),
-                  ),
-                  if (shownAi().isNotEmpty)
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          children: [
-                            for (final place in shownAi())
-                              ListTile(
-                                dense: true,
-                                leading: const Icon(Icons.auto_awesome),
-                                title: Text(
-                                    'खेसरा ${place.raw} (${place.digits})'),
-                                subtitle: const Text('AI Vision ≈ संभावित'),
-                                onTap: () => jumpToAi(ctx, place),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
                   if (sortedMauzas.length > 1) ...[
                     const SizedBox(height: 8),
                     SingleChildScrollView(
@@ -8672,89 +8489,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           fixListenable: _fixNotifier,
           roverPose: _roverPose,
           copilotButton: _buildCopilotButton(),
-          onOpenAiChat: () => _openCopilot(),
-          onVoiceAiQuery: () async {
-            final spoken = await CopilotVoiceService.listenOnce();
-            if (!mounted) return;
-            _openCopilot((spoken != null && spoken.trim().isNotEmpty)
-                ? spoken.trim()
-                : null);
-          },
         ),
         bottomNavigationBar: _buildDock(),
       ),
     );
   }
-
-  /// Copilot "bulb": dim 40 dp icon when idle, glowing cyan while it warns.
-  Widget _buildCopilotButton() => ValueListenableBuilder<CopilotAlert?>(
-        valueListenable: _signalBanner,
-        builder: (context, alert, _) {
-          final lit = alert != null;
-          final radius = BorderRadius.circular(12);
-          return Tooltip(
-            message: 'AI Copilot',
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              decoration: BoxDecoration(
-                color: lit ? SurveyTheme.cyan : Colors.black.withOpacity(0.38),
-                borderRadius: radius,
-                boxShadow: [
-                  BoxShadow(
-                    color: SurveyTheme.cyan.withOpacity(lit ? 0.75 : 0.0),
-                    blurRadius: lit ? 16 : 0,
-                    spreadRadius: lit ? 2 : 0,
-                  ),
-                ],
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  borderRadius: radius,
-                  onTap: () => _openCopilot(),
-                  child: AnimatedSize(
-                    duration: const Duration(milliseconds: 200),
-                    alignment: Alignment.centerRight,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                          minWidth: 40, minHeight: 40, maxWidth: 240),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (alert != null)
-                            Flexible(
-                              child: Padding(
-                                padding: const EdgeInsets.only(left: 10),
-                                child: Text(
-                                  alert.text,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      color: Colors.black,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800),
-                                ),
-                              ),
-                            ),
-                          SizedBox.square(
-                            dimension: 40,
-                            child: Icon(
-                              lit ? Icons.lightbulb : Icons.lightbulb_outline,
-                              size: 21,
-                              color: lit ? Colors.black : Colors.white60,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      );
 
   Widget _buildAppDrawer() {
     void closeAnd(VoidCallback fn) {
@@ -8966,6 +8705,76 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ),
       );
 
+  /// Warning bulb: dim 40 dp icon when idle, glowing cyan while it warns.
+  Widget _buildCopilotButton() => ValueListenableBuilder<CopilotAlert?>(
+        valueListenable: _signalBanner,
+        builder: (context, alert, _) {
+          final lit = alert != null;
+          final radius = BorderRadius.circular(12);
+          return Tooltip(
+            message: 'Survey alerts',
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              decoration: BoxDecoration(
+                color: lit ? SurveyTheme.cyan : Colors.black.withOpacity(0.38),
+                borderRadius: radius,
+                boxShadow: [
+                  BoxShadow(
+                    color: SurveyTheme.cyan.withOpacity(lit ? 0.75 : 0.0),
+                    blurRadius: lit ? 16 : 0,
+                    spreadRadius: lit ? 2 : 0,
+                  ),
+                ],
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: () => _toast(alert?.text ?? 'No warnings'),
+                  child: AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    alignment: Alignment.centerRight,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                          minWidth: 40, minHeight: 40, maxWidth: 240),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (alert != null)
+                            Flexible(
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 10),
+                                child: Text(
+                                  alert.text,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      color: Colors.black,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                            ),
+                          SizedBox.square(
+                            dimension: 40,
+                            child: Icon(
+                              lit ? Icons.lightbulb : Icons.lightbulb_outline,
+                              size: 21,
+                              color: lit ? Colors.black : Colors.white60,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
   Widget _buildDock() => Material(
         color: SurveyTheme.bgElevated,
         child: SafeArea(
@@ -9146,123 +8955,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           _sheetItem(ctx, Icons.table_view, 'Import CSV or Project',
               _importProjectFile),
         ]);
-  }
-
-  Future<void> _showAiSettingsDialog() async {
-    var hindiAlerts = SurveySettings.aiHindiAlerts;
-    var voiceHints = SurveySettings.aiVoiceHints;
-    var cloudEnabled = SurveySettings.aiCloudEnabled;
-    var model = SurveySettings.aiCloudModel;
-    final keyCtrl = TextEditingController(text: SurveySettings.aiApiKey);
-    var obscure = true;
-    const models = <String>[
-      'gemini-3.5-flash-lite',
-    ];
-    if (!models.contains(model)) {
-      model = SurveySettings.defaultGeminiModel;
-    }
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.auto_awesome, color: SurveyTheme.cyan),
-              SizedBox(width: 8),
-              Expanded(child: Text('AI Field Copilot')),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Hindi Field Alerts'),
-                  subtitle:
-                      const Text('प्रोफ़ेशनल हिंदी में सर्वे अलर्ट दिखाएँ'),
-                  value: hindiAlerts,
-                  onChanged: (v) => update(() => hindiAlerts = v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Voice Hints (TTS)'),
-                  subtitle: const Text('स्टूडियो महिला आवाज़ में अलर्ट सुनाएँ'),
-                  value: voiceHints,
-                  onChanged: (v) => update(() => voiceHints = v),
-                ),
-                const Divider(),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Cloud AI Analysis'),
-                  subtitle: const Text('गहरे सर्वे विश्लेषण के लिए इंटरनेट AI'),
-                  value: cloudEnabled,
-                  onChanged: (v) => update(() => cloudEnabled = v),
-                ),
-                if (cloudEnabled) ...[
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    value: model,
-                    decoration: const InputDecoration(labelText: 'AI Model'),
-                    items: models
-                        .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) update(() => model = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: keyCtrl,
-                    obscureText: obscure,
-                    decoration: InputDecoration(
-                      labelText: 'Google AI Studio API Key (Android Keystore)',
-                      hintText: 'AIza...',
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                            obscure ? Icons.visibility : Icons.visibility_off),
-                        onPressed: () => update(() => obscure = !obscure),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                SurveySettings.aiHindiAlerts = hindiAlerts;
-                SurveySettings.aiVoiceHints = voiceHints;
-                SurveySettings.aiCloudEnabled = cloudEnabled;
-                SurveySettings.aiCloudModel = model;
-                SurveySettings.aiApiKey = keyCtrl.text.trim();
-                await _saveSettings();
-                if (mounted) setState(() {});
-                if (ctx.mounted) Navigator.pop(ctx);
-                _toast(
-                  cloudEnabled &&
-                          SurveySettings.aiApiKey.isNotEmpty &&
-                          SurveySettings.aiApiKeyStorageReady
-                      ? 'Cloud AI saved securely in Keystore'
-                      : cloudEnabled && SurveySettings.aiApiKey.isNotEmpty
-                          ? 'Secure storage failed. Cloud AI is disabled.'
-                          : 'Offline AI Copilot settings saved',
-                );
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-    keyCtrl.dispose();
   }
 
   Future<void> _showUnitsDialog() async {
@@ -9734,12 +9426,6 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       (
         title: 'Assistance',
         tools: [
-          (icon: Icons.auto_awesome, label: 'AI Assistant', run: _openCopilot),
-          (
-            icon: Icons.smart_toy_outlined,
-            label: 'AI Configuration',
-            run: _showAiSettingsDialog
-          ),
           (
             icon: Icons.menu_book,
             label: 'User Guide',

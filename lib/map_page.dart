@@ -1,4 +1,3 @@
-import 'ai_copilot.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -22,7 +21,6 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:printing/printing.dart' show Printing;
 import 'package:sqflite/sqflite.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'crs_record.dart';
 import 'dxf.dart';
@@ -3296,8 +3294,6 @@ class MapPage extends StatefulWidget {
     required this.initialStakeoutIndex,
     required this.customStakeoutTarget,
     required this.customStakeoutLabel,
-    this.onOpenAiChat,
-    this.onVoiceAiQuery,
     required this.onRecordPoint,
     required this.isRtkFixed,
     this.onOpenPointsTab,
@@ -3317,8 +3313,6 @@ class MapPage extends StatefulWidget {
   final ValueListenable<GnssFix>? fixListenable;
   final ValueListenable<RoverPose?> roverPose;
   final Widget? copilotButton;
-  final VoidCallback? onOpenAiChat;
-  final VoidCallback? onVoiceAiQuery;
   final Future<String> Function(String sourcePath, String displayName)?
       onPersistImportedFile;
   final Color statusColor;
@@ -3818,23 +3812,6 @@ class MapPageState extends State<MapPage> {
     } catch (_) {
       return null;
     }
-  }
-
-  /// Map snapshot plus a converter for 0..1 positions inside it.
-  Future<({Uint8List png, LatLng Function(double, double) locate})?>
-      captureForAiScan() async {
-    final size = _mapCaptureKey.currentContext?.size;
-    if (!_ready || size == null) return null;
-    final center = _currentCenter;
-    final zoom = _currentZoom;
-    final turn = _currentRotation;
-    final png = await captureMapSnapshotPng();
-    if (png == null) return null;
-    return (
-      png: png,
-      locate: (double x, double y) => _loupeScreenToLatLng(
-          Offset(x * size.width, y * size.height), size, center, zoom, turn),
-    );
   }
 
   void focusCoordinate(LatLng point) {
@@ -7051,49 +7028,6 @@ class MapPageState extends State<MapPage> {
             bottom: 62,
             child: _SurveyAiDiagnosticBar(),
           ),
-          Positioned(
-            left: 10,
-            bottom: 94,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onOpenAiChat,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(4, 3, 10, 3),
-                  decoration: BoxDecoration(
-                      color: const Color(0xE60B192C),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                          color: const Color(0xFF40C4FF), width: 1.3)),
-                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                    AiRobotChatAvatar(size: 34),
-                    SizedBox(width: 6),
-                    Text('AI Chat',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12)),
-                  ]),
-                ),
-              ),
-              const SizedBox(width: 6),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onVoiceAiQuery,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                      color: const Color(0xE60B192C),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                          color: const Color(0xFF00E5FF), width: 1.3)),
-                  child:
-                      const Icon(Icons.mic, color: Color(0xFF00E5FF), size: 20),
-                ),
-              ),
-            ]),
-          ),
         ],
         Positioned(
           right: 10,
@@ -7115,9 +7049,9 @@ class MapPageState extends State<MapPage> {
   }
 }
 
-/// FIX70: Compact bottom AI diagnostic bar. Auto-hides after 3 s
+/// Compact bottom diagnostic bar. Auto-hides after 3 s
 /// (SurveyAI.barAutoDismiss), TAP anywhere = dismiss now,
-/// (i) icon / long-press = full details + history + optional Cloud AI.
+/// (i) icon / long-press = full details + history.
 class _SurveyAiDiagnosticBar extends StatelessWidget {
   const _SurveyAiDiagnosticBar();
 
@@ -7189,8 +7123,6 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
   }
 
   void _showDetailsDialog(BuildContext context, SurveyDiagnostic diag) {
-    String? cloudText;
-    var cloudBusy = false;
     final accent = diag.severity == DiagnosticSeverity.error
         ? SurveyTheme.alertRed
         : diag.severity == DiagnosticSeverity.warning
@@ -7236,64 +7168,6 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
                       style:
                           const TextStyle(fontSize: 12.5, color: Colors.white),
                     ),
-                    if (SurveyCloudAi.enabled) ...[
-                      const SizedBox(height: 10),
-                      if (cloudBusy)
-                        const LinearProgressIndicator(minHeight: 2)
-                      else if (cloudText != null)
-                        SelectableText(
-                          cloudText!,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: SurveyTheme.cyan,
-                          ),
-                        )
-                      else
-                        TextButton.icon(
-                          onPressed: () async {
-                            final prefs = await SharedPreferences.getInstance();
-                            var consent =
-                                prefs.getBool('ai_cloud_privacy_consent_v1') ??
-                                    false;
-                            if (!consent) {
-                              consent = await showDialog<bool>(
-                                    context: ctx,
-                                    builder: (noticeCtx) => AlertDialog(
-                                      title:
-                                          const Text('Cloud AI Privacy Notice'),
-                                      content: const Text(
-                                          'The diagnostic text shown here will be sent to the configured cloud AI provider for explanation. Continue only if you agree to share this diagnostic information.'),
-                                      actions: [
-                                        TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(noticeCtx, false),
-                                            child: const Text('Not now')),
-                                        FilledButton(
-                                            onPressed: () =>
-                                                Navigator.pop(noticeCtx, true),
-                                            child:
-                                                const Text('Allow cloud AI')),
-                                      ],
-                                    ),
-                                  ) ??
-                                  false;
-                              if (consent)
-                                await prefs.setBool(
-                                    'ai_cloud_privacy_consent_v1', true);
-                            }
-                            if (!consent) return;
-                            setS(() => cloudBusy = true);
-                            final r = await SurveyCloudAi.explain(diag);
-                            if (!ctx.mounted) return;
-                            setS(() {
-                              cloudBusy = false;
-                              cloudText = r;
-                            });
-                          },
-                          icon: const Icon(Icons.cloud_outlined, size: 15),
-                          label: const Text('Explain with Cloud AI'),
-                        ),
-                    ],
                     if (SurveyAI.history.length > 1) ...[
                       const Divider(height: 18, color: Colors.white24),
                       const Text(
