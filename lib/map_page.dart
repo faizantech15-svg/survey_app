@@ -33,6 +33,7 @@ import 'nmea.dart';
 import 'rover_layer.dart';
 import 'survey_theme.dart';
 import 'stakeout_pro.dart';
+import 'distance_tool_snap.dart';
 import 'units.dart';
 import 'utm.dart';
 import 'vector_engine.dart';
@@ -4301,7 +4302,7 @@ class MapPageState extends State<MapPage> {
     if (bestPt == null || bestKind > 1) {
       final perp = _perpendicularSnapForMeasure(raw, lineTol);
       if (perp != null) {
-        _snapNote = 'Snap: ⊥ 90°';
+        _snapNote = 'Snap: ⊥ Perp';
         return perp;
       }
     }
@@ -4320,29 +4321,58 @@ class MapPageState extends State<MapPage> {
     for (var i = 0; i + 1 < _measurePts.length; i++) {
       segments.add((_measurePts[i], _measurePts[i + 1]));
     }
-    if (segments.isEmpty) return null;
-    final rawUtm = SurveyUnits.latLonToUtm(raw.latitude, raw.longitude);
-    LatLng? bestFoot;
-    var bestD = tolerance;
-    for (final seg in segments) {
-      final au = SurveyUnits.latLonToUtm(seg.$1.latitude, seg.$1.longitude);
-      final bu = SurveyUnits.latLonToUtm(seg.$2.latitude, seg.$2.longitude);
-      final dn = bu[0] - au[0];
-      final de = bu[1] - au[1];
-      final len2 = dn * dn + de * de;
-      if (!len2.isFinite || len2 <= 1e-9) continue;
-      final t = ((rawUtm[0] - au[0]) * dn + (rawUtm[1] - au[1]) * de) / len2;
-      if (t <= 0.02 || t >= 0.98) continue;
-      final ll = SurveyUnits.utmToLatLon(au[0] + t * dn, au[1] + t * de);
-      final foot = LatLng(ll[0], ll[1]);
-      final d = SurveyUnits.utmDistanceMeters(
-          raw.latitude, raw.longitude, foot.latitude, foot.longitude);
-      if (d.isFinite && d < bestD) {
-        bestD = d;
-        bestFoot = foot;
+    final latReach = tolerance / 111320.0;
+    final cosLat =
+        math.cos(raw.latitude * math.pi / 180).abs().clamp(0.1, 1.0);
+    final lonReach = tolerance / (111320.0 * cosLat);
+    for (final layer in widget.layers.layers) {
+      if (!layer.visible ||
+          layer.kind != LayerKind.vector ||
+          layer.isRecordedFeature) {
+        continue;
+      }
+      final dataset = layer.compactDataset;
+      if (dataset != null && !dataset.isLocal) {
+        final candidates = dataset.lineIndex.query(
+          raw.longitude - lonReach,
+          raw.latitude - latReach,
+          raw.longitude + lonReach,
+          raw.latitude + latReach,
+        );
+        final vertices = dataset.lod0.vertices;
+        final starts = dataset.lod0.lineStarts;
+        for (final id in candidates) {
+          if (id < 0 || id + 1 >= starts.length) continue;
+          final start = starts[id];
+          final end = starts[id + 1];
+          for (var i = start; i + 1 < end; i++) {
+            segments.add((
+              LatLng(vertices[i * 2 + 1], vertices[i * 2]),
+              LatLng(vertices[(i + 1) * 2 + 1], vertices[(i + 1) * 2]),
+            ));
+          }
+        }
+        continue;
+      }
+      for (final line in layer.lines) {
+        for (var i = 0; i + 1 < line.points.length; i++) {
+          segments.add((line.points[i], line.points[i + 1]));
+        }
+      }
+      for (final polygon in layer.polygons) {
+        for (var i = 0; i < polygon.points.length; i++) {
+          segments.add((
+            polygon.points[i],
+            polygon.points[(i + 1) % polygon.points.length],
+          ));
+        }
       }
     }
-    return bestFoot;
+    return perpendicularFootSnap(
+      raw,
+      segments,
+      toleranceMeters: tolerance,
+    );
   }
 
   void _handleManualMeasureTap(LatLng tap) {
@@ -6702,8 +6732,7 @@ class MapPageState extends State<MapPage> {
       text = SurveySettings.formatSelectedDistance(0);
     } else {
       final dM = _polylineLengthMeters(_measurePts);
-      text = '${SurveySettings.formatSelectedDistance(dM)} | '
-          '${SurveyUnits.jaribKadi(dM)}';
+      text = SurveySettings.formatSelectedDistance(dM);
     }
     return Container(
       padding: const EdgeInsets.fromLTRB(9, 2, 3, 2),

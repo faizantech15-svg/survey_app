@@ -91,12 +91,15 @@ void main() {
   test('export then import keeps plan geometry and elevations', () async {
     final text = buildDxf(
       points: [a, b],
-      names: ['P1', 'P2'],
+      names: ['खेसरा १२३', 'P2'],
       alts: [50.5, null],
       boundaries: const [],
       track: [a, b, c],
       trackAlts: [51.25, null, 53.5],
     );
+    expect(text, contains(r'$ACADVER'));
+    expect(text, contains('\n1\r\nAC1015\r\n'));
+    expect(text, contains(r'\U+0916\U+0947\U+0938\U+0930\U+093E'));
     expect(text, isNot(contains('Z 0.000')));
     expect('Z '.allMatches(text).length, 1);
 

@@ -9,7 +9,7 @@ import 'public_storage.dart';
 
 typedef DxfLine = ({List<LatLng> pts, bool closed});
 
-/// DXF R12 with Unicode escape sequences, coordinates in UTM metres.
+/// DXF R2000 with Unicode escape sequences, coordinates in UTM metres.
 String buildDxf({
   required List<LatLng> points,
   required List<String> names,
@@ -64,7 +64,7 @@ String buildDxf({
   g(0, 'SECTION');
   g(2, 'HEADER');
   g(9, r'$ACADVER');
-  g(1, 'AC1009');
+  g(1, 'AC1015');
   g(0, 'ENDSEC');
   g(0, 'SECTION');
   g(2, 'TABLES');
