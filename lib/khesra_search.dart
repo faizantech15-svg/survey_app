@@ -638,6 +638,9 @@ class KhesraSearchEngine {
   static List<KhesraMatch>? _cachedAsyncMatches;
   static String? _inFlightSig;
   static Future<List<KhesraMatch>>? _inFlightFuture;
+  /// Layers read exactly from digit outlines: no look-alike suggestions there.
+  static final Set<String> _exactLayers = <String>{};
+
   @visibleForTesting
   static int indexBuildCountForTesting = 0;
 
@@ -940,6 +943,8 @@ class KhesraSearchEngine {
     for (final layer in layers) {
       if (!layer.visible) continue;
 
+      _exactLayers.remove(layer.name);
+
       // Engine 1: Direct CAD / MapTextLabel + KrutiDev-010/Chanakya decoding.
       _collectExplicitTextItems(layer, rawItems, mauzaHeaders);
 
@@ -950,6 +955,7 @@ class KhesraSearchEngine {
           : SymbolDigitDecoder.decode(cds);
       if (exact.isNotEmpty) {
         exactIndex = true;
+        _exactLayers.add(layer.name);
         _addGlyphHits(layer, cds!, exact, rawItems);
       } else if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
@@ -1023,6 +1029,7 @@ class KhesraSearchEngine {
           : SymbolDigitDecoder.decode(cds);
       if (exact.isNotEmpty) {
         exactIndex = true;
+        _exactLayers.add(layer.name);
         _addGlyphHits(layer, cds!, exact, rawItems);
       } else if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
@@ -1963,13 +1970,15 @@ class KhesraSearchEngine {
     // an exact result.
     final matchedMauzas = <int>{for (final m in matches) m.mauzaIndex};
     final base = normQuery.split(RegExp(r'[/\-]')).first;
+    final guessable =
+        allKhesras.where((k) => !_exactLayers.contains(k.layerName)).toList();
     final pool = mauzaFilter == null
-        ? allKhesras
+        ? guessable
             .where((k) => !matchedMauzas.contains(k.mauzaIndex))
             .toList()
         : (matchedMauzas.contains(mauzaFilter)
             ? const <KhesraMatch>[]
-            : allKhesras.where((k) => k.mauzaIndex == mauzaFilter).toList());
+            : guessable.where((k) => k.mauzaIndex == mauzaFilter).toList());
     final twins = <KhesraMatch>[];
     if (pool.isNotEmpty) {
       final byMauza = <int, List<KhesraMatch>>{};

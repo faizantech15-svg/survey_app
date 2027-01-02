@@ -8254,8 +8254,9 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         ? LatLng(fixLat, fixLon)
         : (_savedPoints.isNotEmpty ? _savedPoints.last : null);
 
-    final fastInitial =
-        KhesraSearchEngine.indexAllKhesras(_layers.layers, currentGps: gps);
+    // Never re-read a large map on the UI thread: show the last index, if any,
+    // while the fresh one is built.
+    final fastInitial = KhesraSearchEngine.liveMapDictionary;
     final indexFuture = KhesraSearchEngine.indexAllKhesrasAsync(_layers.layers,
         currentGps: gps);
 
