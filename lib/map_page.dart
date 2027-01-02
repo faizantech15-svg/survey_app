@@ -2192,11 +2192,14 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
         fit.residuals(usedPairs, _extraRotationDeg * math.pi / 180.0);
     final rms =
         math.sqrt(errors.fold<double>(0, (a, e) => a + e * e) / errors.length);
-    if (rms > 0.5) {
+    final maxResidual =
+        errors.fold<double>(0, (max, value) => value > max ? value : max);
+    if (rms > 0.5 || maxResidual > 0.5) {
       final apply = await showDialog<bool>(
         context: context,
         builder: (d) => AlertDialog(
-          title: Text('RMS error ${rms.toStringAsFixed(2)} m'),
+          title: Text(
+              'RMS ${rms.toStringAsFixed(2)} m • Max ${maxResidual.toStringAsFixed(2)} m'),
           content: SingleChildScrollView(
             child: Text([
               for (var i = 0; i < errors.length; i++)
@@ -2272,6 +2275,15 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
         ? _fitAdvancedTransform(_activePairs, model: _chosenModel)
         : null;
     final extraRad = _extraRotationDeg * math.pi / 180.0;
+    final residuals =
+        fit?.residuals(_activePairs, extraRad) ?? const <double>[];
+    final rms = residuals.isEmpty
+        ? 0.0
+        : math.sqrt(
+            residuals.fold<double>(0, (sum, value) => sum + value * value) /
+                residuals.length);
+    final maxResidual =
+        residuals.fold<double>(0, (max, value) => value > max ? value : max);
     final canApply = fit != null;
 
     return Scaffold(
@@ -2539,7 +2551,8 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
                       const Spacer(),
                       if (fit != null)
                         Text(
-                            'RMS ${fit.rmsErrorMeters.toStringAsFixed(3)} m${fit.rmsErrorMeters < 0.001 ? ' (check point se jaanchein)' : ''}',
+                            'RMS ${rms.toStringAsFixed(3)} m • Max ${maxResidual.toStringAsFixed(3)} m'
+                            '${rms < 0.001 ? ' (check point se jaanchein)' : ''}',
                             style: const TextStyle(
                                 fontSize: 10, color: SurveyTheme.fixedGreen)),
                     ]),

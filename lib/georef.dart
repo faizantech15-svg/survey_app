@@ -26,9 +26,11 @@ List<GeorefModel> georefModelsFor({required bool raster}) => raster
 /// Immutable fitted transform. Coordinates passed to [transform] must use the
 /// same source origin and target origin used while fitting.
 class GeorefTransform {
-  const GeorefTransform._({
+  GeorefTransform._({
     required this.model,
     required this.rms,
+    required this.maxResidual,
+    required List<double> residuals,
     required this.sourceOriginX,
     required this.sourceOriginY,
     required this.targetOriginE,
@@ -38,13 +40,16 @@ class GeorefTransform {
     required List<double> north,
     List<(double, double)> tpsX = const [],
     List<(double, double)> tpsY = const [],
-  })  : _east = east,
+  })  : residuals = List<double>.unmodifiable(residuals),
+        _east = east,
         _north = north,
         _tpsX = tpsX,
         _tpsY = tpsY;
 
   final GeorefModel model;
   final double rms;
+  final double maxResidual;
+  final List<double> residuals;
   final double sourceOriginX;
   final double sourceOriginY;
   final double targetOriginE;
@@ -235,6 +240,8 @@ GeorefTransform? _fitModel(
   final provisional = GeorefTransform._(
     model: chosen,
     rms: 0,
+    maxResidual: 0,
+    residuals: const [],
     sourceOriginX: sxv,
     sourceOriginY: syv,
     targetOriginE: tev,
@@ -246,15 +253,22 @@ GeorefTransform? _fitModel(
     tpsY: ty,
   );
   var sum = 0.0;
+  var maxResidual = 0.0;
+  final residuals = <double>[];
   for (final p in points) {
     final q = provisional.transform(p.x, p.y);
     final de = q.$1 - p.e, dn = q.$2 - p.n;
-    sum += de * de + dn * dn;
+    final residual = math.sqrt(de * de + dn * dn);
+    residuals.add(residual);
+    sum += residual * residual;
+    if (residual > maxResidual) maxResidual = residual;
   }
   final rms = math.sqrt(sum / points.length);
   return GeorefTransform._(
     model: chosen,
     rms: rms,
+    maxResidual: maxResidual,
+    residuals: residuals,
     sourceOriginX: sxv,
     sourceOriginY: syv,
     targetOriginE: tev,
