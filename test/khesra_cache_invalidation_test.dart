@@ -172,8 +172,7 @@ void main() {
         id: 9105,
         name: 'gps-cache-test',
         kind: LayerKind.vector,
-      )
-        ..textLabels = [
+      )..textLabels = [
           const MapTextLabel(
             point: LatLng(25.0, 86.0),
             text: 'Khesra 123',

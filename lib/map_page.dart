@@ -83,6 +83,7 @@ class MapLayer {
 
   // Primary high-speed multi-LOD vector store (DXF / KML / KMZ / GeoJSON)
   CompactVectorDataset? compactDataset;
+  List<List<LatLng>> latinVectorGlyphs = const [];
 
   // Legacy / recorded feature vector lists
   List<Polyline> lines = const [];
@@ -4322,8 +4323,7 @@ class MapPageState extends State<MapPage> {
       segments.add((_measurePts[i], _measurePts[i + 1]));
     }
     final latReach = tolerance / 111320.0;
-    final cosLat =
-        math.cos(raw.latitude * math.pi / 180).abs().clamp(0.1, 1.0);
+    final cosLat = math.cos(raw.latitude * math.pi / 180).abs().clamp(0.1, 1.0);
     final lonReach = tolerance / (111320.0 * cosLat);
     for (final layer in widget.layers.layers) {
       if (!layer.visible ||

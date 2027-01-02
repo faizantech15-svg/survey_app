@@ -113,8 +113,7 @@ class MauzaBoundaries {
       final steps = (seg[o + 4] / (3 * u)).floor() + 1;
       for (var k = 0; k <= steps; k++) {
         final s = seg[o + 4] * k / steps;
-        final c =
-            cellOf(seg[o] + seg[o + 2] * s, seg[o + 1] + seg[o + 3] * s);
+        final c = cellOf(seg[o] + seg[o + 2] * s, seg[o + 1] + seg[o + 3] * s);
         all[c] = 1;
         if (thick) bar[c] = 1;
       }
@@ -123,8 +122,8 @@ class MauzaBoundaries {
     // Outside of the sheet: reachable from the corner, then grown back.
     final near = _dilate(all, w, h, 8);
     final outside = Uint8List(w * h);
-    _flood(0, w, h, (c) => near[c] == 0 && outside[c] == 0,
-        (c) => outside[c] = 1);
+    _flood(
+        0, w, h, (c) => near[c] == 0 && outside[c] == 0, (c) => outside[c] = 1);
     final blocked = _dilate(bar, w, h, 2);
     final grown = _dilate(outside, w, h, 8);
     for (var c = 0; c < w * h; c++) {

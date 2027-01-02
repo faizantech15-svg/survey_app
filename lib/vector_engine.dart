@@ -854,6 +854,113 @@ class CompactVectorDataset {
     );
   }
 
+  /// Replaces recognized Devanagari digit strokes with crisp, scalable Latin (0-9) vector strokes.
+  CompactVectorDataset withLatinGlyphStrokes(
+    List<List<Offset>> strokes,
+    List<List<double>> eraseBoxes,
+  ) {
+    if (strokes.isEmpty) return this;
+    final n0 = lod0.lineCount;
+    final skip = Uint8List(n0);
+    for (var i = 0; i < n0; i++) {
+      final bo = i * 4;
+      final x0 = lineBounds[bo], y0 = lineBounds[bo + 1];
+      final x1 = lineBounds[bo + 2], y1 = lineBounds[bo + 3];
+      if (!x0.isFinite) continue;
+      final cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
+      for (final b in eraseBoxes) {
+        if (cx >= b[0] &&
+            cx <= b[2] &&
+            cy >= b[1] &&
+            cy <= b[3] &&
+            (x1 - x0) <= (b[2] - b[0]) * 1.25 &&
+            (y1 - y0) <= (b[3] - b[1]) * 1.25) {
+          skip[i] = 1;
+          break;
+        }
+      }
+    }
+    VectorLodTier rebuild(VectorLodTier t) {
+      final vOut = <double>[];
+      final sOut = <int>[0];
+      for (var i = 0; i < t.lineCount; i++) {
+        if (i < skip.length && skip[i] == 1) {
+          sOut.add(vOut.length ~/ 2);
+          continue;
+        }
+        for (var v = t.lineStarts[i]; v < t.lineStarts[i + 1]; v++) {
+          vOut.add(t.vertices[v * 2]);
+          vOut.add(t.vertices[v * 2 + 1]);
+        }
+        sOut.add(vOut.length ~/ 2);
+      }
+      for (final st in strokes) {
+        for (final pt in st) {
+          vOut.add(pt.dx);
+          vOut.add(pt.dy);
+        }
+        sOut.add(vOut.length ~/ 2);
+      }
+      return VectorLodTier(
+          vertices: Float64List.fromList(vOut),
+          lineStarts: Int32List.fromList(sOut));
+    }
+
+    final nl0 = rebuild(lod0);
+    final newN = nl0.lineCount;
+    final nb = Float64List(newN * 4);
+    final ns = Uint16List(newN);
+    final nc = Uint8List(newN);
+    for (var i = 0; i < newN; i++) {
+      ns[i] = i < styleIds.length ? styleIds[i] : 0;
+      nc[i] = i < closedFlags.length ? closedFlags[i] : 0;
+      final s = nl0.lineStarts[i], e = nl0.lineStarts[i + 1];
+      if (e <= s) {
+        nb[i * 4] = double.nan;
+        continue;
+      }
+      var x0 = double.infinity,
+          y0 = double.infinity,
+          x1 = -double.infinity,
+          y1 = -double.infinity;
+      for (var v = s; v < e; v++) {
+        final x = nl0.vertices[v * 2], y = nl0.vertices[v * 2 + 1];
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+      nb[i * 4] = x0;
+      nb[i * 4 + 1] = y0;
+      nb[i * 4 + 2] = x1;
+      nb[i * 4 + 3] = y1;
+    }
+    return CompactVectorDataset(
+      styles: styles,
+      styleIds: ns,
+      closedFlags: nc,
+      importWarnings: importWarnings,
+      lod0: nl0,
+      lod1: rebuild(lod1),
+      lod2: rebuild(lod2),
+      lineBounds: nb,
+      lineIndex: SpatialBoundsIndex.fromBounds(nb),
+      pointCoords: pointCoords,
+      pointStyleIds: pointStyleIds,
+      labelCoords: labelCoords,
+      labelTexts: labelTexts,
+      labelColors: labelColors,
+      labelIndex: labelIndex,
+      minX: minX,
+      minY: minY,
+      maxX: maxX,
+      maxY: maxY,
+      isLocal: isLocal,
+      coordSystem: coordSystem,
+      rawVertexCount: nl0.vertices.length ~/ 2,
+    );
+  }
+
   /// Build transfer map safe to send out of Isolate.run zero-copy.
   Map<String, Object?> toTransfer() => {
         'styleArgb': Int32List.fromList([for (final s in styles) s.argb]),
@@ -2365,6 +2472,14 @@ CompactVectorDataset _finalizeCompactDataset({
         continue; // Sub-pixel dust at this zoom tier
       }
 
+      // Preserve crisp curves for small khesra digit strokes without simplifying
+      if (bw < 18.0 && bh < 18.0 && n <= 48) {
+        for (var v = s; v < e; v++) {
+          outV.addPair(srcV[v * 2], srcV[v * 2 + 1]);
+        }
+        continue;
+      }
+
       if (n == 2) {
         outV.addPair(srcV[s * 2], srcV[s * 2 + 1]);
         outV.addPair(srcV[(s + 1) * 2], srcV[(s + 1) * 2 + 1]);
@@ -2490,7 +2605,7 @@ CompactVectorDataset _finalizeCompactDataset({
     lod0.vertices,
     lod0.lineStarts,
     tol1,
-    isLocal ? span * 0.0005 : 1.6,
+    isLocal ? span * 0.00015 : 0.35,
   );
   final lod2 = buildTier(
     lod1.vertices,
@@ -5418,11 +5533,8 @@ class _CompactVectorPainter extends CustomPainter {
       final pxW = (bx1 - bx0) * scale360;
       final pxH = (by1 - by0) * scale360;
       final isMoving = SurveyPerfGuardian.labelsDeferred.value;
-      final effectiveSkip = isMoving
-          ? 8.0
-          : (zoom < 14.0
-              ? 6.0
-              : (zoom < 16.0 ? 3.0 : (zoom < 17.5 ? 1.5 : 0.0)));
+      final effectiveSkip =
+          isMoving ? 9.0 : (zoom < 13.8 ? 4.0 : (zoom < 15.2 ? 1.2 : 0.0));
       if (effectiveSkip > 0.0 && pxW < effectiveSkip && pxH < effectiveSkip)
         continue;
 

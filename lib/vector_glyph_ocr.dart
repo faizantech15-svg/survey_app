@@ -3039,3 +3039,97 @@ class _DigitClassifier {
         ]),
       ];
 }
+
+/// Generates crisp, proportional vector polylines for Latin digits (0-9)
+/// fitted inside each recognized Devanagari hit's exact bounding box.
+List<List<Offset>> buildLatinVectorStrokes(List<VectorGlyphLocalHit> hits) {
+  const segs = <String, List<List<double>>>{
+    '0': [
+      [0, 0, 1, 0],
+      [1, 0, 1, 1],
+      [1, 1, 0, 1],
+      [0, 1, 0, 0]
+    ],
+    '1': [
+      [0.55, 0, 0.55, 1],
+      [0.3, 0.8, 0.55, 1],
+      [0.3, 0, 0.8, 0]
+    ],
+    '2': [
+      [0, 0.8, 0.2, 1],
+      [0.2, 1, 0.8, 1],
+      [0.8, 1, 1, 0.75],
+      [1, 0.75, 0, 0],
+      [0, 0, 1, 0]
+    ],
+    '3': [
+      [0, 1, 0.9, 1],
+      [0.9, 1, 0.5, 0.55],
+      [0.5, 0.55, 1, 0.35],
+      [1, 0.35, 0.8, 0],
+      [0.8, 0, 0, 0]
+    ],
+    '4': [
+      [0.75, 0, 0.75, 1],
+      [0.75, 1, 0, 0.35],
+      [0, 0.35, 1, 0.35]
+    ],
+    '5': [
+      [1, 1, 0, 1],
+      [0, 1, 0, 0.55],
+      [0, 0.55, 0.85, 0.55],
+      [0.85, 0.55, 1, 0.25],
+      [1, 0.25, 0.75, 0],
+      [0.75, 0, 0, 0]
+    ],
+    '6': [
+      [0.85, 1, 0.2, 1],
+      [0.2, 1, 0, 0.5],
+      [0, 0.5, 0, 0.15],
+      [0, 0.15, 0.85, 0.15],
+      [0.85, 0.15, 0.85, 0.55],
+      [0.85, 0.55, 0, 0.55]
+    ],
+    '7': [
+      [0, 1, 1, 1],
+      [1, 1, 0.35, 0]
+    ],
+    '8': [
+      [0, 0, 1, 0],
+      [1, 0, 1, 1],
+      [1, 1, 0, 1],
+      [0, 1, 0, 0],
+      [0, 0.52, 1, 0.52]
+    ],
+    '9': [
+      [1, 0.5, 0.15, 0.5],
+      [0.15, 0.5, 0.15, 1],
+      [0.15, 1, 1, 1],
+      [1, 1, 1, 0],
+      [1, 0, 0.2, 0]
+    ],
+  };
+  final out = <List<Offset>>[];
+  for (final h in hits) {
+    final s = h.digits;
+    if (s.isEmpty) continue;
+    final totalW = (h.maxX - h.minX).abs();
+    final totalH = (h.maxY - h.minY).abs();
+    if (totalW <= 0 || totalH <= 0) continue;
+    final cellW = totalW / s.length;
+    final padX = cellW * 0.14;
+    final dw = cellW - padX * 2;
+    for (var i = 0; i < s.length; i++) {
+      final list = segs[s[i]];
+      if (list == null) continue;
+      final ox = h.minX + i * cellW + padX;
+      for (final seg in list) {
+        out.add([
+          Offset(ox + seg[0] * dw, h.minY + seg[1] * totalH),
+          Offset(ox + seg[2] * dw, h.minY + seg[3] * totalH),
+        ]);
+      }
+    }
+  }
+  return out;
+}
