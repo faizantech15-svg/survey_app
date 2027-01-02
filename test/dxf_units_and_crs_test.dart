@@ -279,6 +279,7 @@ void main() {
     ]);
     final ds = await _parse(dxf, zone: 32, north: false);
     expect(ds.isLocal, isFalse);
+    expect(ds.coordSystem, 'UTM32S');
     expect(ds.lod0.vertices[0], closeTo(9, 0.01));
     expect(ds.lod0.vertices[1], closeTo(-9, 0.1));
   });

@@ -121,7 +121,7 @@ class CompactVectorDataset {
   final double maxX;
   final double maxY;
   final bool isLocal;
-  final String coordSystem; // 'WGS84', 'UTM45N', 'LOCAL'
+  final String coordSystem; // 'WGS84', configured UTM zone/hemisphere, 'LOCAL'
   final int rawVertexCount;
 
   /// Elevation per lod0 vertex and per point; NaN = unknown. Null when the
@@ -2805,8 +2805,9 @@ CompactVectorDataset _finalizeCompactDataset({
 int _vecZone = 45;
 bool _vecNorth = true;
 bool _vecSmallWgs84 = false; // only for layers saved by older builds
+String get _vecUtmCrs => 'UTM$_vecZone${_vecNorth ? 'N' : 'S'}';
 
-LatLng _fastUtm45NToLatLng(double easting, double northing) {
+LatLng _fastUtmToLatLng(double easting, double northing) {
   const a = 6378137.0;
   const k0 = 0.9996;
   const e2 = 0.0066943799901413165;
@@ -2892,11 +2893,11 @@ String _classifyCrs({
 
   if (specIsWgs84) {
     if (inGeo && !(cx.abs() < 0.05 && cy.abs() < 0.05)) return 'WGS84';
-    if (inUtmRange) return 'UTM45N';
+    if (inUtmRange) return _vecUtmCrs;
     return 'LOCAL';
   }
 
-  if (inUtmRange) return 'UTM45N';
+  if (inUtmRange) return _vecUtmCrs;
   if (inGeo) {
     final nearZero = cx.abs() < 0.5 && cy.abs() < 0.5;
     final originAnchored = minX.abs() < 1e-4 && minY.abs() < 1e-4;
@@ -3629,27 +3630,27 @@ CompactVectorDataset _parseKmlBytesToCompact(Uint8List bytes) {
   ];
   if (crs == 'LOCAL') {
     warnings.add(
-        'Coordinates outside WGS84 / Bihar UTM Zone 45N bounds — please georeference.');
+        'Coordinates outside WGS84 / $_vecUtmCrs bounds — please georeference.');
   }
-  if (crs == 'UTM45N') {
+  if (crs == _vecUtmCrs) {
     minX = double.infinity;
     minY = double.infinity;
     maxX = double.negativeInfinity;
     maxY = double.negativeInfinity;
     for (var k = 0; k < kVerts.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(kVerts._d[k], kVerts._d[k + 1]);
+      final ll = _fastUtmToLatLng(kVerts._d[k], kVerts._d[k + 1]);
       kVerts._d[k] = ll.longitude;
       kVerts._d[k + 1] = ll.latitude;
       visitBounds(ll.longitude, ll.latitude);
     }
     for (var k = 0; k < kPts.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(kPts._d[k], kPts._d[k + 1]);
+      final ll = _fastUtmToLatLng(kPts._d[k], kPts._d[k + 1]);
       kPts._d[k] = ll.longitude;
       kPts._d[k + 1] = ll.latitude;
       visitBounds(ll.longitude, ll.latitude);
     }
     for (var k = 0; k < kLCoords.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(kLCoords._d[k], kLCoords._d[k + 1]);
+      final ll = _fastUtmToLatLng(kLCoords._d[k], kLCoords._d[k + 1]);
       kLCoords._d[k] = ll.longitude;
       kLCoords._d[k + 1] = ll.latitude;
     }
@@ -4729,28 +4730,27 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     warnings.add('Not shown from DXF blocks: ${list.join(', ')}');
   }
   if (crs == 'LOCAL') {
-    warnings.add(
-        'DXF outside Bihar UTM 45N bounds — opening georeference alignment.');
+    warnings.add('DXF outside $_vecUtmCrs bounds — opening georeference alignment.');
   }
-  if (crs == 'UTM45N') {
+  if (crs == _vecUtmCrs) {
     minX = double.infinity;
     minY = double.infinity;
     maxX = double.negativeInfinity;
     maxY = double.negativeInfinity;
     for (var k = 0; k < dVerts.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(dVerts._d[k], dVerts._d[k + 1]);
+      final ll = _fastUtmToLatLng(dVerts._d[k], dVerts._d[k + 1]);
       dVerts._d[k] = ll.longitude;
       dVerts._d[k + 1] = ll.latitude;
       visitBounds(ll.longitude, ll.latitude);
     }
     for (var k = 0; k < dPts.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(dPts._d[k], dPts._d[k + 1]);
+      final ll = _fastUtmToLatLng(dPts._d[k], dPts._d[k + 1]);
       dPts._d[k] = ll.longitude;
       dPts._d[k + 1] = ll.latitude;
       visitBounds(ll.longitude, ll.latitude);
     }
     for (var k = 0; k < dLCoords.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(dLCoords._d[k], dLCoords._d[k + 1]);
+      final ll = _fastUtmToLatLng(dLCoords._d[k], dLCoords._d[k + 1]);
       dLCoords._d[k] = ll.longitude;
       dLCoords._d[k + 1] = ll.latitude;
     }
@@ -5066,27 +5066,27 @@ CompactVectorDataset _parseGeoJsonBytesToCompact(Uint8List bytes) {
   ];
   if (crs == 'LOCAL') {
     warnings.add(
-        'Coordinates outside WGS84 / Bihar UTM Zone 45N bounds — please georeference.');
+        'Coordinates outside WGS84 / $_vecUtmCrs bounds — please georeference.');
   }
-  if (crs == 'UTM45N') {
+  if (crs == _vecUtmCrs) {
     minX = double.infinity;
     minY = double.infinity;
     maxX = double.negativeInfinity;
     maxY = double.negativeInfinity;
     for (var k = 0; k < kVerts.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(kVerts._d[k], kVerts._d[k + 1]);
+      final ll = _fastUtmToLatLng(kVerts._d[k], kVerts._d[k + 1]);
       kVerts._d[k] = ll.longitude;
       kVerts._d[k + 1] = ll.latitude;
       visitBounds(ll.longitude, ll.latitude);
     }
     for (var k = 0; k < kPts.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(kPts._d[k], kPts._d[k + 1]);
+      final ll = _fastUtmToLatLng(kPts._d[k], kPts._d[k + 1]);
       kPts._d[k] = ll.longitude;
       kPts._d[k + 1] = ll.latitude;
       visitBounds(ll.longitude, ll.latitude);
     }
     for (var k = 0; k < kLCoords.len; k += 2) {
-      final ll = _fastUtm45NToLatLng(kLCoords._d[k], kLCoords._d[k + 1]);
+      final ll = _fastUtmToLatLng(kLCoords._d[k], kLCoords._d[k + 1]);
       kLCoords._d[k] = ll.longitude;
       kLCoords._d[k + 1] = ll.latitude;
     }
