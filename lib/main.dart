@@ -4203,7 +4203,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-    String _alertStamp = '';
+  String _alertStamp = '';
   List<SurveyAlert> _cachedAlerts = const [];
 
   List<SurveyAlert> _liveAlerts() {
@@ -5406,7 +5406,8 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       _trackAlts.clear();
                     });
                     unawaited(_savePointsToPrefs());
-                    SurveyChecks.info('Track', 'Track cleared', source: 'Record');
+                    SurveyChecks.info('Track', 'Track cleared',
+                        source: 'Record');
                   },
                 ),
               ],

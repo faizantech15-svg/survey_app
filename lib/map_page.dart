@@ -4193,7 +4193,8 @@ class MapPageState extends State<MapPage> {
     }
     final cleanRing = SurveyChecks.cleanJitterVertices(_normalizeRing(chosen));
     final cleanArea = _polygonAreaSqM(cleanRing);
-    SurveyChecks.validateAndReportPlot(cleanRing, cleanArea, plotNo: chosenPlotNo);
+    SurveyChecks.validateAndReportPlot(cleanRing, cleanArea,
+        plotNo: chosenPlotNo);
     _safeSetState(() {
       _plotRing = cleanRing;
       _plotSqM = cleanArea;
