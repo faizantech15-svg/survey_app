@@ -959,8 +959,7 @@ class KhesraSearchEngine {
         exactIndex = true;
         _exactLayers.add(layer.name);
         _addGlyphHits(layer, cds!, exact, rawItems);
-      }
-      if (cds != null && cds.lod0.lineCount > 0) {
+      } else if (cds != null && cds.lod0.lineCount > 0) {
         final mpu = cds.isLocal ? _estimateMetersPerLocalUnit(layer) : null;
         final localHits = await VectorGlyphOcr.extractLocalHitsAsync(
           cds,
@@ -971,14 +970,6 @@ class KhesraSearchEngine {
           localHits,
           metersPerLocalUnit: mpu,
         );
-        final allHits = <VectorGlyphLocalHit>[...exact, ...verifiedHits];
-        if (allHits.isNotEmpty) {
-          final lStrokes = buildLatinVectorStrokes(allHits);
-          final eBoxes = allHits
-              .map((h) => [h.minX, h.minY, h.maxX, h.maxY])
-              .toList(growable: false);
-          layer.compactDataset = cds.withLatinGlyphStrokes(lStrokes, eBoxes);
-        }
         final glyphHits = VectorGlyphOcr.mapLocalHitsToResults(
           cds,
           verifiedHits,

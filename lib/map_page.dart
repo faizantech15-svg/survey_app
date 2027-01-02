@@ -1,4 +1,3 @@
-import 'khesra_search.dart';
 import 'ai_copilot.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
@@ -7818,7 +7817,6 @@ Future<MapLayer?> mapLayerFromProjectJson(
           (s) => fit.transform(s, extraRotationRad: rad),
         );
         layer..compactDataset = g;
-        KhesraSearchEngine.indexAllKhesrasAsync([layer]);
         layer
           ..isLocalDxf = false
           ..dxfGeoreferenced = true
