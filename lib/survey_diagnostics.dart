@@ -151,10 +151,12 @@ class SurveyChecks {
     latestDiagnostic.value = null;
   }
 
-  static void info(String title, String detail, {String source = 'SurveyChecks'}) =>
+  static void info(String title, String detail,
+          {String source = 'SurveyChecks'}) =>
       report(DiagnosticSeverity.info, title, detail, source: source);
 
-  static void warn(String title, String detail, {String source = 'SurveyChecks'}) =>
+  static void warn(String title, String detail,
+          {String source = 'SurveyChecks'}) =>
       report(DiagnosticSeverity.warning, title, detail, source: source);
 
   static void error(String title, String detail,

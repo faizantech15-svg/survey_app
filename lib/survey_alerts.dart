@@ -272,4 +272,3 @@ List<SurveyAlert> alerts(AlertData d, [Geometry? geometry]) {
           null, true),
   ];
 }
-

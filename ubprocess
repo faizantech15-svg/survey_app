@@ -1,0 +1,85 @@
+[1mdiff --git a/lib/vector_engine.dart b/lib/vector_engine.dart[m
+[1mindex 3994071..ea4af41 100644[m
+[1m--- a/lib/vector_engine.dart[m
+[1m+++ b/lib/vector_engine.dart[m
+[36m@@ -5305,6 +5305,7 @@[m [mclass CompactVectorRenderCache {[m
+   CompactVectorDataset? dataset;[m
+   VectorLodTier? tier;[m
+   double opacity = 1.0;[m
+[32m+[m[32m  int? colorOverrideArgb;[m
+   bool lowPowerMode = false;[m
+   Size size = Size.zero;[m
+   LatLng cacheCenter = const LatLng(0, 0);[m
+[36m@@ -5338,11 +5339,13 @@[m [mclass CompactVectorMapLayer extends StatefulWidget {[m
+     required this.dataset,[m
+     required this.opacity,[m
+     required this.lowPowerMode,[m
+[32m+[m[32m    this.colorOverrideArgb,[m
+   });[m
+ [m
+   final CompactVectorDataset dataset;[m
+   final double opacity;[m
+   final bool lowPowerMode;[m
+[32m+[m[32m  final int? colorOverrideArgb;[m
+ [m
+   @override[m
+   State<CompactVectorMapLayer> createState() => _CompactVectorMapLayerState();[m
+[36m@@ -5359,7 +5362,8 @@[m [mclass _CompactVectorMapLayerState extends State<CompactVectorMapLayer> {[m
+     }[m
+     if (!identical(oldWidget.dataset, widget.dataset) ||[m
+         oldWidget.opacity != widget.opacity ||[m
+[31m-        oldWidget.lowPowerMode != widget.lowPowerMode) {[m
+[32m+[m[32m        oldWidget.lowPowerMode != widget.lowPowerMode ||[m
+[32m+[m[32m        oldWidget.colorOverrideArgb != widget.colorOverrideArgb) {[m
+       _cache.clear();[m
+     }[m
+   }[m
+[36m@@ -5384,6 +5388,7 @@[m [mclass _CompactVectorMapLayerState extends State<CompactVectorMapLayer> {[m
+           dataset: widget.dataset,[m
+           opacity: widget.opacity.clamp(0.0, 1.0).toDouble(),[m
+           lowPowerMode: widget.lowPowerMode,[m
+[32m+[m[32m          colorOverrideArgb: widget.colorOverrideArgb,[m
+           cache: _cache,[m
+         ),[m
+       ),[m
+[36m@@ -5397,6 +5402,7 @@[m [mclass _CompactVectorPainter extends CustomPainter {[m
+     required this.dataset,[m
+     required this.opacity,[m
+     required this.lowPowerMode,[m
+[32m+[m[32m    this.colorOverrideArgb,[m
+     required this.cache,[m
+   }) : super(repaint: SurveyPerfGuardian.labelsDeferred); // FIX70[m
+ [m
+[36m@@ -5414,6 +5420,7 @@[m [mclass _CompactVectorPainter extends CustomPainter {[m
+   final CompactVectorDataset dataset;[m
+   final double opacity;[m
+   final bool lowPowerMode;[m
+[32m+[m[32m  final int? colorOverrideArgb;[m
+   final CompactVectorRenderCache cache;[m
+ [m
+   static double _mercatorYNorm(double lat) {[m
+[36m@@ -5437,6 +5444,7 @@[m [mclass _CompactVectorPainter extends CustomPainter {[m
+         !identical(cache.tier, tier) ||[m
+         cache.opacity != opacity ||[m
+         cache.lowPowerMode != lowPowerMode ||[m
+[32m+[m[32m        cache.colorOverrideArgb != colorOverrideArgb ||[m
+         cache.size != size ||[m
+         camera.rotation != cache.cacheRotation) {[m
+       return false;[m
+[36m@@ -5602,7 +5610,7 @@[m [mclass _CompactVectorPainter extends CustomPainter {[m
+           final st = e.key < styles.length ? styles[e.key] : styles.first;[m
+           return _MergedStrokeBatch([m
+             paint: Paint()[m
+[31m-              ..color = _withAlpha(st.argb, opacity)[m
+[32m+[m[32m              ..color = _withAlpha(colorOverrideArgb ?? st.argb, opacity)[m
+               ..strokeWidth = st.strokeWidth[m
+               ..strokeJoin = StrokeJoin.miter[m
+               ..strokeCap = StrokeCap.round[m
+[36m@@ -5682,6 +5690,7 @@[m [mclass _CompactVectorPainter extends CustomPainter {[m
+       ..tier = tier[m
+       ..opacity = opacity[m
+       ..lowPowerMode = lowPowerMode[m
+[32m+[m[32m      ..colorOverrideArgb = colorOverrideArgb[m
+       ..size = size[m
+       ..cacheCenter = camera.center[m
+       ..cacheZoom = zoom[m

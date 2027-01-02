@@ -68,6 +68,7 @@ class MapLayer {
   final LayerKind kind;
   bool visible = true;
   double opacity = 1.0;
+  int? vectorColorArgb;
   bool isRecordedFeature = false;
   String remarks = '';
   String coordSystem = '';
@@ -5289,6 +5290,72 @@ class MapPageState extends State<MapPage> {
                                             ),
                                           ],
                                         ),
+                                      if (l.visible &&
+                                          l.kind == LayerKind.vector)
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              12, 0, 10, 6),
+                                          child: Row(
+                                            children: [
+                                              const Text('Line Color',
+                                                  style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: SurveyTheme
+                                                          .textSecondary)),
+                                              const SizedBox(width: 8),
+                                              for (final c in <int?>[
+                                                null,
+                                                0xFFFFEE3C,
+                                                0xFFFFFFFF,
+                                                0xFFFF3B30,
+                                                0xFF00E676,
+                                                0xFF00E5FF,
+                                                0xFFFF9100,
+                                                0xFF111111
+                                              ])
+                                                GestureDetector(
+                                                  onTap: () {
+                                                    l.vectorColorArgb = c;
+                                                    widget.layers.changed();
+                                                    setSheet(() {});
+                                                  },
+                                                  child: Container(
+                                                    width: 22,
+                                                    height: 22,
+                                                    margin:
+                                                        const EdgeInsets.only(
+                                                            right: 6),
+                                                    decoration: BoxDecoration(
+                                                      color: c == null
+                                                          ? SurveyTheme.surface
+                                                          : Color(c),
+                                                      shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                          color:
+                                                              l.vectorColorArgb ==
+                                                                      c
+                                                                  ? SurveyTheme
+                                                                      .cyan
+                                                                  : Colors
+                                                                      .white38,
+                                                          width:
+                                                              l.vectorColorArgb ==
+                                                                      c
+                                                                  ? 2.2
+                                                                  : 1.0),
+                                                    ),
+                                                    child: c == null
+                                                        ? const Icon(
+                                                            Icons.refresh,
+                                                            size: 13,
+                                                            color:
+                                                                Colors.white70)
+                                                        : null,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 );
@@ -5452,6 +5519,7 @@ class MapPageState extends State<MapPage> {
             key: ValueKey<int>(l.id),
             dataset: l.compactDataset!,
             opacity: l.opacity,
+            colorOverrideArgb: l.vectorColorArgb,
             lowPowerMode: widget.lowPowerMode ||
                 widget.layers.lowPowerVectorThrottleActive,
           ),
@@ -7563,6 +7631,7 @@ Map<String, dynamic>? mapLayerToProjectJson(MapLayer l) {
     'kind': l.kind.name,
     'visible': l.visible,
     'opacity': l.opacity,
+    if (l.vectorColorArgb != null) 'vectorColorArgb': l.vectorColorArgb,
     'zone': l.utmZone,
     'hemisphere': l.utmNorth ? 'N' : 'S',
     if (l.coordSystem == 'WGS84') 'crs': 'WGS84',
@@ -7766,6 +7835,7 @@ Future<MapLayer?> mapLayerFromProjectJson(
     ..utmZone = crs.zone
     ..utmNorth = crs.north
     ..visible = j['visible'] != false
+    ..vectorColorArgb = (j['vectorColorArgb'] as num?)?.toInt()
     ..opacity = ((j['opacity'] as num?)?.toDouble() ?? layer.opacity)
         .clamp(0.0, 1.0)
         .toDouble();

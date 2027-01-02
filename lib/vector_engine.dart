@@ -5305,6 +5305,7 @@ class CompactVectorRenderCache {
   CompactVectorDataset? dataset;
   VectorLodTier? tier;
   double opacity = 1.0;
+  int? colorOverrideArgb;
   bool lowPowerMode = false;
   Size size = Size.zero;
   LatLng cacheCenter = const LatLng(0, 0);
@@ -5338,11 +5339,13 @@ class CompactVectorMapLayer extends StatefulWidget {
     required this.dataset,
     required this.opacity,
     required this.lowPowerMode,
+    this.colorOverrideArgb,
   });
 
   final CompactVectorDataset dataset;
   final double opacity;
   final bool lowPowerMode;
+  final int? colorOverrideArgb;
 
   @override
   State<CompactVectorMapLayer> createState() => _CompactVectorMapLayerState();
@@ -5359,7 +5362,8 @@ class _CompactVectorMapLayerState extends State<CompactVectorMapLayer> {
     }
     if (!identical(oldWidget.dataset, widget.dataset) ||
         oldWidget.opacity != widget.opacity ||
-        oldWidget.lowPowerMode != widget.lowPowerMode) {
+        oldWidget.lowPowerMode != widget.lowPowerMode ||
+        oldWidget.colorOverrideArgb != widget.colorOverrideArgb) {
       _cache.clear();
     }
   }
@@ -5384,6 +5388,7 @@ class _CompactVectorMapLayerState extends State<CompactVectorMapLayer> {
           dataset: widget.dataset,
           opacity: widget.opacity.clamp(0.0, 1.0).toDouble(),
           lowPowerMode: widget.lowPowerMode,
+          colorOverrideArgb: widget.colorOverrideArgb,
           cache: _cache,
         ),
       ),
@@ -5397,6 +5402,7 @@ class _CompactVectorPainter extends CustomPainter {
     required this.dataset,
     required this.opacity,
     required this.lowPowerMode,
+    this.colorOverrideArgb,
     required this.cache,
   }) : super(repaint: SurveyPerfGuardian.labelsDeferred); // FIX70
 
@@ -5414,6 +5420,7 @@ class _CompactVectorPainter extends CustomPainter {
   final CompactVectorDataset dataset;
   final double opacity;
   final bool lowPowerMode;
+  final int? colorOverrideArgb;
   final CompactVectorRenderCache cache;
 
   static double _mercatorYNorm(double lat) {
@@ -5437,6 +5444,7 @@ class _CompactVectorPainter extends CustomPainter {
         !identical(cache.tier, tier) ||
         cache.opacity != opacity ||
         cache.lowPowerMode != lowPowerMode ||
+        cache.colorOverrideArgb != colorOverrideArgb ||
         cache.size != size ||
         camera.rotation != cache.cacheRotation) {
       return false;
@@ -5602,7 +5610,7 @@ class _CompactVectorPainter extends CustomPainter {
           final st = e.key < styles.length ? styles[e.key] : styles.first;
           return _MergedStrokeBatch(
             paint: Paint()
-              ..color = _withAlpha(st.argb, opacity)
+              ..color = _withAlpha(colorOverrideArgb ?? st.argb, opacity)
               ..strokeWidth = st.strokeWidth
               ..strokeJoin = StrokeJoin.miter
               ..strokeCap = StrokeCap.round
@@ -5682,6 +5690,7 @@ class _CompactVectorPainter extends CustomPainter {
       ..tier = tier
       ..opacity = opacity
       ..lowPowerMode = lowPowerMode
+      ..colorOverrideArgb = colorOverrideArgb
       ..size = size
       ..cacheCenter = camera.center
       ..cacheZoom = zoom
