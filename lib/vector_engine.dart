@@ -4730,7 +4730,8 @@ CompactVectorDataset _parseDxfBytesToCompact(Uint8List bytes) {
     warnings.add('Not shown from DXF blocks: ${list.join(', ')}');
   }
   if (crs == 'LOCAL') {
-    warnings.add('DXF outside $_vecUtmCrs bounds — opening georeference alignment.');
+    warnings.add(
+        'DXF outside $_vecUtmCrs bounds — opening georeference alignment.');
   }
   if (crs == _vecUtmCrs) {
     minX = double.infinity;
