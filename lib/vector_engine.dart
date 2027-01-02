@@ -5533,8 +5533,7 @@ class _CompactVectorPainter extends CustomPainter {
       final pxW = (bx1 - bx0) * scale360;
       final pxH = (by1 - by0) * scale360;
       final isMoving = SurveyPerfGuardian.labelsDeferred.value;
-      final effectiveSkip =
-          isMoving ? 9.0 : (zoom < 13.8 ? 4.0 : (zoom < 15.2 ? 1.2 : 0.0));
+      final effectiveSkip = isMoving ? 8.0 : 0.0;
       if (effectiveSkip > 0.0 && pxW < effectiveSkip && pxH < effectiveSkip)
         continue;
 
