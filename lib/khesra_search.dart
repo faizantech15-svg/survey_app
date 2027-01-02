@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hybrid_khesra_ocr.dart';
 import 'map_page.dart';
+import 'mauza_boundaries.dart';
 import 'symbol_digit_decoder.dart';
 import 'vector_glyph_ocr.dart';
 import 'vector_engine.dart';
@@ -1173,6 +1174,12 @@ class KhesraSearchEngine {
       if (y > maxMy) maxMy = y;
     }
 
+    // Drawn boundaries are exact; the estimates below are only a fallback.
+    if (items.every((it) => _boundaryMauza.containsKey(it.latLng))) {
+      return _renumberDense(
+          [for (final it in items) _boundaryMauza[it.latLng]!]);
+    }
+
     // Numbering restarts in every Mauza, so copies of one number must fall
     // in different Mauzas.
     final repeated = _splitByRepeats(items, mx, my);
@@ -1480,12 +1487,28 @@ class KhesraSearchEngine {
 
   static const int _villageCount = 5;
 
+  /// Mauza of each decoded label, taken from the drawn boundaries.
+  static final Map<LatLng, int> _boundaryMauza = <LatLng, int>{};
+
   static void _addGlyphHits(
     MapLayer layer,
     CompactVectorDataset cds,
     List<VectorGlyphLocalHit> hits,
     List<_RawKhesraItem> out,
   ) {
+    final mauzas = MauzaBoundaries.assign(cds, hits);
+    if (mauzas != null) {
+      for (var i = 0; i < hits.length; i++) {
+        // Map one hit at a time so its Mauza stays paired with its position.
+        for (final gh in VectorGlyphOcr.mapLocalHitsToResults(
+          cds,
+          [hits[i]],
+          localToLatLng: (pt) => _previewDxfToLatLng(layer, pt),
+        )) {
+          _boundaryMauza[gh.latLng] = mauzas[i];
+        }
+      }
+    }
     for (final gh in VectorGlyphOcr.mapLocalHitsToResults(
       cds,
       hits,
