@@ -71,7 +71,7 @@ class SurveyReportGenerator {
     required double katthaSqFt,
     BiharKhatiyanDetails khatiyan = const BiharKhatiyanDetails(),
   }) {
-    final hi = SurveySettings.aiHindiAlerts;
+    final hi = SurveySettings.hindiAlerts;
     final now = DateTime.now();
     final dateStr =
         '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year} '
@@ -704,7 +704,7 @@ class SurveyReportGenerator {
     required double katthaSqFt,
     String initialKhesra = '',
   }) async {
-    final hi = SurveySettings.aiHindiAlerts;
+    final hi = SurveySettings.hindiAlerts;
     final mouzaCtrl = TextEditingController();
     final thanaCtrl = TextEditingController();
     final khataCtrl = TextEditingController();

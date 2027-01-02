@@ -60,9 +60,9 @@ class SurveySettings {
   static String areaUnit = 'Katha'; // one of areaUnitOptions
   static String lengthUnit = 'ft'; // 'ft' | 'm' | 'km' | 'mi'
 
-  // FIX70: AI Co-Pilot preferences (offline by default; cloud is opt-in).
-  static bool aiHindiAlerts = true;
-  static bool aiVoiceHints = true;
+  // FIX70: Alert preferences.
+  static bool hindiAlerts = true;
+  static bool voiceHints = true;
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
 
   /// Deletes the cloud AI key saved by older versions of the app.
@@ -146,8 +146,8 @@ class SurveySettings {
         (aUnit != null && areaUnitOptions.contains(aUnit)) ? aUnit : 'Katha';
     final lUnit = p.getString('sv_length_unit');
     lengthUnit = const {'ft', 'm', 'km', 'mi'}.contains(lUnit) ? lUnit! : 'ft';
-    aiHindiAlerts = p.getBool('ai_hindi_alerts') ?? true;
-    aiVoiceHints = p.getBool('ai_voice_hints') ?? true;
+    hindiAlerts = p.getBool('ai_hindi_alerts') ?? true;
+    voiceHints = p.getBool('ai_voice_hints') ?? true;
   }
 
   static Future<void> saveTo(SharedPreferences p) async {
@@ -158,8 +158,8 @@ class SurveySettings {
     await p.setString('sv_unit_category', unitCategory);
     await p.setString('sv_area_unit', areaUnit);
     await p.setString('sv_length_unit', lengthUnit);
-    await p.setBool('ai_hindi_alerts', aiHindiAlerts);
-    await p.setBool('ai_voice_hints', aiVoiceHints);
+    await p.setBool('ai_hindi_alerts', hindiAlerts);
+    await p.setBool('ai_voice_hints', voiceHints);
   }
 
   // ---- Smart Distance Formatting (respects Settings -> Units) ------------

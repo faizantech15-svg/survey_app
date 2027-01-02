@@ -17,7 +17,7 @@ import 'package:latlong2/latlong.dart' hide Path;
 import 'dxf.dart';
 import 'dxf_expand.dart';
 import 'project_archive.dart';
-import 'survey_ai.dart';
+import 'survey_diagnostics.dart';
 import 'survey_settings.dart';
 
 // ---------------------------------------------------------------------------
@@ -1145,12 +1145,12 @@ Future<CompactVectorDataset> parseVectorPathIsolate({
   });
   final ds = CompactVectorDataset.fromTransfer(transfer);
   if (File(path).lengthSync() > ProjectArchive.maxSingleAttachmentBytes) {
-    SurveyAI.warn(
+    SurveyChecks.warn(
         'Backup Warning', 'File is over 128 MB: this project backup will fail.',
         source: 'Import');
   }
   for (final w in ds.importWarnings) {
-    SurveyAI.warn('Import Warning', w, source: 'Import');
+    SurveyChecks.warn('Import Warning', w, source: 'Import');
   }
   return ds;
 }
@@ -1476,7 +1476,7 @@ Map<int, String> _parsePdfToUnicodeMap(List<Uint8List> streams) {
 /// Returns `null` if the PDF is purely a scanned raster image (triggering high-res
 /// ridge skeletonization fallback).
 
-/// FIX69 SurveyAI: Automatic Outer Page Border, Neatline, Margin-Line,
+/// FIX69 SurveyChecks: Automatic Outer Page Border, Neatline, Margin-Line,
 /// Title/Header Box & Scan-Edge Artifact Removal.
 /// Keeps ONLY genuine interior plot/khasra boundaries and parcel text.
 ({
@@ -2016,7 +2016,7 @@ CompactVectorDataset? extractPdfVectorDatasetIsolate(Uint8List bytes,
         .add('PDF vector limit reached (800,000 segments); drawing truncated.');
   }
 
-  // FIX69 SurveyAI: automatically strip outer page borders, neatlines & header boxes.
+  // FIX69 SurveyChecks: automatically strip outer page borders, neatlines & header boxes.
   final cleaned = _stripOuterPageBorders(
     rawVerts: rawVerts,
     rawStarts: rawStarts,
@@ -2244,7 +2244,7 @@ CompactVectorDataset? vectorizeRasterToDatasetIsolate(
       'Scanned PDF trace limit reached (120,000 lines); some fine strokes omitted.',
   ];
 
-  // FIX69 SurveyAI: strip outer scan frame, margin lines, title boxes & edge speckle.
+  // FIX69 SurveyChecks: strip outer scan frame, margin lines, title boxes & edge speckle.
   final cleaned = _stripOuterPageBorders(
     rawVerts: rawVerts,
     rawStarts: rawStarts,

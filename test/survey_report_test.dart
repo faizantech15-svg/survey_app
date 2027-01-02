@@ -6,7 +6,7 @@ import 'package:survey_app/survey_settings.dart';
 void main() {
   setUp(() {
     SurveySettings.resetDefaults();
-    SurveySettings.aiHindiAlerts = false;
+    SurveySettings.hindiAlerts = false;
   });
 
   test(

@@ -28,7 +28,7 @@ import 'rtk_core.dart';
 import 'secret_prefs.dart';
 import 'rover_layer.dart';
 import 'ntrip.dart';
-import 'survey_ai.dart';
+import 'survey_diagnostics.dart';
 import 'survey_alerts.dart';
 import 'survey_theme.dart';
 import 'units.dart';
@@ -298,15 +298,7 @@ class _SplashScreenState extends State<SplashScreen>
                           child: child,
                         );
                       },
-                      child: const Text(
-                        'Powered by AI',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 2.4,
-                          color: Colors.white,
-                        ),
-                      ),
+                      child: const SizedBox.shrink(),
                     ),
                   ),
                 ),
@@ -1058,7 +1050,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     unawaited(_loadAllPrefs().whenComplete(_startupDone.complete));
     FileIntent.listen(_drainIncomingFiles);
     unawaited(_drainIncomingFiles());
-    SurveyCoPilot.attach(onVoice: (t) => _speak(t)); // FIX70
+    SurveyVoice.attach(onVoice: (t) => _speak(t)); // FIX70
     unawaited(_initTts());
     unawaited(_askBatteryExemptionOnce());
     // Zero background drain on launch: no GPS stream, watchdog or idle timer
@@ -1144,7 +1136,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
 
   void _toast(String msg, {int seconds = 3}) {
     if (!mounted) return;
-    SurveyAI.classifyAndReport(msg, source: 'M.F PLUS');
+    SurveyChecks.classifyAndReport(msg, source: 'M.F PLUS');
   }
 
   void _toastShare(String label, String path) {
@@ -1542,10 +1534,10 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     ));
   }
 
-  // Copilot bulb: lights at most once per 30 s, stays lit for 2.5 s.
+  // Warning bulb: lights at most once per 30 s, stays lit for 2.5 s.
   static const Duration _signalCooldown = Duration(seconds: 30);
-  final ValueNotifier<CopilotAlert?> _signalBanner =
-      ValueNotifier<CopilotAlert?>(null);
+  final ValueNotifier<SurveyAlert?> _signalBanner =
+      ValueNotifier<SurveyAlert?>(null);
   DateTime? _lastSignalWarningTime;
   Timer? _signalBannerTimer;
 
@@ -1572,7 +1564,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     final last = _lastSignalWarningTime;
     if (last != null && now.difference(last) < _signalCooldown) return;
 
-    CopilotAlert? next;
+    SurveyAlert? next;
     if (checkMistakes) {
       final found = _liveAlerts();
       if (found.isEmpty) {
@@ -1585,7 +1577,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     if (next == null && rover != null && weak) {
       final action = _ntripConnected ? null : 'ntrip';
       if (rover.pdop > 3 && rover.pdop < 99) {
-        next = CopilotAlert(
+        next = SurveyAlert(
             'High PDOP ${rover.pdop.toStringAsFixed(1)} - move to open sky',
             null,
             true);
@@ -1595,7 +1587,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           RtkStatus.dgps => 'DGPS',
           _ => 'Single',
         };
-        next = CopilotAlert('RTK not Fixed ($kind)', action, true);
+        next = SurveyAlert('RTK not Fixed ($kind)', action, true);
       }
     }
     if (next == null) return;
@@ -4171,12 +4163,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     _toast('Auto-Topo started (rover positions only)');
   }
 
-  CopilotData _copilotData() {
+  AlertData _alertData() {
     final f = _liveRover;
-    return CopilotData(
+    return AlertData(
       points: _savedPoints,
       names: _savedNames,
-      // boundaryPoints intentionally left null so CopilotSheet can
+      // boundaryPoints intentionally left null so the alerts can
       // build multi-boundary selector chips from points/names.
       boundaryPoints: null,
       boundaryNames: null,
@@ -4211,19 +4203,18 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
     );
   }
 
-  // AI_V2
-  String _aiStamp = '';
-  List<CopilotAlert> _aiAlerts = const [];
+    String _alertStamp = '';
+  List<SurveyAlert> _cachedAlerts = const [];
 
-  List<CopilotAlert> _liveAlerts() {
-    final d = _copilotData();
+  List<SurveyAlert> _liveAlerts() {
+    final d = _alertData();
     final k =
         '${Object.hashAll(d.points)}|${d.rover}|${d.fixQuality}|${d.pdop.toStringAsFixed(1)}|${d.ntrip}';
-    if (k != _aiStamp) {
-      _aiStamp = k;
-      _aiAlerts = alerts(d).where((a) => !a.isSignal).toList();
+    if (k != _alertStamp) {
+      _alertStamp = k;
+      _cachedAlerts = alerts(d).where((a) => !a.isSignal).toList();
     }
-    return _aiAlerts;
+    return _cachedAlerts;
   }
 
   void _openCogo() {
@@ -5232,12 +5223,12 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
         line.startsWith('\$PQTMCFGMSGRATE,ERROR')) {
       _lg290pAckTimer?.cancel();
       _lg290pAckTimer = null;
-      SurveyAI.warn('LG290P Config Error', line, source: 'GNSS');
+      SurveyChecks.warn('LG290P Config Error', line, source: 'GNSS');
     }
     if (_lg290pEleAck && _lg290pGstAck && _lg290pAckTimer != null) {
       _lg290pAckTimer?.cancel();
       _lg290pAckTimer = null;
-      SurveyAI.info(
+      SurveyChecks.info(
         'LG290P Ready',
         '15° mask & \$GPGST output verified',
         source: 'GNSS',
@@ -5300,7 +5291,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           if (!_lg290pEleAck) 'ElevMask',
           if (!_lg290pGstAck) '\$GPGST',
         ].join(' & ');
-        SurveyAI.warn(
+        SurveyChecks.warn(
           'LG290P ACK Timeout',
           'No ACK for $missing at $_baudRate baud',
           source: 'GNSS',
@@ -5348,11 +5339,11 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           _lowPowerMode = nextLow;
         }
         if (nextStage == 1) {
-          SurveyAI.info(
+          SurveyChecks.info(
               'Battery Optimizer', 'Idle 3m — low-power throttle enabled',
               source: 'Power');
         } else if (nextStage == 2) {
-          SurveyAI.info(
+          SurveyChecks.info(
               'Battery Optimizer', 'Deep sleep 10m — minimal power draw',
               source: 'Power');
         }
@@ -5383,7 +5374,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                     setS(() {});
                     _saveSettings();
                     _syncPowerTimers();
-                    SurveyAI.info(
+                    SurveyChecks.info(
                       'Track',
                       v ? 'Track recording started' : 'Track recording stopped',
                       source: 'Record',
@@ -5415,7 +5406,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
                       _trackAlts.clear();
                     });
                     unawaited(_savePointsToPrefs());
-                    SurveyAI.info('Track', 'Track cleared', source: 'Record');
+                    SurveyChecks.info('Track', 'Track cleared', source: 'Record');
                   },
                 ),
               ],
@@ -8488,7 +8479,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
           onGeometrySaved: (_) => _persistRecordedGeometryLayers(),
           fixListenable: _fixNotifier,
           roverPose: _roverPose,
-          copilotButton: _buildCopilotButton(),
+          alertButton: _buildAlertButton(),
         ),
         bottomNavigationBar: _buildDock(),
       ),
@@ -8706,7 +8697,7 @@ class _SurveyHomePageState extends State<SurveyHomePage> {
       );
 
   /// Warning bulb: dim 40 dp icon when idle, glowing cyan while it warns.
-  Widget _buildCopilotButton() => ValueListenableBuilder<CopilotAlert?>(
+  Widget _buildAlertButton() => ValueListenableBuilder<SurveyAlert?>(
         valueListenable: _signalBanner,
         builder: (context, alert, _) {
           final lit = alert != null;

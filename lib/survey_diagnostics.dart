@@ -1,4 +1,4 @@
-// M.F PLUS — Extra-Advanced SurveyAI Engine (fix69)
+// M.F PLUS — Extra-Advanced SurveyChecks Engine (fix69)
 // 100% synchronous in-memory intelligence + structured real-time diagnostic bus.
 // ZERO network/API keys, ZERO chat UI bloat, ZERO heap churn.
 // Standards: Bihar, India | UTM Zone 45N | 1 Katha = 4.366 Decimal (1901.83 sq.ft)
@@ -16,7 +16,6 @@ import 'package:latlong2/latlong.dart' hide Path;
 import 'dxf.dart';
 import 'nmea.dart';
 import 'survey_settings.dart';
-import 'survey_theme.dart';
 
 enum DiagnosticSeverity { info, warning, error }
 
@@ -86,9 +85,9 @@ class PlotAnalysis {
   final String? hint;
 }
 
-/// Central real-time AI diagnostics, geometry validator & smart cadastral engine.
-class SurveyAI {
-  const SurveyAI._();
+/// Central real-time diagnostics, geometry validator & smart cadastral engine.
+class SurveyChecks {
+  const SurveyChecks._();
 
   static const int _maxHistory = 40;
   static const double duplicateVertexThresholdM =
@@ -109,14 +108,14 @@ class SurveyAI {
   static Timer? _dismissTimer;
   // Machine-generated sources get a long re-show cooldown so a repeating
   // condition can never keep the bar permanently on screen.
-  static const Set<String> _autoSources = <String>{'RTK', 'RTK-AI', 'Perf'};
+  static const Set<String> _autoSources = <String>{'RTK', 'RTK-Check', 'Perf'};
 
   /// Emits a structured diagnostic to the compact bottom map diagnostic bar.
   static void report(
     DiagnosticSeverity severity,
     String title,
     String detail, {
-    String source = 'SurveyAI',
+    String source = 'SurveyChecks',
     bool dedupe = true,
   }) {
     final now = DateTime.now();
@@ -152,14 +151,14 @@ class SurveyAI {
     latestDiagnostic.value = null;
   }
 
-  static void info(String title, String detail, {String source = 'SurveyAI'}) =>
+  static void info(String title, String detail, {String source = 'SurveyChecks'}) =>
       report(DiagnosticSeverity.info, title, detail, source: source);
 
-  static void warn(String title, String detail, {String source = 'SurveyAI'}) =>
+  static void warn(String title, String detail, {String source = 'SurveyChecks'}) =>
       report(DiagnosticSeverity.warning, title, detail, source: source);
 
   static void error(String title, String detail,
-          {String source = 'SurveyAI'}) =>
+          {String source = 'SurveyChecks'}) =>
       report(DiagnosticSeverity.error, title, detail, source: source);
 
   /// Classifies raw toast/status messages automatically into compact bottom bar severity.
@@ -406,7 +405,7 @@ class SurveyAI {
       );
     } else if (areaSqM > 0 && areaSqM.isFinite) {
       info(
-        SurveyCoPilot.t('प्लॉट क्षेत्रफल', 'Plot Area'),
+        SurveyVoice.t('प्लॉट क्षेत्रफल', 'Plot Area'),
         '${plotNo != null ? 'Plot $plotNo: ' : ''}${SurveyBihar.oneLine(areaSqM)}',
         source: 'Geometry',
       );
@@ -415,7 +414,7 @@ class SurveyAI {
   }
 }
 
-/// Pure static, allocation-light, synchronous Bihar Amin & CAD AI Brain.
+/// Pure static, allocation-light, synchronous Bihar Amin & CAD geometry checks.
 class SurveyBrain {
   const SurveyBrain._();
 
@@ -585,7 +584,7 @@ class SurveyBrain {
             a.latitude, a.longitude, b.latitude, b.longitude, cosLat),
       );
     }
-    final selfX = SurveyAI.hasSelfIntersection(ring);
+    final selfX = SurveyChecks.hasSelfIntersection(ring);
     final compactness =
         perim > 1e-6 ? (4.0 * math.pi * areaSqM) / (perim * perim) : 0.0;
     String shape;
@@ -727,17 +726,16 @@ class SurveyBrain {
 }
 
 // ============================================================================
-// FIX70 — On-device AI Co-Pilot (100% offline; cloud is strictly opt-in)
+// FIX70 — On-device status and voice helpers
 //   * SurveyToast          : uniform auto-dismissing SnackBars (2.5s / 3.5s)
-//   * SurveyCoPilot        : status badge state, language, voice gate
+//   * SurveyVoice        : status badge state, language, voice gate
 //   * SurveyPerfGuardian   : adaptive 60 FPS label deferral while panning
 //   * SurveyRtk            : RTK / multipath / NTRIP root-cause diagnostician
 //   * SurveyBihar          : Bihar land-unit conversions (1 Katha = 4.366 Dec)
 //   * SurveyAudit          : polygon + georeference auditor
-//   * SurveyAiBadge        : small collapsible status badge widget
 // ============================================================================
 
-enum AiStatus { optimal, optimizing, rtkWarning }
+enum SurveyStatus { optimal, optimizing, rtkWarning }
 
 /// Uniform SnackBar helper: never stacks, always auto-dismisses.
 /// info/success = 2500 ms, warning/error = 3500 ms.
@@ -806,12 +804,12 @@ class SurveyToast {
       );
 }
 
-/// Shared state for the AI status badge + language / voice helpers.
-class SurveyCoPilot {
-  const SurveyCoPilot._();
+/// Shared state for the status badge + language / voice helpers.
+class SurveyVoice {
+  const SurveyVoice._();
 
-  static final ValueNotifier<AiStatus> status =
-      ValueNotifier<AiStatus>(AiStatus.optimal);
+  static final ValueNotifier<SurveyStatus> status =
+      ValueNotifier<SurveyStatus>(SurveyStatus.optimal);
   static final ValueNotifier<String> hint = ValueNotifier<String>('');
 
   static void Function(String text)? voiceHook;
@@ -833,7 +831,7 @@ class SurveyCoPilot {
   /// Spoken hint (romanised Hindi so the existing en-IN female voice reads it
   /// naturally). Globally rate-limited to one hint every 25 s.
   static void speak(String text) {
-    if (!SurveySettings.aiVoiceHints) return;
+    if (!SurveySettings.voiceHints) return;
     final hook = voiceHook;
     if (hook == null) return;
     final now = DateTime.now();
@@ -846,18 +844,18 @@ class SurveyCoPilot {
 
   static void refreshStatus() {
     final now = DateTime.now();
-    AiStatus s;
+    SurveyStatus s;
     String h;
     final issue = SurveyRtk.activeIssueText(now);
     if (issue != null) {
-      s = AiStatus.rtkWarning;
+      s = SurveyStatus.rtkWarning;
       h = issue;
     } else if (SurveyPerfGuardian.labelsDeferred.value) {
-      s = AiStatus.optimizing;
+      s = SurveyStatus.optimizing;
       h = t('FPS गार्ड: दूर के लेबल अस्थायी छिपे',
           'FPS guard: distant labels deferred');
     } else {
-      s = AiStatus.optimal;
+      s = SurveyStatus.optimal;
       h = t('सब ठीक है', 'All good');
     }
     if (status.value != s) status.value = s;
@@ -963,7 +961,7 @@ class SurveyPerfGuardian {
     final want = _moving && (_degraded || heavyScene);
     if (labelsDeferred.value != want) {
       labelsDeferred.value = want;
-      SurveyCoPilot.refreshStatus();
+      SurveyVoice.refreshStatus();
     }
   }
 }
@@ -1047,7 +1045,7 @@ class SurveyRtk {
   static void _clearIssue() {
     if (_issue == _RtkIssue.none) return;
     _issue = _RtkIssue.none;
-    SurveyCoPilot.refreshStatus();
+    SurveyVoice.refreshStatus();
   }
 
   static void ingest(RtkSnapshot s) {
@@ -1203,19 +1201,19 @@ class SurveyRtk {
   }) {
     _issue = issue;
     _issueUntil = now.add(const Duration(seconds: 10));
-    _issueText = SurveyCoPilot.t(hi, en);
+    _issueText = SurveyVoice.t(hi, en);
     final last = _lastAlert[issue];
     if (last == null || now.difference(last).inSeconds >= 20) {
       _lastAlert[issue] = now;
-      SurveyAI.warn(
-        SurveyCoPilot.t(titleHi, titleEn),
+      SurveyChecks.warn(
+        SurveyVoice.t(titleHi, titleEn),
         _issueText,
-        source: 'RTK-AI',
+        source: 'RTK-Check',
       );
-      if (voice != null) SurveyCoPilot.speak(voice);
+      if (voice != null) SurveyVoice.speak(voice);
     }
-    SurveyCoPilot.refreshStatus();
-    SurveyCoPilot.scheduleExpiryCheck();
+    SurveyVoice.refreshStatus();
+    SurveyVoice.scheduleExpiryCheck();
   }
 }
 
@@ -1412,7 +1410,7 @@ class SurveyAudit {
         }
       }
     }
-    final selfX = !gapOnly && n >= 4 && SurveyAI.hasSelfIntersection(pts);
+    final selfX = !gapOnly && n >= 4 && SurveyChecks.hasSelfIntersection(pts);
     final degenerate = !gapOnly && collinear(xs, ys, absTol: duplicateTolM);
 
     final audit = PolygonAudit(
@@ -1428,9 +1426,9 @@ class SurveyAudit {
       final prefix = label.isEmpty ? '' : '$label: ';
       if (gapOnly) {
         if (unclosed && gap <= 2.0) {
-          SurveyAI.warn(
-            SurveyCoPilot.t('बॉर्डर खुला है', 'Open Boundary'),
-            '$prefix${SurveyCoPilot.t('पहले-आख़िरी पॉइंट में', 'gap between first & last point:')} '
+          SurveyChecks.warn(
+            SurveyVoice.t('बॉर्डर खुला है', 'Open Boundary'),
+            '$prefix${SurveyVoice.t('पहले-आख़िरी पॉइंट में', 'gap between first & last point:')} '
             '${(gap * 100).toStringAsFixed(1)} cm',
             source: 'Geometry',
           );
@@ -1438,35 +1436,35 @@ class SurveyAudit {
       } else if (audit.hasProblem) {
         final parts = <String>[];
         if (selfX) {
-          parts.add(SurveyCoPilot.t('किनारे आपस में कटते हैं', 'edges cross'));
+          parts.add(SurveyVoice.t('किनारे आपस में कटते हैं', 'edges cross'));
         }
         if (unclosed) {
-          parts.add(SurveyCoPilot.t(
+          parts.add(SurveyVoice.t(
             'बॉर्डर खुला (gap ${(gap * 100).toStringAsFixed(1)} cm)',
             'unclosed gap ${(gap * 100).toStringAsFixed(1)} cm',
           ));
         }
         if (dups.isNotEmpty) {
           final d = dups.first;
-          parts.add(SurveyCoPilot.t(
+          parts.add(SurveyVoice.t(
             'डुप्लिकेट पॉइंट #${d[0] + 1}/#${d[1] + 1} (≤2 cm)',
             'duplicate pts #${d[0] + 1}/#${d[1] + 1} (≤2 cm)',
           ));
         }
         if (degenerate) {
           parts.add(
-              SurveyCoPilot.t('सारे पॉइंट एक सीध में', 'all points collinear'));
+              SurveyVoice.t('सारे पॉइंट एक सीध में', 'all points collinear'));
         }
         final text = '$prefix${parts.join(' • ')}';
         if (selfX) {
-          SurveyAI.error(
-            SurveyCoPilot.t('ज्योमेट्री त्रुटि', 'Geometry Error'),
+          SurveyChecks.error(
+            SurveyVoice.t('ज्योमेट्री त्रुटि', 'Geometry Error'),
             text,
             source: 'Geometry',
           );
         } else {
-          SurveyAI.warn(
-            SurveyCoPilot.t('ज्योमेट्री जाँच', 'Geometry Check'),
+          SurveyChecks.warn(
+            SurveyVoice.t('ज्योमेट्री जाँच', 'Geometry Check'),
             text,
             source: 'Geometry',
           );
@@ -1494,9 +1492,9 @@ class SurveyAudit {
     }
     final bad = collinear(xs, ys, absTol: 0.05, relTol: 0.03);
     if (bad) {
-      SurveyAI.error(
-        SurveyCoPilot.t('जियोरेफ़ पॉइंट एक सीध में', 'Georef Points Collinear'),
-        SurveyCoPilot.t(
+      SurveyChecks.error(
+        SurveyVoice.t('जियोरेफ़ पॉइंट एक सीध में', 'Georef Points Collinear'),
+        SurveyVoice.t(
           '$layerName: कंट्रोल पॉइंट एक ही सीध में आ गए हैं — कृपया नक्शे के अलग-अलग कोनों पर पॉइंट चुनें',
           '$layerName: control points nearly in a line — pick well-spread corners',
         ),
@@ -1504,93 +1502,5 @@ class SurveyAudit {
       );
     }
     return bad;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Compact, collapsible AI status badge (never blocks the map)
-// ---------------------------------------------------------------------------
-class SurveyAiBadge extends StatefulWidget {
-  const SurveyAiBadge({super.key});
-
-  @override
-  State<SurveyAiBadge> createState() => _SurveyAiBadgeState();
-}
-
-class _SurveyAiBadgeState extends State<SurveyAiBadge> {
-  static bool _expanded = false;
-  late final Listenable _merged =
-      Listenable.merge(<Listenable>[SurveyCoPilot.status, SurveyCoPilot.hint]);
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _merged,
-      builder: (context, _) {
-        final st = SurveyCoPilot.status.value;
-        final (Color c, String label, IconData icon) = switch (st) {
-          AiStatus.optimal => (
-              SurveyTheme.fixedGreen,
-              'Optimal',
-              Icons.auto_awesome
-            ),
-          AiStatus.optimizing => (SurveyTheme.cyan, 'Optimizing', Icons.speed),
-          AiStatus.rtkWarning => (
-              SurveyTheme.cyan,
-              'RTK Warning',
-              Icons.satellite_alt
-            ),
-        };
-        final showLabel = _expanded || st != AiStatus.optimal;
-        return Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-              decoration: BoxDecoration(
-                color: const Color(0xCC060A12),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: c.withOpacity(0.8), width: 1.0),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 13, color: c),
-                  if (showLabel) ...[
-                    const SizedBox(width: 5),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: c,
-                      ),
-                    ),
-                  ],
-                  if (_expanded) ...[
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 170),
-                      child: Text(
-                        SurveyCoPilot.hint.value,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Colors.white70,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
   }
 }

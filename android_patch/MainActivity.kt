@@ -47,8 +47,6 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         const val STORAGE_CHANNEL = "mfplus/storage"
         const val FILE_INTENT_CHANNEL = "com.mfplus.survey/file_intent"
         private const val CAMERA_REQUEST_CODE = 4102
-        private const val VOICE_REQUEST_CODE = 4103
-        private var pendingVoiceResult: MethodChannel.Result? = null
     }
 
     private var pendingCameraResult: MethodChannel.Result? = null
@@ -396,16 +394,6 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mfplus/voice").setMethodCallHandler { call, res ->
-            if (call.method == "listen") {
-                val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-                }
-                if (pendingVoiceResult != null || i.resolveActivity(packageManager) == null) res.success(null)
-                else { pendingVoiceResult = res; @Suppress("DEPRECATION") startActivityForResult(i, VOICE_REQUEST_CODE) }
-            } else res.notImplemented()
-        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CAMERA_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -626,10 +614,6 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == VOICE_REQUEST_CODE) {
-            val m = if (resultCode == RESULT_OK) data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) else null
-            pendingVoiceResult?.success(m?.firstOrNull()); pendingVoiceResult = null; return
-        }
         if (requestCode != CAMERA_REQUEST_CODE) return
 
         val result = pendingCameraResult

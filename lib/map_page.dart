@@ -13,7 +13,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'survey_ai.dart';
+import 'survey_diagnostics.dart';
 import 'survey_report.dart';
 import 'survey_settings.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
@@ -1089,7 +1089,7 @@ class _ImportSheet extends StatelessWidget {
     final impWarnings =
         imported.compactDataset?.importWarnings ?? const <String>[];
     for (final w in impWarnings) {
-      SurveyAI.warn('Import Warning', w, source: 'Import');
+      SurveyChecks.warn('Import Warning', w, source: 'Import');
     }
     if (impWarnings.isNotEmpty && host.mounted) {
       SurveyToast.show(
@@ -2183,7 +2183,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
     if (fit == null) {
       const err = 'Pins are duplicate, in one line, or do not suit this model. '
           'Move a pin or add one off the line.';
-      SurveyAI.error('Georeference Error', err, source: 'Georef');
+      SurveyChecks.error('Georeference Error', err, source: 'Georef');
       setState(() => _error = err);
       return;
     }
@@ -2218,7 +2218,7 @@ class _InteractiveGeorefPageState extends State<_InteractiveGeorefPage> {
       );
       if (apply != true || !mounted) return;
     }
-    SurveyAI.checkGeorefRms(rms, layerName: widget.layer.name);
+    SurveyChecks.checkGeorefRms(rms, layerName: widget.layer.name);
     SurveyAudit.auditGeorefControl(
       targets: usedPairs.map((p) => p.target).toList(),
       rmsMeters: rms,
@@ -3305,14 +3305,14 @@ class MapPage extends StatefulWidget {
     required this.onGeometrySaved,
     this.fixListenable,
     required this.roverPose,
-    this.copilotButton,
+    this.alertButton,
     this.onPersistImportedFile,
   });
 
   final GnssFix fix;
   final ValueListenable<GnssFix>? fixListenable;
   final ValueListenable<RoverPose?> roverPose;
-  final Widget? copilotButton;
+  final Widget? alertButton;
   final Future<String> Function(String sourcePath, String displayName)?
       onPersistImportedFile;
   final Color statusColor;
@@ -3655,7 +3655,7 @@ class MapPageState extends State<MapPage> {
 
   void _showMsg(String msg) {
     if (!mounted) return;
-    SurveyAI.classifyAndReport(msg, source: 'Map');
+    SurveyChecks.classifyAndReport(msg, source: 'Map');
   }
 
   void _showLockedWarning() =>
@@ -4191,9 +4191,9 @@ class MapPageState extends State<MapPage> {
       // FIX68: No bulky black SnackBar banner on miss.
       return;
     }
-    final cleanRing = SurveyAI.cleanJitterVertices(_normalizeRing(chosen));
+    final cleanRing = SurveyChecks.cleanJitterVertices(_normalizeRing(chosen));
     final cleanArea = _polygonAreaSqM(cleanRing);
-    SurveyAI.validateAndReportPlot(cleanRing, cleanArea, plotNo: chosenPlotNo);
+    SurveyChecks.validateAndReportPlot(cleanRing, cleanArea, plotNo: chosenPlotNo);
     _safeSetState(() {
       _plotRing = cleanRing;
       _plotSqM = cleanArea;
@@ -7026,7 +7026,7 @@ class MapPageState extends State<MapPage> {
             left: 10,
             right: 68,
             bottom: 62,
-            child: _SurveyAiDiagnosticBar(),
+            child: _DiagnosticBar(),
           ),
         ],
         Positioned(
@@ -7036,8 +7036,8 @@ class MapPageState extends State<MapPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              if (widget.copilotButton != null) ...[
-                widget.copilotButton!,
+              if (widget.alertButton != null) ...[
+                widget.alertButton!,
                 const SizedBox(height: 8),
               ],
               _buildZoomCluster(),
@@ -7050,15 +7050,15 @@ class MapPageState extends State<MapPage> {
 }
 
 /// Compact bottom diagnostic bar. Auto-hides after 3 s
-/// (SurveyAI.barAutoDismiss), TAP anywhere = dismiss now,
+/// (SurveyChecks.barAutoDismiss), TAP anywhere = dismiss now,
 /// (i) icon / long-press = full details + history.
-class _SurveyAiDiagnosticBar extends StatelessWidget {
-  const _SurveyAiDiagnosticBar();
+class _DiagnosticBar extends StatelessWidget {
+  const _DiagnosticBar();
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<SurveyDiagnostic?>(
-      valueListenable: SurveyAI.latestDiagnostic,
+      valueListenable: SurveyChecks.latestDiagnostic,
       builder: (context, diag, _) {
         if (diag == null) return const SizedBox.shrink();
         final (Color accent, IconData icon) = switch (diag.severity) {
@@ -7069,14 +7069,14 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
           DiagnosticSeverity.warning => (SurveyTheme.cyan, Icons.error_outline),
           DiagnosticSeverity.info => (
               SurveyTheme.fixedGreen,
-              Icons.auto_awesome
+              Icons.info_outline
             ),
         };
         return Material(
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: SurveyAI.clear,
+            onTap: SurveyChecks.clear,
             onLongPress: () => _showDetailsDialog(context, diag),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -7140,7 +7140,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
                     ? Icons.error_outline
                     : diag.severity == DiagnosticSeverity.warning
                         ? Icons.error_outline
-                        : Icons.auto_awesome,
+                        : Icons.info_outline,
                 color: accent,
                 size: 20,
               ),
@@ -7168,7 +7168,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
                       style:
                           const TextStyle(fontSize: 12.5, color: Colors.white),
                     ),
-                    if (SurveyAI.history.length > 1) ...[
+                    if (SurveyChecks.history.length > 1) ...[
                       const Divider(height: 18, color: Colors.white24),
                       const Text(
                         'Recent Diagnostics',
@@ -7179,7 +7179,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 6),
-                      for (final h in SurveyAI.history.skip(1).take(6))
+                      for (final h in SurveyChecks.history.skip(1).take(6))
                         Padding(
                           padding: const EdgeInsets.only(bottom: 4),
                           child: Text(
@@ -7207,7 +7207,7 @@ class _SurveyAiDiagnosticBar extends StatelessWidget {
             ),
             TextButton(
               onPressed: () {
-                SurveyAI.clear();
+                SurveyChecks.clear();
                 Navigator.pop(ctx);
               },
               child: const Text('Dismiss'),
@@ -7609,7 +7609,7 @@ Future<MapLayer?> mapLayerFromProjectJson(
       allowSmallWgs84: crs.smallWgs84,
     );
     for (final w in ds.importWarnings) {
-      SurveyAI.warn('Import Warning', w, source: 'Import');
+      SurveyChecks.warn('Import Warning', w, source: 'Import');
     }
     layer = MapLayer(id: lm.nextId(), name: name, kind: LayerKind.vector)
       ..compactDataset = ds

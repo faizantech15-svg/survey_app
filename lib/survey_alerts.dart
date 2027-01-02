@@ -3,13 +3,13 @@ import 'dart:math' as math;
 
 import 'package:latlong2/latlong.dart';
 
-import 'survey_ai.dart';
+import 'survey_diagnostics.dart';
 import 'survey_settings.dart';
 import 'units.dart';
 
 /// Live snapshot of the active project. Coordinates never leave the phone.
-class CopilotData {
-  CopilotData({
+class AlertData {
+  AlertData({
     required this.points,
     required this.names,
     required this.rover,
@@ -58,12 +58,12 @@ class CopilotData {
     return names;
   }
 
-  CopilotData withBoundary({
+  AlertData withBoundary({
     required List<LatLng> pts,
     required List<String> nms,
     required String groupName,
   }) =>
-      CopilotData(
+      AlertData(
         points: points,
         names: names,
         rover: rover,
@@ -98,7 +98,7 @@ class BoundaryGroup {
 
 /// Extracts logical boundary groups by point-name prefix (ignoring standalone
 /// topo/COGO clutter when a proper boundary group exists).
-List<BoundaryGroup> extractBoundaryGroups(CopilotData d) {
+List<BoundaryGroup> extractBoundaryGroups(AlertData d) {
   if (d.boundaryPoints != null && d.boundaryPoints!.isNotEmpty) {
     return [
       BoundaryGroup(
@@ -139,7 +139,7 @@ List<BoundaryGroup> extractBoundaryGroups(CopilotData d) {
   return out;
 }
 
-CopilotData scopeToSelectedBoundary(CopilotData d, [String? query]) {
+AlertData scopeToSelectedBoundary(AlertData d, [String? query]) {
   if (d.boundaryPoints != null && d.boundaryPoints!.isNotEmpty) return d;
   final groups = extractBoundaryGroups(d);
   if (groups.isEmpty) return d;
@@ -166,7 +166,7 @@ CopilotData scopeToSelectedBoundary(CopilotData d, [String? query]) {
 }
 
 class Geometry {
-  Geometry(CopilotData d) {
+  Geometry(AlertData d) {
     final pts = List<LatLng>.of(d.activeBoundaryPoints);
     final nms = List<String>.of(d.activeBoundaryNames);
     final p = [
@@ -217,7 +217,7 @@ class Geometry {
       ));
     }
     areaM2 = SurveySettings.polygonAreaSqM(pts);
-    crosses = SurveyAI.hasSelfIntersection(pts);
+    crosses = SurveyChecks.hasSelfIntersection(pts);
   }
   double areaM2 = 0;
   double? closure;
@@ -240,8 +240,8 @@ class Geometry {
   }
 }
 
-class CopilotAlert {
-  const CopilotAlert(this.text, [this.action, this.isSignal = false]);
+class SurveyAlert {
+  const SurveyAlert(this.text, [this.action, this.isSignal = false]);
   final String text;
   final String? action;
 
@@ -249,26 +249,26 @@ class CopilotAlert {
   final bool isSignal;
 }
 
-List<CopilotAlert> alerts(CopilotData d, [Geometry? geometry]) {
+List<SurveyAlert> alerts(AlertData d, [Geometry? geometry]) {
   final scoped = scopeToSelectedBoundary(d);
   final g = geometry ?? Geometry(scoped);
   int at(String name) => math.max(0, scoped.names.indexOf(name));
   return [
     if (g.crosses)
-      const CopilotAlert(
+      const SurveyAlert(
           'Boundary crosses itself - check point order', 'zoom:0'),
     if (g.closure != null && g.closure! > 0.05)
-      CopilotAlert(
+      SurveyAlert(
           'Closure error ${g.closure!.toStringAsFixed(2)} m - inspect corner',
           'zoom:${d.points.length - 1}'),
     if (g.duplicates.isNotEmpty)
-      CopilotAlert('Duplicate points ${g.duplicates.first}',
+      SurveyAlert('Duplicate points ${g.duplicates.first}',
           'zoom:${at(g.duplicates.first.split('/').first)}'),
     if (d.rover && d.fixQuality != 4)
-      CopilotAlert(
+      SurveyAlert(
           'RTK not Fixed (${d.status})', d.ntrip ? null : 'ntrip', true),
     if (d.rover && d.pdop > 3 && d.pdop < 99)
-      CopilotAlert('High PDOP ${d.pdop.toStringAsFixed(1)} - move to open sky',
+      SurveyAlert('High PDOP ${d.pdop.toStringAsFixed(1)} - move to open sky',
           null, true),
   ];
 }

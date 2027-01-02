@@ -489,7 +489,7 @@ class NmeaParser {
       }
       return _snapshot();
     } else if (type.endsWith('VTG') && parts.length >= 8) {
-      // FIX70: speed / course over ground (used by the AI diagnostician to
+      // FIX70: speed / course over ground (used by the diagnostics to
       // ignore multipath alerts while walking). Silent: no fix snapshot.
       final course = double.tryParse(parts[1]);
       final kmh = parts.length > 7 ? double.tryParse(parts[7]) : null;

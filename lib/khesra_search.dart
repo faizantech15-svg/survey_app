@@ -694,7 +694,7 @@ class KhesraSearchEngine {
         if (_learnedDigitCorrections.containsKey(m.normalizedDigits))
           KhesraMatch(
             rawText:
-                '${_learnedDigitCorrections[m.normalizedDigits]!} (AI Trained)',
+                '${_learnedDigitCorrections[m.normalizedDigits]!} (Corrected)',
             normalizedDigits: _learnedDigitCorrections[m.normalizedDigits]!,
             mauzaIndex: m.mauzaIndex,
             mauzaLabel: m.mauzaLabel,
