@@ -16,17 +16,39 @@ String _header({
   double? maxY,
 }) =>
     _pairs([
-      0, 'SECTION', 2, 'HEADER', 9, r'$INSUNITS', 70, units,
+      0,
+      'SECTION',
+      2,
+      'HEADER',
+      9,
+      r'$INSUNITS',
+      70,
+      units,
       if (minX != null && minY != null) ...[9, r'$EXTMIN', 10, minX, 20, minY],
       if (maxX != null && maxY != null) ...[9, r'$EXTMAX', 10, maxX, 20, maxY],
-      0, 'ENDSEC',
+      0,
+      'ENDSEC',
     ]);
 
 String _document(List<Object> entities, [List<Object> blocks = const []]) =>
     _header() +
     _pairs([
-      0, 'SECTION', 2, 'BLOCKS', ...blocks, 0, 'ENDSEC',
-      0, 'SECTION', 2, 'ENTITIES', ...entities, 0, 'ENDSEC', 0, 'EOF',
+      0,
+      'SECTION',
+      2,
+      'BLOCKS',
+      ...blocks,
+      0,
+      'ENDSEC',
+      0,
+      'SECTION',
+      2,
+      'ENTITIES',
+      ...entities,
+      0,
+      'ENDSEC',
+      0,
+      'EOF',
     ]);
 
 Future<CompactVectorDataset> _parse(String value,
@@ -47,18 +69,73 @@ Future<CompactVectorDataset> _parse(String value,
 }
 
 void main() {
-  test('text heights and aligned points follow insert and drawing scales',
-      () {
+  test('text heights and aligned points follow insert and drawing scales', () {
     final text = _header(units: 4, minX: 0, minY: 0, maxX: 4000, maxY: 5000) +
         _pairs([
-          0, 'SECTION', 2, 'BLOCKS',
-          0, 'BLOCK', 2, 'B', 10, 0, 20, 0,
-          0, 'TEXT', 10, 1, 20, 2, 11, 3, 21, 4, 40, 2, 50, 25, 1, 'label',
-          0, 'ENDBLK', 0, 'ENDSEC',
-          0, 'SECTION', 2, 'ENTITIES',
-          0, 'INSERT', 2, 'B', 10, 1000, 20, 2000, 41, 2, 42, 3,
-          0, 'TEXT', 10, 1000, 20, 1000, 40, 1000, 50, 25, 1, 'root',
-          0, 'ENDSEC', 0, 'EOF',
+          0,
+          'SECTION',
+          2,
+          'BLOCKS',
+          0,
+          'BLOCK',
+          2,
+          'B',
+          10,
+          0,
+          20,
+          0,
+          0,
+          'TEXT',
+          10,
+          1,
+          20,
+          2,
+          11,
+          3,
+          21,
+          4,
+          40,
+          2,
+          50,
+          25,
+          1,
+          'label',
+          0,
+          'ENDBLK',
+          0,
+          'ENDSEC',
+          0,
+          'SECTION',
+          2,
+          'ENTITIES',
+          0,
+          'INSERT',
+          2,
+          'B',
+          10,
+          1000,
+          20,
+          2000,
+          41,
+          2,
+          42,
+          3,
+          0,
+          'TEXT',
+          10,
+          1000,
+          20,
+          1000,
+          40,
+          1000,
+          50,
+          25,
+          1,
+          'root',
+          0,
+          'ENDSEC',
+          0,
+          'EOF',
         ]);
     final output =
         utf8.decode(expandDxf(Uint8List.fromList(utf8.encode(text))));
@@ -72,11 +149,40 @@ void main() {
       () {
     final text = _header(units: 4, minX: 0, minY: 0, maxX: 4000, maxY: 4000) +
         _pairs([
-          0, 'SECTION', 2, 'BLOCKS', 0, 'ENDSEC',
-          0, 'SECTION', 2, 'ENTITIES',
-          0, 'CIRCLE', 10, 1000, 20, 1000, 40, 500,
-          0, 'ARC', 10, 1000, 20, 1000, 40, 1000, 50, 0, 51, 90,
-          0, 'ENDSEC', 0, 'EOF',
+          0,
+          'SECTION',
+          2,
+          'BLOCKS',
+          0,
+          'ENDSEC',
+          0,
+          'SECTION',
+          2,
+          'ENTITIES',
+          0,
+          'CIRCLE',
+          10,
+          1000,
+          20,
+          1000,
+          40,
+          500,
+          0,
+          'ARC',
+          10,
+          1000,
+          20,
+          1000,
+          40,
+          1000,
+          50,
+          0,
+          51,
+          90,
+          0,
+          'ENDSEC',
+          0,
+          'EOF',
         ]);
     final output =
         utf8.decode(expandDxf(Uint8List.fromList(utf8.encode(text))));
@@ -98,21 +204,59 @@ void main() {
           maxY: minN + 100 * feetPerMeter,
         ) +
         _pairs([
-          0, 'SECTION', 2, 'BLOCKS', 0, 'ENDSEC',
-          0, 'SECTION', 2, 'ENTITIES',
-          0, 'LINE',
-          10, minE, 20, minN,
-          11, minE + 100 * feetPerMeter, 21, minN + 100 * feetPerMeter,
-          0, 'ENDSEC', 0, 'EOF',
+          0,
+          'SECTION',
+          2,
+          'BLOCKS',
+          0,
+          'ENDSEC',
+          0,
+          'SECTION',
+          2,
+          'ENTITIES',
+          0,
+          'LINE',
+          10,
+          minE,
+          20,
+          minN,
+          11,
+          minE + 100 * feetPerMeter,
+          21,
+          minN + 100 * feetPerMeter,
+          0,
+          'ENDSEC',
+          0,
+          'EOF',
         ]);
     final ds = await _parse(text);
     expect(ds.isLocal, isFalse);
     expect(ds.coordSystem, 'UTM45N');
     final ll = await _parse(_pairs([
-      0, 'SECTION', 2, 'BLOCKS', 0, 'ENDSEC',
-      0, 'SECTION', 2, 'ENTITIES',
-      0, 'LINE', 10, 500000, 20, 2900000, 11, 500100, 21, 2900100,
-      0, 'ENDSEC', 0, 'EOF',
+      0,
+      'SECTION',
+      2,
+      'BLOCKS',
+      0,
+      'ENDSEC',
+      0,
+      'SECTION',
+      2,
+      'ENTITIES',
+      0,
+      'LINE',
+      10,
+      500000,
+      20,
+      2900000,
+      11,
+      500100,
+      21,
+      2900100,
+      0,
+      'ENDSEC',
+      0,
+      'EOF',
     ]));
     for (var i = 0; i < ds.lod0.vertices.length; i++) {
       expect(ds.lod0.vertices[i], closeTo(ll.lod0.vertices[i], 1e-9));
@@ -122,7 +266,16 @@ void main() {
   test('generic UTM coordinate ranges use the configured zone and hemisphere',
       () async {
     final dxf = _document([
-      0, 'LINE', 10, 500000, 20, 9000000, 11, 500100, 21, 9000100,
+      0,
+      'LINE',
+      10,
+      500000,
+      20,
+      9000000,
+      11,
+      500100,
+      21,
+      9000100,
     ]);
     final ds = await _parse(dxf, zone: 32, north: false);
     expect(ds.isLocal, isFalse);
@@ -132,20 +285,49 @@ void main() {
 
   test('paper coordinates and incomplete extents are not UTM', () async {
     final local = await _parse(_document([
-      0, 'LINE', 10, 10, 20, 20, 11, 5000, 21, 5000,
+      0,
+      'LINE',
+      10,
+      10,
+      20,
+      20,
+      11,
+      5000,
+      21,
+      5000,
     ]));
     expect(local.isLocal, isTrue);
 
-    final incompleteHeader = _header(
-            units: 4, minX: 100000, minY: 2000000, maxX: null, maxY: null) +
-        _pairs([
-          0, 'SECTION', 2, 'BLOCKS', 0, 'ENDSEC',
-          0, 'SECTION', 2, 'ENTITIES',
-          0, 'LINE', 10, 100000, 20, 2000000, 11, 100100, 21, 2000100,
-          0, 'ENDSEC', 0, 'EOF',
-        ]);
-    final output = utf8.decode(expandDxf(
-        Uint8List.fromList(utf8.encode(incompleteHeader))));
+    final incompleteHeader =
+        _header(units: 4, minX: 100000, minY: 2000000, maxX: null, maxY: null) +
+            _pairs([
+              0,
+              'SECTION',
+              2,
+              'BLOCKS',
+              0,
+              'ENDSEC',
+              0,
+              'SECTION',
+              2,
+              'ENTITIES',
+              0,
+              'LINE',
+              10,
+              100000,
+              20,
+              2000000,
+              11,
+              100100,
+              21,
+              2000100,
+              0,
+              'ENDSEC',
+              0,
+              'EOF',
+            ]);
+    final output = utf8
+        .decode(expandDxf(Uint8List.fromList(utf8.encode(incompleteHeader))));
     expect(output, contains('\n10\n100.0\n20\n2000.0\n'));
     expect((await _parse(incompleteHeader)).isLocal, isTrue);
   });

@@ -56,15 +56,23 @@ String _sourceDxf() {
     final a = controlLocations[i];
     final b = controlLocations[(i + 1) % controlLocations.length];
     pairs.addAll([
-      0, 'LINE', 10, a.$1, 20, a.$2, 11, b.$1, 21, b.$2,
+      0,
+      'LINE',
+      10,
+      a.$1,
+      20,
+      a.$2,
+      11,
+      b.$1,
+      21,
+      b.$2,
     ]);
   }
   pairs.addAll([0, 'ENDSEC', 0, 'EOF']);
   return '${pairs.join('\n')}\n';
 }
 
-void _expectSameGroundVertices(
-    CompactVectorDataset a, CompactVectorDataset b) {
+void _expectSameGroundVertices(CompactVectorDataset a, CompactVectorDataset b) {
   expect(a.lod0.vertices.length, b.lod0.vertices.length);
   for (var i = 0; i < a.lod0.vertices.length; i += 2) {
     final latitude = (a.lod0.vertices[i + 1] + b.lod0.vertices[i + 1]) / 2;
@@ -177,7 +185,8 @@ void main() {
           ),
         ),
       ));
-      final context = tester.element(find.byKey(const ValueKey('restore-host')));
+      final context =
+          tester.element(find.byKey(const ValueKey('restore-host')));
       await tester.runAsync(() async {
         final source =
             await parseVectorPathIsolate(path: file.path, extension: 'dxf');
@@ -267,18 +276,21 @@ void main() {
         (
           x: locations[i].$1,
           y: locations[i].$2,
-          e: 500000 + locations[i].$1 + 0.02 * locations[i].$2 +
+          e: 500000 +
+              locations[i].$1 +
+              0.02 * locations[i].$2 +
               (i == 8 ? 1.5 : 0.0),
-          n: 2900000 + locations[i].$2 - 0.01 * locations[i].$1 +
+          n: 2900000 +
+              locations[i].$2 -
+              0.01 * locations[i].$1 +
               (i == 8 ? -0.8 : 0.0),
         )
     ];
-    final fit =
-        fitGeorefTransform(samples, model: GeorefModel.polynomial1)!;
+    final fit = fitGeorefTransform(samples, model: GeorefModel.polynomial1)!;
     expect(fit.residuals, hasLength(samples.length));
     expect(fit.residuals.every((value) => value.isFinite), isTrue);
-    final maxResidual =
-        fit.residuals.fold<double>(0, (max, value) => value > max ? value : max);
+    final maxResidual = fit.residuals
+        .fold<double>(0, (max, value) => value > max ? value : max);
     expect(fit.maxResidual, closeTo(maxResidual, 1e-12));
     final rms = math.sqrt(
       fit.residuals.fold<double>(0, (sum, value) => sum + value * value) /

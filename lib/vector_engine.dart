@@ -2885,10 +2885,8 @@ String _classifyCrs({
   final cx = (minX + maxX) * 0.5;
   final cy = (minY + maxY) * 0.5;
 
-  final inUtmRange = minX >= 100000.0 &&
-      maxX <= 900000.0 &&
-      minY >= 0.0 &&
-      maxY <= 10000000.0;
+  final inUtmRange =
+      minX >= 100000.0 && maxX <= 900000.0 && minY >= 0.0 && maxY <= 10000000.0;
   final inGeo =
       minX >= -180.0 && maxX <= 180.0 && minY >= -90.0 && maxY <= 90.0;
 
