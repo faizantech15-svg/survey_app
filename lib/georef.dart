@@ -26,7 +26,7 @@ List<GeorefModel> georefModelsFor({required bool raster}) => raster
 /// Immutable fitted transform. Coordinates passed to [transform] must use the
 /// same source origin and target origin used while fitting.
 class GeorefTransform {
-  const GeorefTransform._({
+  GeorefTransform._({
     required this.model,
     required this.rms,
     required this.maxResidual,

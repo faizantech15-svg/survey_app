@@ -55,12 +55,12 @@ Uint8List expandDxf(Uint8List bytes, {Map<String, int>? skipped}) {
       extMinY != null &&
       extMaxX != null &&
       extMaxY != null &&
-      extMinX! <= extMaxX! &&
-      extMinY! <= extMaxY! &&
-      extMinX! * xScale >= 100000 &&
-      extMaxX! * xScale <= 900000 &&
-      extMinY! * yScale >= 0 &&
-      extMaxY! * yScale <= 10000000;
+      extMinX <= extMaxX &&
+      extMinY <= extMaxY &&
+      extMinX * xScale >= 100000 &&
+      extMaxX * xScale <= 900000 &&
+      extMinY * yScale >= 0 &&
+      extMaxY * yScale <= 10000000;
   final isUtmInDeclaredUnits = isUtmExtent(unitScale, unitScale);
   final isUtmAlreadyMeters = isUtmExtent(1, 1);
   final scale = isUtmInDeclaredUnits && unitScale != 1.0

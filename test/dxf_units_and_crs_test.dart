@@ -193,73 +193,78 @@ void main() {
 
   test('full imperial UTM bounds cause coordinate conversion to metres',
       () async {
-    const feetPerMeter = 3.280839895013123;
-    final minE = 500000 * feetPerMeter;
-    final minN = 2900000 * feetPerMeter;
-    final text = _header(
-          units: 2,
-          minX: minE,
-          minY: minN,
-          maxX: minE + 100 * feetPerMeter,
-          maxY: minN + 100 * feetPerMeter,
-        ) +
-        _pairs([
-          0,
-          'SECTION',
-          2,
-          'BLOCKS',
-          0,
-          'ENDSEC',
-          0,
-          'SECTION',
-          2,
-          'ENTITIES',
-          0,
-          'LINE',
-          10,
-          minE,
-          20,
-          minN,
-          11,
-          minE + 100 * feetPerMeter,
-          21,
-          minN + 100 * feetPerMeter,
-          0,
-          'ENDSEC',
-          0,
-          'EOF',
-        ]);
-    final ds = await _parse(text);
-    expect(ds.isLocal, isFalse);
-    expect(ds.coordSystem, 'UTM45N');
-    final ll = await _parse(_pairs([
-      0,
-      'SECTION',
-      2,
-      'BLOCKS',
-      0,
-      'ENDSEC',
-      0,
-      'SECTION',
-      2,
-      'ENTITIES',
-      0,
-      'LINE',
-      10,
-      500000,
-      20,
-      2900000,
-      11,
-      500100,
-      21,
-      2900100,
-      0,
-      'ENDSEC',
-      0,
-      'EOF',
-    ]));
-    for (var i = 0; i < ds.lod0.vertices.length; i++) {
-      expect(ds.lod0.vertices[i], closeTo(ll.lod0.vertices[i], 1e-9));
+    const unitsPerMeter = [
+      (1, 39.37007874015748),
+      (2, 3.280839895013123),
+    ];
+    for (final (unit, factor) in unitsPerMeter) {
+      final minE = 500000 * factor;
+      final minN = 2900000 * factor;
+      final text = _header(
+            units: unit,
+            minX: minE,
+            minY: minN,
+            maxX: minE + 100 * factor,
+            maxY: minN + 100 * factor,
+          ) +
+          _pairs([
+            0,
+            'SECTION',
+            2,
+            'BLOCKS',
+            0,
+            'ENDSEC',
+            0,
+            'SECTION',
+            2,
+            'ENTITIES',
+            0,
+            'LINE',
+            10,
+            minE,
+            20,
+            minN,
+            11,
+            minE + 100 * factor,
+            21,
+            minN + 100 * factor,
+            0,
+            'ENDSEC',
+            0,
+            'EOF',
+          ]);
+      final ds = await _parse(text);
+      expect(ds.isLocal, isFalse);
+      expect(ds.coordSystem, 'UTM45N');
+      final ll = await _parse(_pairs([
+        0,
+        'SECTION',
+        2,
+        'BLOCKS',
+        0,
+        'ENDSEC',
+        0,
+        'SECTION',
+        2,
+        'ENTITIES',
+        0,
+        'LINE',
+        10,
+        500000,
+        20,
+        2900000,
+        11,
+        500100,
+        21,
+        2900100,
+        0,
+        'ENDSEC',
+        0,
+        'EOF',
+      ]));
+      for (var i = 0; i < ds.lod0.vertices.length; i++) {
+        expect(ds.lod0.vertices[i], closeTo(ll.lod0.vertices[i], 1e-9));
+      }
     }
   });
 
