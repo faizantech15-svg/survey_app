@@ -8,7 +8,7 @@ import 'dart:typed_data';
 /// Block entity types that cannot be drawn are counted into [skipped].
 Uint8List expandDxf(Uint8List bytes, {Map<String, int>? skipped}) {
   var units = 0;
-  double? extX, extY;
+  double? extMinX, extMinY, extMaxX, extMaxY;
   var variable = '';
   var section = '';
   final blocks = <String, _Block>{};
@@ -23,8 +23,10 @@ Uint8List expandDxf(Uint8List bytes, {Map<String, int>? skipped}) {
         for (final (c, v) in e.g) {
           if (c == 9) variable = v;
           if (c == 70 && variable == r'$INSUNITS') units = int.tryParse(v) ?? 0;
-          if (c == 10 && variable == r'$EXTMIN') extX = double.tryParse(v);
-          if (c == 20 && variable == r'$EXTMIN') extY = double.tryParse(v);
+          if (c == 10 && variable == r'$EXTMIN') extMinX = double.tryParse(v);
+          if (c == 20 && variable == r'$EXTMIN') extMinY = double.tryParse(v);
+          if (c == 10 && variable == r'$EXTMAX') extMaxX = double.tryParse(v);
+          if (c == 20 && variable == r'$EXTMAX') extMaxY = double.tryParse(v);
         }
       }
     } else if (section == 'BLOCKS') {
@@ -46,16 +48,26 @@ Uint8List expandDxf(Uint8List bytes, {Map<String, int>? skipped}) {
     }
   }
 
-  // UTM 45N drawings are already metres, whatever the header claims.
-  final isUtm = extX != null &&
-      extY != null &&
-      extX > 1e5 &&
-      extX < 9e5 &&
-      extY > 2e6 &&
-      extY < 3.2e6;
-  final scale = isUtm
-      ? 1.0
-      : const {1: 0.0254, 2: 0.3048, 4: 0.001, 5: 0.01}[units] ?? 1.0;
+  final unitScale =
+      const {1: 0.0254, 2: 0.3048, 4: 0.001, 5: 0.01}[units] ?? 1.0;
+  bool isUtmExtent(double xScale, double yScale) =>
+      extMinX != null &&
+      extMinY != null &&
+      extMaxX != null &&
+      extMaxY != null &&
+      extMinX! <= extMaxX! &&
+      extMinY! <= extMaxY! &&
+      extMinX! * xScale >= 100000 &&
+      extMaxX! * xScale <= 900000 &&
+      extMinY! * yScale >= 0 &&
+      extMaxY! * yScale <= 10000000;
+  final isUtmInDeclaredUnits = isUtmExtent(unitScale, unitScale);
+  final isUtmAlreadyMeters = isUtmExtent(1, 1);
+  final scale = isUtmInDeclaredUnits && unitScale != 1.0
+      ? unitScale
+      : isUtmAlreadyMeters
+          ? 1.0
+          : unitScale;
   if (!needed && scale == 1.0) return bytes;
 
   final out = BytesBuilder(copy: false);
@@ -150,7 +162,12 @@ Uint8List expandDxf(Uint8List bytes, {Map<String, int>? skipped}) {
       final length = (c >= 10 && c <= 18) ||
           (c >= 20 && c <= 28) ||
           (c >= 30 && c <= 38) ||
-          (c == 40 && e.type == 'HATCH' && edge == 2);
+          (c == 40 &&
+              ((e.type == 'HATCH' && edge == 2) ||
+                  e.type == 'CIRCLE' ||
+                  e.type == 'ARC' ||
+                  e.type == 'TEXT' ||
+                  e.type == 'MTEXT'));
       w(c, length && scale != 1.0 ? (double.tryParse(s) ?? 0) * scale : s);
     }
   }
@@ -287,6 +304,10 @@ Uint8List expandDxf(Uint8List bytes, {Map<String, int>? skipped}) {
           w(50, e.d(50) + math.atan2(m.b, m.a) * 180 / math.pi);
           for (final (c, s) in e.g) {
             if (c == 1 || c == 3) w(c, s);
+          }
+          if (e.g.any((p) => p.$1 == 11 || p.$1 == 21)) {
+            w(11, m.x(e.d(11), e.d(21)));
+            w(21, m.y(e.d(11), e.d(21)));
           }
         case 'SEQEND' || 'ATTDEF':
           break;

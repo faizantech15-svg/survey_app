@@ -2885,21 +2885,20 @@ String _classifyCrs({
   final cx = (minX + maxX) * 0.5;
   final cy = (minY + maxY) * 0.5;
 
-  // Bihar UTM Zone 45N extent check (Easting ~150k-850k m, Northing ~2.65M-3.10M m).
-  final inBiharUtm45 = minX >= 150000.0 &&
-      maxX <= 850000.0 &&
-      minY >= 2650000.0 &&
-      maxY <= 3100000.0;
+  final inUtmRange = minX >= 100000.0 &&
+      maxX <= 900000.0 &&
+      minY >= 0.0 &&
+      maxY <= 10000000.0;
   final inGeo =
       minX >= -180.0 && maxX <= 180.0 && minY >= -90.0 && maxY <= 90.0;
 
   if (specIsWgs84) {
     if (inGeo && !(cx.abs() < 0.05 && cy.abs() < 0.05)) return 'WGS84';
-    if (inBiharUtm45) return 'UTM45N';
+    if (inUtmRange) return 'UTM45N';
     return 'LOCAL';
   }
 
-  if (inBiharUtm45) return 'UTM45N';
+  if (inUtmRange) return 'UTM45N';
   if (inGeo) {
     final nearZero = cx.abs() < 0.5 && cy.abs() < 0.5;
     final originAnchored = minX.abs() < 1e-4 && minY.abs() < 1e-4;

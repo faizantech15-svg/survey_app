@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:survey_app/georef.dart';
 import 'package:survey_app/georef_preview.dart';
+import 'package:survey_app/map_page.dart';
 import 'package:survey_app/vector_engine.dart';
 
 GcpSample pin(double x, double y) =>
@@ -13,6 +16,65 @@ final grid = [
   for (final x in [0.0, 100.0, 200.0])
     for (final y in [0.0, 100.0, 200.0]) pin(x, y),
 ];
+
+const controlLocations = <(double, double)>[
+  (0, 0),
+  (100, 0),
+  (0, 100),
+  (100, 100),
+  (45, 25),
+  (20, 70),
+  (80, 35),
+  (35, 90),
+  (120, 65),
+  (-20, 40),
+  (60, -30),
+  (140, -20),
+  (-40, -35),
+  (75, 130),
+  (155, 110),
+  (-60, 120),
+  (30, -80),
+  (125, -100),
+  (-100, -10),
+  (15, 150),
+];
+
+GcpSample _sample((double, double) point) {
+  final x = point.$1, y = point.$2;
+  return (
+    x: x,
+    y: y,
+    e: 500000 + x + 0.0002 * x * x + 0.0001 * x * y,
+    n: 2900000 + y + 0.0001 * y * y,
+  );
+}
+
+String _sourceDxf() {
+  final pairs = <Object>[0, 'SECTION', 2, 'ENTITIES'];
+  for (var i = 0; i < controlLocations.length; i++) {
+    final a = controlLocations[i];
+    final b = controlLocations[(i + 1) % controlLocations.length];
+    pairs.addAll([
+      0, 'LINE', 10, a.$1, 20, a.$2, 11, b.$1, 21, b.$2,
+    ]);
+  }
+  pairs.addAll([0, 'ENDSEC', 0, 'EOF']);
+  return '${pairs.join('\n')}\n';
+}
+
+void _expectSameGroundVertices(
+    CompactVectorDataset a, CompactVectorDataset b) {
+  expect(a.lod0.vertices.length, b.lod0.vertices.length);
+  for (var i = 0; i < a.lod0.vertices.length; i += 2) {
+    final latitude = (a.lod0.vertices[i + 1] + b.lod0.vertices[i + 1]) / 2;
+    final dx = (a.lod0.vertices[i] - b.lod0.vertices[i]) *
+        111320 *
+        math.cos(latitude * math.pi / 180);
+    final dy = (a.lod0.vertices[i + 1] - b.lod0.vertices[i + 1]) * 111320;
+    expect(math.sqrt(dx * dx + dy * dy), lessThan(1e-6));
+  }
+}
 
 void expectRejected(List<GcpSample> pins) {
   for (final model in GeorefModel.values) {
@@ -99,5 +161,131 @@ void main() {
     } finally {
       await dir.delete(recursive: true);
     }
+  });
+
+  testWidgets(
+      'preview, apply, and project reopen preserve transformed vertices for supported GCP counts',
+      (tester) async {
+    final dir = await Directory.systemTemp.createTemp('mf_georef_roundtrip_');
+    try {
+      final file = File('${dir.path}/source.dxf');
+      await file.writeAsString(_sourceDxf());
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => const SizedBox(
+            key: ValueKey('restore-host'),
+          ),
+        ),
+      ));
+      final context = tester.element(find.byKey(const ValueKey('restore-host')));
+      await tester.runAsync(() async {
+        final source =
+            await parseVectorPathIsolate(path: file.path, extension: 'dxf');
+        expect(source.isLocal, isTrue);
+        const origin = LatLng(26, 86);
+        final reopenCounts = <GeorefModel, int>{
+          GeorefModel.helmert: 2,
+          GeorefModel.affine: 3,
+          GeorefModel.polynomial1: 3,
+          GeorefModel.polynomial2: 6,
+          GeorefModel.thinPlateSpline: 3,
+        };
+        for (final count in [2, 3, 4, 6, 10, 20]) {
+          for (final model in GeorefModel.values) {
+            final minimum = model == GeorefModel.helmert
+                ? 2
+                : model == GeorefModel.polynomial2
+                    ? 6
+                    : 3;
+            if (count < minimum) continue;
+            final samples = [
+              for (final location in controlLocations.take(count))
+                _sample(location)
+            ];
+            final pairs = [
+              for (final sample in samples)
+                DxfControlPair(
+                  source: Offset(sample.x, sample.y),
+                  target: offsetByMetres(
+                    origin,
+                    Offset(sample.e - 500000, sample.n - 2900000),
+                  ),
+                ),
+            ];
+            final layer =
+                MapLayer(id: count, name: 'source.dxf', kind: LayerKind.vector)
+                  ..sourcePath = file.path
+                  ..compactDataset = source
+                  ..isLocalDxf = true
+                  ..dxfTransformModel = model;
+            layer.dxfControlPairs.addAll(pairs);
+            final xform = layerGeorefMapper(layer)!;
+            final preview = georefVectorDataset(source, xform);
+            final applied = georefVectorDataset(source, xform);
+            _expectSameGroundVertices(preview, applied);
+
+            if (count == reopenCounts[model]) {
+              layer
+                ..compactDataset = applied
+                ..isLocalDxf = false
+                ..dxfGeoreferenced = true
+                ..coordSystem = 'GEOREF';
+              final saved = mapLayerToProjectJson(layer)!;
+              final reopened = await mapLayerFromProjectJson(
+                context,
+                LayerManager(),
+                saved,
+              );
+              expect(reopened, isNotNull, reason: model.name);
+              _expectSameGroundVertices(
+                preview,
+                reopened!.compactDataset!,
+              );
+            }
+          }
+        }
+      });
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('polynomial 1 reports RMS and individual noisy-control residuals', () {
+    const locations = <(double, double)>[
+      (0, 0),
+      (100, 0),
+      (0, 100),
+      (100, 100),
+      (15, 22),
+      (38, 71),
+      (86, 13),
+      (7, 94),
+      (79, 83),
+    ];
+    final samples = [
+      for (var i = 0; i < locations.length; i++)
+        (
+          x: locations[i].$1,
+          y: locations[i].$2,
+          e: 500000 + locations[i].$1 + 0.02 * locations[i].$2 +
+              (i == 8 ? 1.5 : 0.0),
+          n: 2900000 + locations[i].$2 - 0.01 * locations[i].$1 +
+              (i == 8 ? -0.8 : 0.0),
+        )
+    ];
+    final fit =
+        fitGeorefTransform(samples, model: GeorefModel.polynomial1)!;
+    expect(fit.residuals, hasLength(samples.length));
+    expect(fit.residuals.every((value) => value.isFinite), isTrue);
+    final maxResidual =
+        fit.residuals.fold<double>(0, (max, value) => value > max ? value : max);
+    expect(fit.maxResidual, closeTo(maxResidual, 1e-12));
+    final rms = math.sqrt(
+      fit.residuals.fold<double>(0, (sum, value) => sum + value * value) /
+          samples.length,
+    );
+    expect(fit.rms, closeTo(rms, 1e-12));
+    expect(fit.maxResidual, greaterThan(fit.rms));
+    expect(fit.maxResidual, greaterThan(0.1));
   });
 }
